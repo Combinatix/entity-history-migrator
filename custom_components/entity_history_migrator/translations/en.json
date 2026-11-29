@@ -200,7 +200,9 @@
           "integration_not_loaded": "Entity History Migrator / Orphanic is not loaded.",
           "orphanic_no_items": "No nonignored orphans remain. Run a fresh scan if needed.",
           "orphanic_scan_queued": "A new full Orphanic scan was queued. Reopen this issue once it finishes.",
-          "orphanic_ignore_saved": "The selected Entity IDs have been added to the Ignore List. Reopen this issue to see remaining orphans."
+          "orphanic_ignore_saved": "The selected Entity IDs have been added to the Ignore List. Reopen this issue to see remaining orphans.",
+          "stale_selection": "The selection changed while this dialog was open. Reopen the Repair and select again.",
+          "save_failed": "Could not save the Orphanic Ignore List. No history was modified."
         },
         "error": {
           "invalid_selection": "Choose one or more currently detected orphaned Entity IDs.",
@@ -210,17 +212,22 @@
         "step": {
           "init": {
             "title": "Orphanic — Orphan detection",
-            "description": "**{count} orphaned Entity IDs** · Last scan: {last_scan}\n\n**First 20 results**\n{details}\n\nRecheck again performs a new InfluxDB and Entity Registry comparison. Ignore selected only suppresses future warnings; it never changes historical data.",
-            "menu_options": {
-              "recheck": "Recheck again",
-              "ignore_selected": "Ignore selected"
-            }
+            "description": "**{count} orphaned Entity IDs** in **{domain_count} domains**  \nLast scan: {last_scan}\n\nChoose a domain to review its orphaned entities, or **Recheck again** to refresh the results. No historical data will be modified."
           },
           "ignore_selected": {
-            "title": "Orphanic — Ignore selected",
-            "description": "Choose one or more detected Entity IDs. They will be stored in Orphanic's independently editable Ignore List. No InfluxDB data will be modified.",
+            "title": "Orphanic — Select entities",
+            "description": "**Domain:** `{domain}`  \n**Orphaned Entity IDs:** {count}\n\nSelect one or more Entity IDs and press **Submit** to review your selection. Nothing will be ignored until you confirm.",
             "data": {
               "entity_ids": "Orphaned Entity IDs"
+            }
+          },
+          "confirm_ignore": {
+            "title": "Orphanic — Confirm ignore",
+            "description": "Add **{selected_count} Entity IDs** from the `{domain}` domain to the Orphanic Ignore List?\n\nThese entities will no longer appear as Orphanic warnings. **No database history will be modified or deleted.**",
+            "menu_options": {
+              "confirm_ignore_selected": "Confirm",
+              "back_to_selection": "← Back",
+              "back_to_domains": "← Domains"
             }
           }
         }
