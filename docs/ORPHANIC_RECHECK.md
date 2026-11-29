@@ -1,6 +1,6 @@
 # Orphanic — Recheck again and aggregated orphan management
 
-**Status:** 0.8.7 feature-branch test build. User confirmed 0.8.6 menu structure works well. Direct Submit and conditional Delete warning require HA runtime verification.
+**Status:** 0.8.8 feature-branch test build. User confirmed conditional warning visibility in 0.8.7 and tested the ConstantSelector replacement locally. Final wording and native Close in the packaged build require HA runtime verification.
 
 ## Definitions
 
@@ -19,13 +19,13 @@ Orphanic receives the existing configured `HistoryBackend` and invokes the datab
 - Queries must be read-only. Never write, copy, or delete historical data.
 - Do not run two overlapping scans. A failed scan must not overwrite a successful result or close an existing issue.
 
-## Repairs issue (0.8.7)
+## Repairs issue (0.8.8)
 
 - A single Orphan Detection issue represents all current nonignored orphans.
 - **Primary:** compact menu grouped by domain, with orphan counts ordered descending; **Recheck again** queues a new scan.
 - **Recursive navigation:** common-prefix groups of at least two IDs are native menu entries. At mixed levels include Individual entities (n); if no groups remain, show the leaf checkbox list directly. Collapse redundant common-prefix levels. Menu Back returns one visible level; no group can be selected as a checkbox.
 - **Leaf:** initially checked individual Entity IDs. Action offers Ignore selected, Delete selected and ← Back. Back + Submit requires no selected IDs and returns one visible level. Delete selected shows an informational notice only; no historical operation.
-- **Ignore selected → Submit** persists exactly the checked Entity IDs immediately, without a review step. Delete selected displays a conditional read-only warning on HA 2026.11+ or a warning in the dropdown on older versions; Submit only shows Not implemented yet, with Back retaining selections.
+- **Ignore selected → Submit** persists exactly the checked Entity IDs immediately, without a review step. Delete selected displays a conditional ConstantSelector warning on HA 2026.11+ or a warning in the dropdown on older versions. Submit only shows Not implemented yet with native Close. All terminal notices use native Close; Back during navigation is unchanged.
 - A successful scan with zero nonignored orphans closes the issue. Failed scans preserve prior results and issue state.
 
 ## Ignore List

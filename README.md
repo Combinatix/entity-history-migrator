@@ -2,7 +2,7 @@
 
 A custom integration for [Home Assistant](https://www.home-assistant.io/) that tracks entity lifecycle changes and helps reconcile historical data stored in InfluxDB.
 
-**Current source version: 0.8.7 (feature branch; test build, not released)**  
+**Current source version: 0.8.8 (feature branch; test build, not released)**  
 **Status:** Active development. See [`TESTS.md`](TESTS.md) for the distinction between verified runtime behavior, static checks, and pending tests.
 
 ## What it does
@@ -96,17 +96,17 @@ This repository does **not** currently contain a full pytest or Home Assistant i
 
 ## Roadmap note
 
-## Orphanic (0.8.7 test build)
+## Orphanic (0.8.8 test build)
 
 Orphanic is an independent, read-only orphan detector. It compares physical Entity IDs returned by the configured database backend with the union of the current Home Assistant Entity Registry and live State Machine, dynamically on each scan. Its only database call is `HistoryBackend.list_physical_history()`; the Flux query lives exclusively in `backends/influxdb_flux.py`. The same Orphanic module can therefore work with future database/query-language backends implementing this method. Orphanic does **not** consult the migration Timeline, Journal, or Ledger.
 
 - Open **Settings → Devices & services → Devices → Entity History Migrator** and press the diagnostic **Orphanic Scan** button to start a manual background scan.
 - One **Orphanic** Repairs issue represents all currently detected nonignored IDs. Its primary menu groups entities by domain, ordered by orphan count.
 - **Recheck again** queues a fresh full scan; a failed scan retains the last confirmed findings.
-- Choosing a domain opens recursive common-prefix navigation (two or more IDs per group). Groups are menu items, never checkboxes. Mixed levels include **Individual entities (n)**; redundant single-group levels are skipped. Leaf levels show all Entity IDs checked initially and **Action** (Ignore selected, Delete selected or ← Back). Delete selected has a conditional destructive-operation warning on HA 2026.11+ (warning in the dropdown on older versions) and Submit only shows an informational notice. **Ignore selected → Submit** saves immediately, without a confirmation step. Navigation Back returns one visible level. The same shared navigation module is used in Configure for Ignored entities.
+- Choosing a domain opens recursive common-prefix navigation (two or more IDs per group). Groups are menu items, never checkboxes. Mixed levels include **Individual entities (n)**; redundant single-group levels are skipped. Leaf levels show all Entity IDs checked initially and **Action** (Ignore selected, Delete selected or ← Back). Delete selected has a conditional plain-text destructive-operation warning using ConstantSelector on HA 2026.11+ (warning in the dropdown on older versions). Submit only shows an informational notice with the native Close button. **Ignore selected → Submit** saves immediately, without a confirmation step. Navigation Back returns one visible level. The same shared navigation module is used in Configure for Ignored entities.
 - **Settings → Devices & services → Entity History Migrator → Configure → Orphanic — Ignored entities** uses the same recursive domain/prefix menus, checked leaf IDs and direct Submit to remove selected IDs from the Ignore List and request a new scan, without a confirmation step.
 - Diagnostics expose **Orphaned entities**, **Orphanic ignored entities**, and **Orphanic Last scan**.
-- **No InfluxDB history is modified by Orphanic in 0.8.7.** Bulk deletion is explicitly deferred.
+- **No InfluxDB history is modified by Orphanic in 0.8.8.** Bulk deletion is explicitly deferred.
 
 All results are scoped to the current InfluxDB URL, organization, and bucket. Scanning is manual, potentially expensive on large buckets, and does not run automatically at startup. Stored findings reflect the last completed scan, not a live database subscription.
 

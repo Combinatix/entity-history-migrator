@@ -115,8 +115,8 @@ def run_tests(component: Path) -> None:
         SelectSelector=lambda config: config,
         SelectSelectorConfig=lambda **kw: kw,
         SelectSelectorMode=SimpleNamespace(LIST="list", DROPDOWN="dropdown"),
-        TextSelector=lambda config: config,
-        TextSelectorConfig=lambda **kw: kw,
+        ConstantSelector=lambda config: config,
+        ConstantSelectorConfig=lambda **kw: kw,
     )
     tree = ast.parse((component / "orphanic.py").read_text(encoding="utf-8"))
     flow_node = next(node for node in tree.body
@@ -150,14 +150,20 @@ def run_tests(component: Path) -> None:
         assert form["type"] == "form"
         all_leaf = ("sensor.esp_001_humidity", "sensor.esp_001_temperature")
         assert form["data_schema"][("entity_ids", all_leaf)]["options"] == list(all_leaf)
-        assert form["data_schema"][("delete_warning", "This is a destructive operation.", "action", "delete")] == {"read_only": True}
+        assert form["data_schema"][("delete_warning", True, "action", "delete")] == {
+            "value": True,
+            "label": "⚠️ All historical data for the selected entities will be permanently deleted.",
+        }
         assert (await flow.async_step_ignore_selected({"action": "back"}))["menu_options"] == child["menu_options"]
         form = await getattr(flow, "async_step_" + first_key)()
         chosen = ["sensor.esp_001_humidity"]
         notice = await flow.async_step_ignore_selected({"action": "delete", "entity_ids": chosen})
-        assert notice["step_id"] == "delete_unavailable" and not manager.saved
-        form = await flow.async_step_back_to_selection()
-        assert ("entity_ids", tuple(chosen)) in form["data_schema"]
+        assert notice["type"] == "abort" and notice["reason"] == "delete_unavailable"
+        assert not manager.saved and "menu_options" not in notice
+        # Reopen the Repair after the terminal informational dialog.
+        await flow.async_step_domain_sensor()
+        await getattr(flow, "async_step_" + esp_key)()
+        await getattr(flow, "async_step_" + first_key)()
         result = await flow.async_step_ignore_selected({"action": "ignore", "entity_ids": chosen})
         assert result["type"] == "abort" and result["reason"] == "orphanic_ignore_saved"
         assert manager.saved == chosen

@@ -2,6 +2,14 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.8 — 2026-11-29 — Orphanic warning and final dialog polish
+
+- Replace the disabled text field with the user-tested native ConstantSelector, conditionally displayed for Delete selected.
+- Warning: "⚠️ All historical data for the selected entities will be permanently deleted."
+- Delete placeholder ends the flow with the standard HA Close button, like the existing Ignore and Remove completion notices. No final Back or Domains menus.
+- Keep navigation, direct Submit, older-HA warning fallback, scan logic and database behavior unchanged.
+- Update isolated flow tests and translations. Actual Delete remains unimplemented.
+
 ## 0.8.7 — 2026-11-29 — Direct Orphanic actions
 
 - Ignore selected and Remove from Ignore List apply immediately on Submit; remove the extra confirmation steps.

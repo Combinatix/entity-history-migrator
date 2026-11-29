@@ -124,11 +124,13 @@ def main() -> int:
         and "await manager.async_ignore(" in orphanic_text.split("def async_step_ignore_selected(", 1)[1]
         and "async_step_review_ignore" not in orphanic_text
         and 'visible={"field": "action", "value": "delete"}' in orphanic_text
-        and "This is a destructive operation." in orphanic_text,
+        and "selector.ConstantSelector(" in orphanic_text
+        and "All historical data for the selected entities will be permanently deleted." in orphanic_text
+        and 'return self.async_abort(reason="delete_unavailable")' in orphanic_text,
         "Orphanic uses native recursive menus, direct Submit and conditional Delete warning",
     )
     check(
-        set(orphanic_flow["step"]) == {"init", "select_group", "ignore_selected", "delete_unavailable"}
+        set(orphanic_flow["step"]) == {"init", "select_group", "ignore_selected"}
         and set(orphanic_flow["step"]["ignore_selected"]["data"]) ==
             {"entity_ids", "action", "delete_warning"}
         and "scope" in orphanic_flow["step"]["select_group"]["description"]
@@ -151,8 +153,10 @@ def main() -> int:
         and {"orphanic_ignored", "ignored_select_group", "ignored_select_entities"}
             <= set(options_flow["step"])
         and "review_remove" not in options_flow["step"]
-        and set(orphanic_flow["step"]["delete_unavailable"]["menu_options"]) ==
-            {"back_to_selection", "back_to_domains"},
+        and "delete_unavailable" in orphanic_flow["abort"]
+        and "async_step_delete_unavailable" not in orphanic_text
+        and "async_step_back_to_selection" not in orphanic_text
+        and "async_step_back_to_domains" not in orphanic_text,
         "Ignored entities navigation and informational Delete translations match",
     )
 

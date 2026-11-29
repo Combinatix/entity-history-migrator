@@ -422,11 +422,14 @@ class OrphanicRepairFlow(RepairsFlow):
         try:
             marker = data_entry_flow.Optional(
                 "delete_warning",
-                default="This is a destructive operation.",
+                default=True,
                 visible={"field": "action", "value": "delete"},
             )
-            warning_field[marker] = selector.TextSelector(
-                selector.TextSelectorConfig(read_only=True)
+            warning_field[marker] = selector.ConstantSelector(
+                selector.ConstantSelectorConfig(
+                    value=True,
+                    label="⚠️ All historical data for the selected entities will be permanently deleted.",
+                )
             )
             delete_label = "Delete selected"
         except (AttributeError, TypeError):
@@ -506,7 +509,7 @@ class OrphanicRepairFlow(RepairsFlow):
             return self._render_form(level, errors)
 
         if action == "delete":
-            return await self.async_step_delete_unavailable()
+            return self.async_abort(reason="delete_unavailable")
 
         # Submit is the sole approval for this reversible action.
         try:
@@ -516,22 +519,3 @@ class OrphanicRepairFlow(RepairsFlow):
         except Exception:
             _LOGGER.exception("Failed to save Orphanic ignore list")
             return self.async_abort(reason="save_failed")
-
-    async def async_step_delete_unavailable(
-        self, user_input: dict[str, Any] | None = None
-    ) -> RepairsFlowResult:
-        """Inform only; never enqueue or execute a database operation."""
-        return self.async_show_menu(
-            step_id="delete_unavailable",
-            menu_options=["back_to_selection", "back_to_domains"],
-        )
-
-    async def async_step_back_to_selection(
-        self, user_input: dict[str, Any] | None = None
-    ) -> RepairsFlowResult:
-        return await self._show_current()
-
-    async def async_step_back_to_domains(
-        self, user_input: dict[str, Any] | None = None
-    ) -> RepairsFlowResult:
-        return await self.async_step_init()

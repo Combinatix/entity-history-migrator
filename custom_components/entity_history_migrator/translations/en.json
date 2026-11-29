@@ -214,7 +214,8 @@
           "orphanic_scan_queued": "A new full Orphanic scan was queued. Reopen this issue once it finishes.",
           "orphanic_ignore_saved": "The selected Entity IDs have been added to the Ignore List. Reopen this issue to see remaining orphans.",
           "stale_selection": "The selection changed while this dialog was open. Reopen the Repair and select again.",
-          "save_failed": "Could not save the Orphanic Ignore List. No history was modified."
+          "save_failed": "Could not save the Orphanic Ignore List. No history was modified.",
+          "delete_unavailable": "Deleting historical data is not implemented yet.\n\nNo historical data or Ignore List entries have been modified."
         },
         "error": {
           "invalid_selection": "Choose one or more currently detected orphaned Entity IDs.",
@@ -239,14 +240,6 @@
           "select_group": {
             "title": "Orphanic — Select group",
             "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\n\nChoose a prefix group or Individual entities to browse its Entity IDs."
-          },
-          "delete_unavailable": {
-            "title": "Orphanic — Delete selected",
-            "description": "Deleting historical data is not implemented yet.\n\nNo historical data or Ignore List entries have been modified.",
-            "menu_options": {
-              "back_to_selection": "← Back",
-              "back_to_domains": "← Domains"
-            }
           }
         }
       }
