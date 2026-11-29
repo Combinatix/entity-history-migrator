@@ -1,6 +1,6 @@
 # Orphanic — Recheck again and aggregated orphan management
 
-**Status:** Implemented in the 0.8.0 feature branch as a read-only preview; runtime testing remains pending.
+**Status:** Prepared for the 0.8.1 test build on the feature branch; first 0.8.0 live scan failed on Flux time-column aggregation, and the corrected 0.8.1 inventory requires runtime retesting.
 
 ## Definitions
 
