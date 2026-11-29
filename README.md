@@ -2,7 +2,7 @@
 
 A custom integration for [Home Assistant](https://www.home-assistant.io/) that tracks entity lifecycle changes and helps reconcile historical data stored in InfluxDB.
 
-**Current source version: 0.7.13**  
+**Current source version: 0.8.0 (feature branch; not released)**  
 **Status:** Active development. See [`TESTS.md`](TESTS.md) for the distinction between verified runtime behavior, static checks, and pending tests.
 
 ## What it does
@@ -96,7 +96,21 @@ This repository does **not** currently contain a full pytest or Home Assistant i
 
 ## Roadmap note
 
-Orphanik is a proposed future, separate orphan-detection process. It is not implemented in version 0.7.12. The accepted **Recheck again** requirement is documented in [`docs/ORPHANIK_RECHECK.md`](docs/ORPHANIK_RECHECK.md).
+## Orphanic (0.8.0 preview)
+
+Orphanic is an independent, read-only orphan detector. It compares the physical `domain.entity_id` pairs present in the linked InfluxDB Flux bucket with the current Home Assistant Entity Registry. It does **not** consult the migration Timeline, Journal, or Ledger.
+
+- Open **Settings → Devices & services → Devices → Entity History Migrator** and press the diagnostic **Orphanic Scan** button to start a manual background scan.
+- One **Orphanic** Repairs issue represents all currently detected nonignored IDs.
+- **Recheck again** queues a fresh full scan; a failed scan retains the last confirmed findings.
+- **Ignore selected** uses a native HA multi-select and persistently suppresses those IDs only for Orphanic.
+- **Settings → Devices & services → Entity History Migrator → Configure → Orphanic — Ignored entities** removes selected IDs from the Ignore List and requests a new scan.
+- Diagnostics expose **Orphaned entities**, **Orphanic ignored entities**, and **Orphanic Last scan**.
+- **No InfluxDB history is ever modified by Orphanic in 0.8.0.** Bulk deletion is explicitly deferred.
+
+All results are scoped to the current InfluxDB URL, organization, and bucket. Scanning is manual, potentially expensive on large buckets, and does not run automatically at startup. Stored findings reflect the last completed scan, not a live database subscription.
+
+For design and recheck constraints, see [`docs/ORPHANIC_RECHECK.md`](docs/ORPHANIC_RECHECK.md).
 
 ## License
 
