@@ -1,8 +1,8 @@
-"""Orphanic: independent, read-only InfluxDB orphan inventory.
+"""Orphanic: backend-agnostic, read-only orphan inventory.
 
-This component deliberately never examines the migration Timeline, Journal or
-Ledger. A physical Entity ID is orphaned if it has InfluxDB samples but no
-current matching Home Assistant Entity Registry entry.
+Orphanic compares history returned by the database backend against the live
+Home Assistant Entity Registry. It never examines migration Timeline, Journal
+or Ledger, and never implements backend-specific queries.
 """
 
 from __future__ import annotations
@@ -11,8 +11,6 @@ import asyncio
 from datetime import UTC, datetime
 import logging
 from typing import Any
-
-from influxdb_client import InfluxDBClient
 
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.config_entries import ConfigEntry
@@ -24,7 +22,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
-from .backends.influxdb_flux import InfluxConnectionSettings
+from .backends.base import HistoryBackend
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,84 +43,6 @@ def _format_time(value: str | None) -> str:
         return "—"
 
 
-def _flux_literal(value: str) -> str:
-    """Quote Flux string literals safely."""
-    import json
-
-    return json.dumps(value, ensure_ascii=False)
-
-
-def _inventory_query(bucket: str) -> str:
-    """Server-side counts and temporal bounds grouped by physical ID.
-
-    Only domain/entity_id tags matter. Strip _value before grouping to avoid
-    mixing incompatible Influx field types across measurement series.
-    """
-    return (
-        f'base = from(bucket: {_flux_literal(bucket)})\n'
-        f'  |> range(start: time(v: "{_EPOCH}"))\n'
-        '  |> filter(fn: (r) => exists r.domain and exists r.entity_id)\n'
-        '  |> keep(columns: ["domain", "entity_id", "_time"])\n'
-        '  |> group(columns: ["domain", "entity_id"])\n'
-        # Flux count() cannot aggregate a time-typed column. Supply one
-        # numeric constant per historical record and count those instead.
-        'base |> map(fn: (r) => ({ r with _value: 1 }))\n'
-        '  |> count(column: "_value")\n'
-        '  |> rename(columns: {_value: "record_count"})\n'
-        '  |> yield(name: "count")\n'
-        'base |> min(column: "_time") |> yield(name: "first")\n'
-        'base |> max(column: "_time") |> yield(name: "last")\n'
-    )
-
-
-def _read_inventory(settings: InfluxConnectionSettings) -> dict[str, dict[str, Any]]:
-    """Perform one read-only Flux inventory query in an executor thread."""
-    client = InfluxDBClient(
-        url=settings["url"],
-        token=settings["token"],
-        org=settings["organization"],
-        verify_ssl=settings["verify_ssl"],
-        timeout=180_000,
-    )
-    try:
-        tables = client.query_api().query(
-            _inventory_query(settings["bucket"]), org=settings["organization"]
-        )
-        records: dict[str, dict[str, Any]] = {}
-        for table in tables:
-            for row in table.records:
-                domain = row.values.get("domain")
-                object_id = row.values.get("entity_id")
-                if not isinstance(domain, str) or not isinstance(object_id, str):
-                    continue
-                if not domain or not object_id:
-                    continue
-                entity_id = f"{domain}.{object_id}"
-                item = records.setdefault(
-                    entity_id,
-                    {"entity_id": entity_id, "record_count": 0,
-                     "first_seen": None, "last_seen": None},
-                )
-                result = row.values.get("result")
-                if result == "count":
-                    item["record_count"] = int(row.values.get("record_count") or 0)
-                elif result in {"first", "last"}:
-                    timestamp = row.values.get("_time")
-                    if isinstance(timestamp, datetime):
-                        stamp = timestamp.astimezone(UTC).isoformat()
-                    elif timestamp is not None:
-                        stamp = str(timestamp)
-                    else:
-                        continue
-                    item["first_seen" if result == "first" else "last_seen"] = stamp
-        return {
-            entity_id: row for entity_id, row in records.items()
-            if int(row["record_count"]) > 0
-        }
-    finally:
-        client.close()
-
-
 class OrphanicManager:
     """Owns only Orphanic scan results and an independent ignore list."""
 
@@ -130,11 +50,11 @@ class OrphanicManager:
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
-        settings: InfluxConnectionSettings,
+        backend: HistoryBackend,
     ) -> None:
         self.hass = hass
         self.entry = entry
-        self.settings = settings
+        self._backend = backend
         self._store: Store[dict[str, Any]] = Store(hass, _STORE_VERSION, _STORE_KEY)
         self._records: dict[str, dict[str, Any]] = {}
         self._ignored: set[str] = set()
@@ -142,13 +62,9 @@ class OrphanicManager:
         self._last_error: str | None = None
         self._store_lock = asyncio.Lock()
         self._scan_task: asyncio.Task[None] | None = None
-        # A change of target must never reapply old scan results or ignores.
-        import hashlib
-        import json
-        identity = json.dumps(
-            [settings["url"], settings["organization"], settings["bucket"]]
-        )
-        self._storage_identity = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        # Reuse the backend's canonical storage identity; do not duplicate
+        # connection configuration or fingerprint logic in Orphanic.
+        self._storage_identity = backend.storage_identity
 
     @property
     def ignored_ids(self) -> list[str]:
@@ -242,7 +158,7 @@ class OrphanicManager:
         """Only a completed query may replace the previous confirmed result."""
         try:
             inventory = await self.hass.async_add_executor_job(
-                _read_inventory, self.settings
+                self._backend.list_physical_history
             )
             # Compare to the *current* Registry, after the database query.
             registry = er.async_get(self.hass)
