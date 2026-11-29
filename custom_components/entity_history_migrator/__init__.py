@@ -482,9 +482,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     orphanic_settings = linked_influxdb_settings(hass, entry)
     if orphanic_settings is not None:
-        orphanic = OrphanicManager(hass, entry, orphanic_settings)
-        await orphanic.async_load()
-        hass.data[DOMAIN][entry.entry_id]["orphanic"] = orphanic
+        try:
+            orphanic = OrphanicManager(hass, entry, orphanic_settings)
+            await orphanic.async_load()
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception(
+                "Orphanic initialization failed; existing migration features remain available"
+            )
+        else:
+            hass.data[DOMAIN][entry.entry_id]["orphanic"] = orphanic
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
