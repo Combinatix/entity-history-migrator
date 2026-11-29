@@ -2,6 +2,14 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.3 — 2026-11-29 — Checkbox-list Orphanic selection (feature branch)
+
+- Replaced the cumbersome dropdown multi-select with a visible Home Assistant LIST-mode multi-select, with all orphaned Entity IDs checked initially.
+- Placed the **Action** selector after the entity list; only **Ignore selected** is offered until safe deletion is implemented.
+- **Submit** now immediately adds the selected IDs to the Orphanic Ignore List, without the confusing extra confirmation dialog. The action is reversible through Configure.
+- Kept the compact domain-grouped primary Repairs menu and the database-neutral backend scan unchanged.
+- Updated translations and static validation. Checkbox rendering and default selection still require a Home Assistant UI test.
+
 ## 0.8.2 — 2026-11-29 — Domain-grouped Orphanic Repairs (feature branch)
 
 - Replaced the original 20-record listing on Orphanic's primary Repairs screen with one menu entry per orphaned entity domain, showing its count in descending order.

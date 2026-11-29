@@ -207,7 +207,8 @@
         "error": {
           "invalid_selection": "Choose one or more currently detected orphaned Entity IDs.",
           "stale_selection": "The result changed. Reopen the Repair and choose again.",
-          "save_failed": "Could not save the Ignore List."
+          "save_failed": "Could not save the Ignore List.",
+          "invalid_action": "Choose a supported action."
         },
         "step": {
           "init": {
@@ -216,18 +217,10 @@
           },
           "ignore_selected": {
             "title": "Orphanic — Select entities",
-            "description": "**Domain:** `{domain}`  \n**Orphaned Entity IDs:** {count}\n\nSelect one or more Entity IDs and press **Submit** to review your selection. Nothing will be ignored until you confirm.",
+            "description": "**Domain:** `{domain}`  \n**Orphaned Entity IDs:** {count}\n\nAll entities are initially selected. Uncheck any you do not want to ignore, choose an Action, then press **Submit**. Ignore only hides Orphanic warnings; it does not change InfluxDB history.",
             "data": {
-              "entity_ids": "Orphaned Entity IDs"
-            }
-          },
-          "confirm_ignore": {
-            "title": "Orphanic — Confirm ignore",
-            "description": "Add **{selected_count} Entity IDs** from the `{domain}` domain to the Orphanic Ignore List?\n\nThese entities will no longer appear as Orphanic warnings. **No database history will be modified or deleted.**",
-            "menu_options": {
-              "confirm_ignore_selected": "Confirm",
-              "back_to_selection": "← Back",
-              "back_to_domains": "← Domains"
+              "entity_ids": "Orphaned Entity IDs",
+              "action": "Action"
             }
           }
         }

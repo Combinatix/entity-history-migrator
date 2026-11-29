@@ -1,6 +1,6 @@
 # Orphanic — Recheck again and aggregated orphan management
 
-**Status:** 0.8.2 feature-branch test build. The initial 0.8.0 Flux scan failure was fixed in 0.8.1; 0.8.1 successfully displayed detected orphan IDs in Home Assistant. Domain-grouped Repairs navigation in 0.8.2 remains to be runtime tested.
+**Status:** 0.8.3 feature-branch test build. A 0.8.1 scan displayed orphaned IDs in Home Assistant; the revised visible LIST selection and final Submit are pending runtime UI testing.
 
 ## Definitions
 
@@ -19,14 +19,14 @@ Orphanic receives the existing configured `HistoryBackend` and invokes the datab
 - Queries must be read-only. Never write, copy, or delete historical data.
 - Do not run two overlapping scans. A failed scan must not overwrite a successful result or close an existing issue.
 
-## Repairs issue (0.8.2)
+## Repairs issue (0.8.3)
 
 - A single Orphan Detection issue represents all current nonignored orphans.
-- **Primary:** a compact menu groups orphans by domain. Domain entries display the number of orphaned Entity IDs, sorted by count (descending); **Recheck again** queues a new full scan and closes the flow.
-- **Secondary:** the selected domain opens the existing Home Assistant searchable multi-select. **Submit** only stages the selected Entity IDs; it does **not** change the Ignore List.
-- **Tertiary:** consistent with Migrator's Rename historical data workflow, a confirmation menu offers **Confirm**, **← Back** (returns to the secondary form with selection preserved), and **← Domains** (returns to primary without saving).
-- **Confirm** persists only the selected IDs in the independent Ignore List. This never deletes or changes database history.
-- If a fresh inventory has no nonignored orphans, remove the issue. Errors must preserve previously confirmed scan results and issues.
+- **Primary:** compact menu grouped by domain, with orphan counts ordered descending; **Recheck again** queues a new scan.
+- **Secondary:** a visible Home Assistant LIST-mode multi-select of the chosen domain's Entity IDs, all selected by default. Uncheck those to exclude.
+- **Action** appears below the entity selection. Only **Ignore selected** is currently enabled; future Delete actions will need a separate explicit confirmation.
+- **Submit** immediately persists the selected IDs in the standalone, editable Ignore List. There is no tertiary confirmation for this reversible operation.
+- A successful scan with zero nonignored orphans closes the issue. Failed scans preserve prior results and issue state.
 
 ## Ignore List
 

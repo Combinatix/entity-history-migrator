@@ -119,19 +119,21 @@ def main() -> int:
         and 'def __getattr__(self, name: str)' in orphanic_text
         and 'menu_options=options' in orphanic_text
         and 'key=lambda pair: (-pair[1], pair[0])' in orphanic_text
-        and "def async_step_back_to_selection(" in orphanic_text
-        and "def async_step_back_to_domains(" in orphanic_text
-        and "def async_step_confirm_ignore(" in orphanic_text
-        and "def async_step_confirm_ignore_selected(" in orphanic_text
-        and "if await manager.async_ignore(selected):" in orphanic_text,
-        "Orphanic groups domains, preserves selection, and confirms before ignore",
+        and "vol.Required(\"entity_ids\", default=default_selected)" in orphanic_text
+        and "mode=selector.SelectSelectorMode.LIST" in orphanic_text
+        and "vol.Required(\"action\", default=\"ignore\")" in orphanic_text
+        and 'action != "ignore"' in orphanic_text
+        and "if await manager.async_ignore(" in orphanic_text
+        and "def async_step_confirm_ignore(" not in orphanic_text
+        and "def async_step_back_to_selection(" not in orphanic_text,
+        "Orphanic groups domains and uses a checked LIST + Action + final Submit",
     )
     check(
-        set(orphanic_flow["step"]["confirm_ignore"]["menu_options"]) ==
-        {"confirm_ignore_selected", "back_to_selection", "back_to_domains"}
-        and "ignore_selected" in orphanic_flow["step"]
+        set(orphanic_flow["step"]) == {"init", "ignore_selected"}
+        and set(orphanic_flow["step"]["ignore_selected"]["data"]) ==
+        {"entity_ids", "action"}
         and "domain_count" in orphanic_flow["step"]["init"]["description"],
-        "Orphanic three-step Repairs translations include Confirm and Back actions",
+        "Orphanic two-step Repairs translations match selected UI actions",
     )
 
     python_files = sorted(COMPONENT.rglob("*.py")) + [Path(__file__)]
