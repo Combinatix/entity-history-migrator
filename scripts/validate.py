@@ -119,21 +119,54 @@ def main() -> int:
         and 'def __getattr__(self, name: str)' in orphanic_text
         and 'menu_options=options' in orphanic_text
         and 'key=lambda pair: (-pair[1], pair[0])' in orphanic_text
-        and "vol.Required(\"entity_ids\", default=default_selected)" in orphanic_text
-        and "mode=selector.SelectSelectorMode.LIST" in orphanic_text
-        and "vol.Required(\"action\", default=\"ignore\")" in orphanic_text
+        and 'rows = _selection_rows(available)' in orphanic_text
+        and 'mode=selector.SelectSelectorMode.LIST' in orphanic_text
+        and 'vol.Required("action", default="ignore")' in orphanic_text
         and 'action != "ignore"' in orphanic_text
-        and "if await manager.async_ignore(" in orphanic_text
-        and "def async_step_confirm_ignore(" not in orphanic_text
-        and "def async_step_back_to_selection(" not in orphanic_text,
-        "Orphanic groups domains and uses a checked LIST + Action + final Submit",
+        and "def async_step_confirm_ignore(" in orphanic_text
+        and "def async_step_back_to_selection(" in orphanic_text
+        and orphanic_text.count("await manager.async_ignore(") == 1
+        and "await manager.async_ignore(" in orphanic_text.split("def async_step_confirm_ignore(", 1)[1],
+        "Orphanic groups domains and prefix rows; only Confirm saves the selection",
     )
     check(
-        set(orphanic_flow["step"]) == {"init", "ignore_selected"}
-        and set(orphanic_flow["step"]["ignore_selected"]["data"]) ==
-        {"entity_ids", "action"}
+        set(orphanic_flow["step"]) == {"init", "ignore_selected", "review_ignore"}
+        and set(orphanic_flow["step"]["ignore_selected"]["data"]) == {"entity_ids", "action"}
+        and set(orphanic_flow["step"]["review_ignore"]["menu_options"]) ==
+        {"confirm_ignore", "back_to_selection", "back_to_domains"}
         and "domain_count" in orphanic_flow["step"]["init"]["description"],
-        "Orphanic two-step Repairs translations match selected UI actions",
+        "Orphanic grouped Repairs translations match UI actions",
+    )
+
+    # Execute the pure grouping function without importing Home Assistant.
+    import ast
+
+    tree = ast.parse(orphanic_text)
+    grouping = next(node for node in tree.body
+                    if isinstance(node, ast.FunctionDef) and node.name == "_selection_rows")
+    scope: dict[str, Any] = {}
+    exec(compile(ast.Module(body=[grouping], type_ignores=[]), "<grouping>", "exec"), scope)
+    make_rows = scope["_selection_rows"]
+    sample = ["sensor.aaa_led_test_wifi_rssi", "sensor.aaa_led_test_last_boot",
+              "sensor.byt3_power", "sensor.byt3_energy", "sensor.single", "sensor.byt30_power"]
+    expected = {
+        "group:sensor.aaa_led_test_": sorted(sample[:2]),
+        "group:sensor.byt3_": sorted(sample[2:4]),
+        "sensor.byt30_power": ["sensor.byt30_power"],
+        "sensor.single": ["sensor.single"],
+    }
+    rows = make_rows(sample)
+    check(rows == expected and list(rows) == list(expected)
+          and make_rows(list(reversed(sample))) == expected,
+          "Orphanic groups two or more by complete prefixes, groups first, stable ordering")
+    check(
+        make_rows([]) == {}
+        and make_rows(["sensor.foo_bar"]) == {"sensor.foo_bar": ["sensor.foo_bar"]}
+        and make_rows(["sensor.foo_bar", "sensor.foo_bar_baz"]) ==
+        {"group:sensor.foo_": ["sensor.foo_bar", "sensor.foo_bar_baz"]}
+        and make_rows(["sensor.foo_a", "switch.foo_a"]) ==
+        {"sensor.foo_a": ["sensor.foo_a"], "switch.foo_a": ["switch.foo_a"]},
+        "Orphanic grouping handles empty, singleton, prefix boundary and mixed-domain cases",
     )
 
     python_files = sorted(COMPONENT.rglob("*.py")) + [Path(__file__)]

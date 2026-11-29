@@ -1,6 +1,6 @@
 # Orphanic — Recheck again and aggregated orphan management
 
-**Status:** 0.8.3 feature-branch test build. A 0.8.1 scan displayed orphaned IDs in Home Assistant; the revised visible LIST selection and final Submit are pending runtime UI testing.
+**Status:** 0.8.4 feature-branch test build. A 0.8.1 scan displayed orphaned IDs in Home Assistant; prefix grouping and explicit confirmation are pending runtime UI testing.
 
 ## Definitions
 
@@ -19,13 +19,13 @@ Orphanic receives the existing configured `HistoryBackend` and invokes the datab
 - Queries must be read-only. Never write, copy, or delete historical data.
 - Do not run two overlapping scans. A failed scan must not overwrite a successful result or close an existing issue.
 
-## Repairs issue (0.8.3)
+## Repairs issue (0.8.4)
 
 - A single Orphan Detection issue represents all current nonignored orphans.
 - **Primary:** compact menu grouped by domain, with orphan counts ordered descending; **Recheck again** queues a new scan.
-- **Secondary:** a visible Home Assistant LIST-mode multi-select of the chosen domain's Entity IDs, all selected by default. Uncheck those to exclude.
+- **Secondary:** LIST-mode checkboxes for common-prefix groups (two or more IDs), then ungrouped Entity IDs. All rows start unchecked. Each group selects all of its members; no Other group.
 - **Action** appears below the entity selection. Only **Ignore selected** is currently enabled; future Delete actions will need a separate explicit confirmation.
-- **Submit** immediately persists the selected IDs in the standalone, editable Ignore List. There is no tertiary confirmation for this reversible operation.
+- **Submit** opens a review of the exact expanded Entity IDs. **Confirm** persists them in the standalone, editable Ignore List. **← Back** preserves unchanged selections; **← Domains** returns without saving.
 - A successful scan with zero nonignored orphans closes the issue. Failed scans preserve prior results and issue state.
 
 ## Ignore List

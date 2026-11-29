@@ -2,6 +2,14 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.4 — 2026-11-29 — Prefix-grouped Orphanic selection (feature branch)
+
+- Added disjoint checkbox groups for two or more Entity IDs sharing complete underscore-delimited prefixes, followed by individual ungrouped IDs.
+- No rows selected initially; no artificial Other group. Action remains below the list.
+- Restored Submit → Confirm / ← Back / ← Domains; the review lists exact expanded Entity IDs. Only Confirm updates the Ignore List.
+- Preserved selections on Back when group membership is unchanged; stale selections cannot silently add IDs.
+- No changes to the inventory backend, migration engine or historical data operations. Runtime UI verification remains pending.
+
 ## 0.8.3 — 2026-11-29 — Checkbox-list Orphanic selection (feature branch)
 
 - Replaced the cumbersome dropdown multi-select with a visible Home Assistant LIST-mode multi-select, with all orphaned Entity IDs checked initially.

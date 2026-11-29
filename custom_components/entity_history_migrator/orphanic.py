@@ -221,6 +221,43 @@ class OrphanicManager:
         ir.async_delete_issue(self.hass, DOMAIN, _ISSUE_ID)
 
 
+def _selection_rows(entity_ids: list[str]) -> dict[str, list[str]]:
+    """Build disjoint prefix groups first, followed by ungrouped Entity IDs.
+
+    Use the first underscore-delimited token as a bucket, then extend to the
+    longest shared complete token prefix. Never group partial words or invent
+    an Other group. Group keys cannot collide with actual HA Entity IDs.
+    """
+    buckets: dict[str, list[str]] = {}
+    singles: list[str] = []
+    for entity_id in sorted(set(entity_ids)):
+        domain, _, object_id = entity_id.partition(".")
+        first, sep, _ = object_id.partition("_")
+        if not sep or not first:
+            singles.append(entity_id)
+            continue
+        buckets.setdefault(f"{domain}.{first}_", []).append(entity_id)
+
+    groups: dict[str, list[str]] = {}
+    for prefix, members in buckets.items():
+        if len(members) < 2:
+            singles.extend(members)
+            continue
+        parts = [member[len(prefix):].split("_") for member in members]
+        while all(len(part) > 1 for part in parts):
+            token = parts[0][0]
+            if not token or any(part[0] != token for part in parts):
+                break
+            prefix += token + "_"
+            parts = [part[1:] for part in parts]
+        groups[f"group:{prefix}"] = members
+
+    return {
+        **dict(sorted(groups.items())),
+        **{entity_id: [entity_id] for entity_id in sorted(singles)},
+    }
+
+
 class OrphanicRepairFlow(RepairsFlow):
     """Domain-based Repairs flow using Migrator-style form and confirmation."""
 
@@ -275,6 +312,8 @@ class OrphanicRepairFlow(RepairsFlow):
             if domain not in self._domain_counts(manager):
                 return await self.async_step_init()
             self._selected_domain = domain
+            self._selected_rows = []
+            self._selection_snapshot = {}
             return await self.async_step_ignore_selected()
 
         return async_select_domain
@@ -320,7 +359,7 @@ class OrphanicRepairFlow(RepairsFlow):
     async def async_step_ignore_selected(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        """Secondary dialog: select history IDs and submit the chosen action."""
+        """Select disjoint groups or individual IDs, then review before saving."""
         manager = self._manager()
         if manager is None:
             return self.async_abort(reason="integration_not_loaded")
@@ -328,9 +367,11 @@ class OrphanicRepairFlow(RepairsFlow):
         if not available:
             return await self.async_step_init()
 
+        rows = _selection_rows(available)
+        previous_rows = getattr(self, "_selection_snapshot", {})
+        selected = getattr(self, "_selected_rows", [])
         errors: dict[str, str] = {}
-        selected: Any = available
-        action: Any = "ignore"
+
         if user_input is not None:
             selected = user_input.get("entity_ids", [])
             action = user_input.get("action")
@@ -338,43 +379,56 @@ class OrphanicRepairFlow(RepairsFlow):
                 not isinstance(selected, list)
                 or not selected
                 or not all(isinstance(item, str) for item in selected)
-                or not set(selected).issubset(available)
             ):
                 errors["entity_ids"] = "invalid_selection"
+            elif any(
+                key not in rows or previous_rows.get(key) != rows[key]
+                for key in selected
+            ):
+                errors["base"] = "stale_selection"
             if action != "ignore":
                 errors["action"] = "invalid_action"
 
             if not errors:
-                # Ignore is reversible in Configure; unlike Delete, it does
-                # not require a separate confirmation dialog.
-                try:
-                    if await manager.async_ignore(list(dict.fromkeys(selected))):
-                        return self.async_abort(reason="orphanic_ignore_saved")
-                    errors["base"] = "stale_selection"
-                except Exception:
-                    _LOGGER.exception("Failed to save Orphanic ignore list")
-                    errors["base"] = "save_failed"
+                self._selected_rows = list(dict.fromkeys(selected))
+                self._pending_ids = sorted({
+                    entity_id
+                    for key in self._selected_rows
+                    for entity_id in rows[key]
+                })
+                self._selection_snapshot = rows
+                return await self.async_step_review_ignore()
 
-        # All currently visible IDs start checked. On a validation error,
-        # preserve the user's actual selection, including an empty selection.
-        default_selected = (
-            [item for item in selected if item in available]
-            if isinstance(selected, list)
-            else available
-        )
+        # Preserve only rows whose membership is unchanged. Never silently
+        # include a newly discovered orphan in a previously selected group.
+        default_selected = [
+            key for key in selected
+            if isinstance(key, str) and key in rows
+            and previous_rows.get(key) == rows[key]
+        ] if isinstance(selected, list) else []
+        self._selected_rows = default_selected
+        self._selection_snapshot = rows
+        options = [
+            {
+                "value": key,
+                "label": (
+                    f"{key.removeprefix('group:')} ({len(members)})"
+                    if key.startswith("group:") else key
+                ),
+            }
+            for key, members in rows.items()
+        ]
         return self.async_show_form(
             step_id="ignore_selected",
             data_schema=vol.Schema({
                 vol.Required("entity_ids", default=default_selected):
                     selector.SelectSelector(
                         selector.SelectSelectorConfig(
-                            options=available,
+                            options=options,
                             multiple=True,
                             mode=selector.SelectSelectorMode.LIST,
                         )
                     ),
-                # Keep Action below the entity list so that future
-                # non-destructive/destructive actions can share this layout.
                 vol.Required("action", default="ignore"):
                     selector.SelectSelector(
                         selector.SelectSelectorConfig(
@@ -391,3 +445,50 @@ class OrphanicRepairFlow(RepairsFlow):
                 "count": str(len(available)),
             },
         )
+
+    async def async_step_review_ignore(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Display the exact expanded IDs; Submit alone does not save."""
+        pending = getattr(self, "_pending_ids", [])
+        if not pending:
+            return await self.async_step_ignore_selected()
+        return self.async_show_menu(
+            step_id="review_ignore",
+            menu_options=["confirm_ignore", "back_to_selection", "back_to_domains"],
+            description_placeholders={
+                "count": str(len(pending)),
+                "entity_ids": "\n".join(f"- `{entity_id}`" for entity_id in pending),
+            },
+        )
+
+    async def async_step_back_to_selection(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        return await self.async_step_ignore_selected()
+
+    async def async_step_back_to_domains(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        self._selected_rows = []
+        self._pending_ids = []
+        self._selection_snapshot = {}
+        return await self.async_step_init()
+
+    async def async_step_confirm_ignore(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Only explicit Confirm may persist the reviewed physical IDs."""
+        manager = self._manager()
+        if manager is None:
+            return self.async_abort(reason="integration_not_loaded")
+        pending = getattr(self, "_pending_ids", [])
+        if not pending or not set(pending).issubset(self._available_ids(manager)):
+            return self.async_abort(reason="stale_selection")
+        try:
+            if await manager.async_ignore(pending):
+                return self.async_abort(reason="orphanic_ignore_saved")
+            return self.async_abort(reason="stale_selection")
+        except Exception:
+            _LOGGER.exception("Failed to save Orphanic ignore list")
+            return self.async_abort(reason="save_failed")

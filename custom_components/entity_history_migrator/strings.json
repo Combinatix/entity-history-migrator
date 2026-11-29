@@ -217,10 +217,19 @@
           },
           "ignore_selected": {
             "title": "Orphanic — Select entities",
-            "description": "**Domain:** `{domain}`  \n**Orphaned Entity IDs:** {count}\n\nAll entities are initially selected. Uncheck any you do not want to ignore, choose an Action, then press **Submit**. Ignore only hides Orphanic warnings; it does not change InfluxDB history.",
+            "description": "**Domain:** `{domain}`  \n**Orphaned Entity IDs:** {count}\n\nSelect groups or individual Entity IDs to ignore. A prefix group selects all its listed members. Choose an Action and press **Submit** to review your selection. No InfluxDB history will be modified.",
             "data": {
-              "entity_ids": "Orphaned Entity IDs",
+              "entity_ids": "Groups and individual Entity IDs",
               "action": "Action"
+            }
+          },
+          "review_ignore": {
+            "title": "Orphanic — Confirm ignore",
+            "description": "Add **{count} Entity IDs** to the Ignore List?\n\n{entity_ids}\n\nIgnore only hides Orphanic warnings; no historical data will be modified.",
+            "menu_options": {
+              "confirm_ignore": "Confirm",
+              "back_to_selection": "← Back",
+              "back_to_domains": "← Domains"
             }
           }
         }
