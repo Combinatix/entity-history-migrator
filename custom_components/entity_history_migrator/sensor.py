@@ -49,6 +49,7 @@ async def async_setup_entry(
             OrphanicCountSensor(entry, orphanic, "orphaned", "Orphaned entities", "mdi:database-alert"),
             OrphanicCountSensor(entry, orphanic, "ignored", "Orphanic ignored entities", "mdi:database-minus"),
             OrphanicLastScanSensor(entry, orphanic),
+            OrphanicStatusSensor(entry, orphanic),
         ])
     async_add_entities(sensors)
 
@@ -121,3 +122,25 @@ class OrphanicLastScanSensor(SensorEntity):
         from datetime import datetime
         value = self._manager.last_scan
         self._attr_native_value = datetime.fromisoformat(value) if value else None
+
+
+class OrphanicStatusSensor(SensorEntity):
+    """Current status of the manually requested Orphanic inventory."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_should_poll = True
+    _attr_name = "Orphanic Scan status"
+    _attr_icon = "mdi:database-clock"
+
+    def __init__(self, entry: ConfigEntry, manager: OrphanicManager) -> None:
+        self._manager = manager
+        self._attr_unique_id = f"{entry.entry_id}_orphanic_scan_status"
+        self._attr_device_info = {
+            "identifiers": {(DOMAIN, entry.entry_id)},
+            "name": "Entity History Migrator",
+            "manufacturer": "Combinatix",
+        }
+
+    async def async_update(self) -> None:
+        self._attr_native_value = self._manager.scan_status
