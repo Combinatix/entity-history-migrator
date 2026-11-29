@@ -3,7 +3,7 @@
 from homeassistant.const import Platform
 
 DOMAIN = "entity_history_migrator"
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 
 PLATFORMS = [Platform.SENSOR, Platform.BUTTON]
 
