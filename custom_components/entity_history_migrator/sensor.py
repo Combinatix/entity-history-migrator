@@ -13,6 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import DOMAIN
 from .engine.journal import ProcessingJournal
 from .engine.timeline import EntityTimeline
+from .orphanic import OrphanicManager
 
 SCAN_INTERVAL = timedelta(seconds=5)
 
@@ -38,12 +39,18 @@ async def async_setup_entry(
     journal: ProcessingJournal = data["journal"]
     timeline: EntityTimeline = data["timeline"]
 
-    async_add_entities(
-        [
-            MigratorCountSensor(entry, journal, timeline, key, name, icon)
-            for key, name, icon in _SENSOR_DEFINITIONS
-        ]
-    )
+    sensors = [
+        MigratorCountSensor(entry, journal, timeline, key, name, icon)
+        for key, name, icon in _SENSOR_DEFINITIONS
+    ]
+    orphanic = data.get("orphanic")
+    if isinstance(orphanic, OrphanicManager):
+        sensors.extend([
+            OrphanicCountSensor(entry, orphanic, "orphaned", "Orphaned entities", "mdi:database-alert"),
+            OrphanicCountSensor(entry, orphanic, "ignored", "Orphanic ignored entities", "mdi:database-minus"),
+            OrphanicLastScanSensor(entry, orphanic),
+        ])
+    async_add_entities(sensors)
 
 
 class MigratorCountSensor(SensorEntity):
@@ -66,6 +73,7 @@ class MigratorCountSensor(SensorEntity):
         self._timeline = timeline
         self._key = key
         self._attr_unique_id = f"{entry.entry_id}_{key}"
+        self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}, "name": "Entity History Migrator", "manufacturer": "Combinatix"}
         self._attr_name = name
         self._attr_icon = icon
         self._attr_native_value = 0
@@ -73,3 +81,43 @@ class MigratorCountSensor(SensorEntity):
     async def async_update(self) -> None:
         """Refresh the count from persistent journal state."""
         self._attr_native_value = self._journal.summary(self._timeline)[self._key]
+
+
+class OrphanicCountSensor(SensorEntity):
+    """Number of current Orphanic findings or ignored Entity IDs."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_should_poll = True
+
+    def __init__(self, entry: ConfigEntry, manager: OrphanicManager, key: str, name: str, icon: str) -> None:
+        self._manager = manager
+        self._key = key
+        self._attr_unique_id = f"{entry.entry_id}_orphanic_{key}"
+        self._attr_name = name
+        self._attr_icon = icon
+        self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}, "name": "Entity History Migrator", "manufacturer": "Combinatix"}
+
+    async def async_update(self) -> None:
+        self._attr_native_value = self._manager.active_count if self._key == "orphaned" else self._manager.ignored_count
+
+
+class OrphanicLastScanSensor(SensorEntity):
+    """Show the UTC timestamp of the last completed Orphanic scan."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_should_poll = True
+    _attr_device_class = "timestamp"
+    _attr_name = "Orphanic Last scan"
+    _attr_icon = "mdi:clock-check-outline"
+
+    def __init__(self, entry: ConfigEntry, manager: OrphanicManager) -> None:
+        self._manager = manager
+        self._attr_unique_id = f"{entry.entry_id}_orphanic_last_scan"
+        self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}, "name": "Entity History Migrator", "manufacturer": "Combinatix"}
+
+    async def async_update(self) -> None:
+        from datetime import datetime
+        value = self._manager.last_scan
+        self._attr_native_value = datetime.fromisoformat(value) if value else None
