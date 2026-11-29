@@ -1,3 +1,15 @@
+# Changelog
+
+Notable changes to Entity History Migrator are recorded here.
+
+## 0.8.1 — 2026-11-29 — Orphanic test build (feature branch)
+
+- Fixed the initial Orphanic scan failure from InfluxDB Flux `unsupported aggregate column type time`: record counts now aggregate numeric values instead of the `_time` column.
+- Routed the full physical-entity inventory through the existing `HistoryBackend` abstraction; the optimized single-query Flux implementation now lives only in `backends/influxdb_flux.py`.
+- Orphanic now reuses the backend's storage identity and has no direct database client or query-language dependency.
+- Preserved independent Orphanic ignore state and the existing migration Worker, Timeline, Journal and Ledger behavior.
+- Static GitHub Actions checks are available; the revised inventory query still requires live InfluxDB/HA verification before release.
+
 ## 0.8.0 — Orphanic preview (feature branch)
 
 - Added isolated Orphanic read-only inventory of InfluxDB physical entity IDs compared with current HA Entity Registry.
@@ -5,11 +17,7 @@
 - Added one aggregated Orphan Detection Repairs issue with Recheck again and Ignore selected.
 - Added a persistent, storage-target-scoped Ignore List and management through Options → Orphanic — Ignored entities.
 - No automatic deletion, migration write, bulk delete, or periodic scanning. Existing migration Worker, Timeline, Journal and Ledger algorithms are unchanged.
-- Runtime validation against Home Assistant and a test InfluxDB bucket is still required; do not deploy to production as a validated release.
-
-# Changelog
-
-Notable changes to Entity History Migrator are recorded here.
+- Initial Home Assistant startup and entity registration were observed working, but the first live Orphanic scan failed on a Flux time-column aggregation. Follow-up correction is part of 0.8.1.
 
 ## 0.7.13 — 2026-11-08
 
