@@ -28,7 +28,7 @@ from ..const import (
 )
 
 from ..helpers import split_entity_id
-from .base import BackendCapabilities, HistoryBackend, LedgerEntry
+from .base import BackendCapabilities, HistoryBackend, LedgerEntry, PhysicalHistory
 
 CONF_INFLUXDB_ENTRY_ID = "influxdb_entry_id"
 
@@ -170,6 +170,28 @@ def _history_time_bounds_query(bucket: str, entity_id: str) -> str:
         'last = data |> max(column: "_time") |> set(key: "bound", value: "last")\n'
         'union(tables: [first, last])\n'
         '  |> keep(columns: ["_time", "bound"])'
+    )
+
+
+def _physical_history_inventory_query(bucket: str) -> str:
+    """One read-only physical-ID inventory, independent of the migration ledger.
+
+    HA stores its domain and entity_id in separate InfluxDB tags. Group
+    *after* dropping _value, so mixed field types can share a group. Flux
+    count() does not accept a time column; count numeric constants instead.
+    """
+    return (
+        f'base = from(bucket: {_flux_string(bucket)})\n'
+        f'  |> range(start: time(v: {_flux_string(_EPOCH)}))\n'
+        '  |> filter(fn: (r) => exists r.domain and exists r.entity_id)\n'
+        '  |> keep(columns: ["domain", "entity_id", "_time"])\n'
+        '  |> group(columns: ["domain", "entity_id"])\n'
+        'base |> map(fn: (r) => ({ r with _value: 1 }))\n'
+        '  |> count(column: "_value")\n'
+        '  |> rename(columns: {_value: "record_count"})\n'
+        '  |> yield(name: "count")\n'
+        'base |> min(column: "_time") |> yield(name: "first")\n'
+        'base |> max(column: "_time") |> yield(name: "last")\n'
     )
 
 
@@ -345,6 +367,61 @@ class InfluxDBFluxBackend(HistoryBackend):
                     elif bound == "last":
                         last = value
             return first, last
+        finally:
+            client.close()
+
+    def list_physical_history(self) -> dict[str, PhysicalHistory]:
+        """Inventory stored domain.entity_id pairs for a backend-agnostic caller."""
+        client = self._new_client()
+        try:
+            tables = client.query_api().query(
+                _physical_history_inventory_query(self.settings["bucket"]),
+                org=self.settings["organization"],
+            )
+            results: dict[str, PhysicalHistory] = {}
+            for table in tables:
+                for row in table.records:
+                    domain = row.values.get("domain")
+                    object_id = row.values.get("entity_id")
+                    if not isinstance(domain, str) or not isinstance(object_id, str):
+                        continue
+                    if not domain or not object_id:
+                        continue
+                    entity_id = f"{domain}.{object_id}"
+                    item = results.setdefault(
+                        entity_id,
+                        {
+                            "entity_id": entity_id,
+                            "record_count": 0,
+                            "first_seen": None,
+                            "last_seen": None,
+                        },
+                    )
+                    result = row.values.get("result")
+                    if result == "count":
+                        item["record_count"] = int(row.values.get("record_count") or 0)
+                    elif result in {"first", "last"}:
+                        timestamp = row.get_time()
+                        if timestamp is None:
+                            raise RuntimeError(
+                                f"InfluxDB returned a {result} bound without _time "
+                                f"for {entity_id}"
+                            )
+                        if timestamp.tzinfo is None:
+                            timestamp = timestamp.replace(tzinfo=UTC)
+                        iso_time = timestamp.astimezone(UTC).isoformat()
+                        item["first_seen" if result == "first" else "last_seen"] = iso_time
+            # Never treat an incomplete backend result as a complete scan.
+            for item in results.values():
+                if (
+                    not item["record_count"]
+                    or item["first_seen"] is None
+                    or item["last_seen"] is None
+                ):
+                    raise RuntimeError(
+                        f"InfluxDB inventory is incomplete for {item['entity_id']}"
+                    )
+            return results
         finally:
             client.close()
 
