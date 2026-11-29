@@ -1,7 +1,7 @@
 """Orphanic: backend-agnostic, read-only orphan inventory.
 
 Orphanic compares history returned by the database backend against the live
-Home Assistant Entity Registry. It never examines migration Timeline, Journal
+Home Assistant Entity Registry and live State Machine. It never examines migration Timeline, Journal
 or Ledger, and never implements backend-specific queries.
 """
 
@@ -43,6 +43,12 @@ def _format_time(value: str | None) -> str:
         return dt_util.as_local(parsed).strftime("%Y-%m-%d %H:%M:%S %Z") if parsed else "—"
     except (TypeError, ValueError):
         return "—"
+
+
+def _current_entity_ids(hass: HomeAssistant) -> set[str]:
+    """Include registered (even disabled) and live unregistered entities."""
+    registry = er.async_get(hass)
+    return set(registry.entities) | set(hass.states.async_entity_ids())
 
 
 class OrphanicManager:
@@ -162,9 +168,8 @@ class OrphanicManager:
             inventory = await self.hass.async_add_executor_job(
                 self._backend.list_physical_history
             )
-            # Compare to the *current* Registry, after the database query.
-            registry = er.async_get(self.hass)
-            current_ids = set(registry.entities)
+            # Read both live HA collections after the database query.
+            current_ids = _current_entity_ids(self.hass)
             new_orphans = {
                 entity_id: record for entity_id, record in inventory.items()
                 if entity_id not in current_ids
@@ -248,7 +253,7 @@ class OrphanicRepairFlow(RepairsFlow):
         ]
 
     def _clear_selection(self) -> None:
-        self._selected_ids: list[str] = []
+        self._selected_ids: list[str] | None = None
         self._pending_ids: list[str] = []
         self._leaf_snapshot: tuple[str, ...] = ()
         self._menu_level: PrefixLevel | None = None
@@ -404,9 +409,12 @@ class OrphanicRepairFlow(RepairsFlow):
         self._menu_level = None
         self._group_options = {}
         self._leaf_snapshot = level.individuals
-        self._selected_ids = [
-            item for item in self._selected_ids if item in level.individuals
-        ]
+        # A new leaf starts fully selected; an explicitly empty selection is
+        # distinct from a new leaf. Never select newly added IDs on Back.
+        self._selected_ids = (
+            list(level.individuals) if self._selected_ids is None else
+            [item for item in self._selected_ids if item in level.individuals]
+        )
         return self.async_show_form(
             step_id="ignore_selected",
             data_schema=vol.Schema({
@@ -423,6 +431,7 @@ class OrphanicRepairFlow(RepairsFlow):
                         selector.SelectSelectorConfig(
                             options=[
                                 {"value": "ignore", "label": "Ignore selected"},
+                                {"value": "delete", "label": "Delete selected"},
                                 {"value": "back", "label": "← Back"},
                             ],
                             mode=selector.SelectSelectorMode.DROPDOWN,
@@ -466,7 +475,7 @@ class OrphanicRepairFlow(RepairsFlow):
             or not set(selected).issubset(level.individuals)
         ):
             return self.async_abort(reason="stale_selection")
-        if action != "ignore":
+        if action not in ("ignore", "delete"):
             errors["action"] = "invalid_action"
 
         self._selected_ids = (
@@ -478,8 +487,21 @@ class OrphanicRepairFlow(RepairsFlow):
         if errors:
             return self._render_form(level, errors)
 
+        if action == "delete":
+            self._pending_ids = []
+            return await self.async_step_delete_unavailable()
+
         self._pending_ids = list(self._selected_ids)
         return await self.async_step_review_ignore()
+
+    async def async_step_delete_unavailable(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Inform only; never enqueue or execute a database operation."""
+        return self.async_show_menu(
+            step_id="delete_unavailable",
+            menu_options=["back_to_selection", "back_to_domains"],
+        )
 
     async def async_step_review_ignore(
         self, user_input: dict[str, Any] | None = None

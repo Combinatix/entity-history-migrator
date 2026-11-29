@@ -2,6 +2,15 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.6 — 2026-11-29 — Live entity detection and shared Ignore List navigation
+
+- Compare database history with the union of the current Entity Registry and live State Machine, including unregistered entities such as sun.sun.
+- Initially check all leaf Entity IDs; preserve the exact edited selection on review Back and validation errors.
+- Add Delete selected as an informational-only action, with no database or Ignore List modification.
+- Reuse EntityPrefixNavigator in Configure → Orphanic — Ignored entities, with domain/prefix navigation, Back, checked leaves and explicit Remove confirmation.
+- Request a scan through the existing unignore operation after confirmation. Migration engine and database write behavior unchanged.
+- Add isolated flow and live entity set tests; HA runtime tests pending.
+
 ## 0.8.5 — 2026-11-29 — Recursive Orphanic prefix navigation (feature branch)
 
 - Replace group checkboxes with native recursive prefix menus, with Individual entities only at mixed levels.

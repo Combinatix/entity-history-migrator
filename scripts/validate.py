@@ -125,13 +125,33 @@ def main() -> int:
         "Orphanic uses native recursive menus, leaf checkboxes and explicit Confirm",
     )
     check(
-        set(orphanic_flow["step"]) == {"init", "select_group", "ignore_selected", "review_ignore"}
+        set(orphanic_flow["step"]) == {"init", "select_group", "ignore_selected", "review_ignore", "delete_unavailable"}
         and set(orphanic_flow["step"]["ignore_selected"]["data"]) == {"entity_ids", "action"}
         and set(orphanic_flow["step"]["review_ignore"]["menu_options"]) ==
         {"confirm_ignore", "back_to_selection", "back_to_domains"}
         and "scope" in orphanic_flow["step"]["select_group"]["description"]
         and "scope" in orphanic_flow["step"]["ignore_selected"]["description"],
         "Orphanic recursive Repairs translations match UI actions",
+    )
+
+    config_flow_text = (COMPONENT / "config_flow.py").read_text(encoding="utf-8")
+    options_flow = load_json(strings_path)["options"]
+    check(
+        "current_ids = _current_entity_ids(self.hass)" in orphanic_text
+        and "set(registry.entities) | set(hass.states.async_entity_ids())" in orphanic_text,
+        "Orphanic scans both Registry and live State Machine",
+    )
+    check(
+        "from .entity_navigation import EntityPrefixNavigator, PrefixLevel" in config_flow_text
+        and config_flow_text.count("await manager.async_unignore(") == 1
+        and "await manager.async_unignore(" in config_flow_text.split("def async_step_confirm_remove(", 1)[1]
+        and {"orphanic_ignored", "ignored_select_group", "ignored_select_entities", "review_remove"}
+            <= set(options_flow["step"])
+        and set(options_flow["step"]["review_remove"]["menu_options"]) ==
+            {"confirm_remove", "back_to_selection", "back_to_domains"}
+        and set(orphanic_flow["step"]["delete_unavailable"]["menu_options"]) ==
+            {"back_to_selection", "back_to_domains"},
+        "Ignored entities navigation and informational Delete translations match",
     )
 
     import runpy

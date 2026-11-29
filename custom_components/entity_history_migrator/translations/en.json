@@ -43,10 +43,7 @@
       },
       "orphanic_ignored": {
         "title": "Orphanic — Ignored entities",
-        "description": "Select Entity IDs to remove from the Orphanic Ignore List. Historical data will not be deleted. A new scan is queued after updating the list.",
-        "data": {
-          "entity_ids": "Remove from Ignore List"
-        }
+        "description": "**{count} ignored Entity IDs** in **{domain_count} domains**\n\nChoose a domain to browse the Ignore List."
       },
       "orphanic_empty": {
         "title": "Orphanic — Ignored entities",
@@ -54,15 +51,39 @@
         "menu_options": {
           "init": "Back to settings"
         }
+      },
+      "ignored_select_group": {
+        "title": "Orphanic — Select group",
+        "description": "**Scope:** `{scope}`  \n**Ignored Entity IDs:** {count}\n\nChoose a prefix group or Individual entities to browse its Entity IDs."
+      },
+      "ignored_select_entities": {
+        "title": "Orphanic — Ignored entities",
+        "description": "**Scope:** `{scope}`  \n**Ignored Entity IDs:** {count}\n\nUncheck any Entity IDs you want to keep ignored. Choose **Remove from Ignore List** and press **Submit** to review, or choose **← Back** and press **Submit**. Historical data will not be deleted.",
+        "data": {
+          "entity_ids": "Ignored Entity IDs",
+          "action": "Action"
+        }
+      },
+      "review_remove": {
+        "title": "Orphanic — Confirm removal",
+        "description": "Remove **{count} Entity IDs** from the Ignore List?\n\n{entity_ids}\n\nA scan will refresh the findings. No historical data will be modified.",
+        "menu_options": {
+          "confirm_remove": "Confirm",
+          "back_to_selection": "← Back",
+          "back_to_domains": "← Domains"
+        }
       }
     },
     "abort": {
       "orphanic_not_loaded": "Orphanic is not loaded. Reload the integration first.",
-      "orphanic_ignore_updated": "Removed selected Entity IDs from the Ignore List. Orphanic is rescanning."
+      "orphanic_ignore_updated": "Removed selected Entity IDs from the Ignore List. Orphanic is rescanning.",
+      "orphanic_stale_selection": "The selection changed while this dialog was open. Reopen the Ignore List and select again.",
+      "orphanic_save_failed": "Could not save the Orphanic Ignore List. No history was modified."
     },
     "error": {
       "invalid_selection": "Choose one or more valid ignored Entity IDs.",
-      "save_failed": "Could not save Orphanic Ignore List."
+      "save_failed": "Could not save Orphanic Ignore List.",
+      "invalid_action": "Choose a supported action."
     }
   },
   "issues": {
@@ -194,7 +215,7 @@
     },
     "orphanic_detection": {
       "title": "Orphanic: {count} orphaned Entity IDs",
-      "description": "Orphanic found **{count} Entity IDs** with historical data in InfluxDB that do not exist in the Home Assistant Entity Registry. Last successful scan: {last_scan}. No historical data has been modified.",
+      "description": "Orphanic found **{count} Entity IDs** with historical data in InfluxDB that are absent from both the Home Assistant Entity Registry and State Machine. Last successful scan: {last_scan}. No historical data has been modified.",
       "fix_flow": {
         "abort": {
           "integration_not_loaded": "Entity History Migrator / Orphanic is not loaded.",
@@ -217,7 +238,7 @@
           },
           "ignore_selected": {
             "title": "Orphanic — Select entities",
-            "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\n\nSelect individual Entity IDs, choose **Ignore selected** and press **Submit** to review. To return, choose **← Back** and press **Submit**; no selection is required. No InfluxDB history will be modified.",
+            "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\n\nUncheck any Entity IDs you want to exclude. Choose **Ignore selected** and press **Submit** to review. **Delete selected** is not implemented yet. To return, choose **← Back** and press **Submit**; no selection is required. No InfluxDB history will be modified.",
             "data": {
               "entity_ids": "Orphaned Entity IDs",
               "action": "Action"
@@ -235,6 +256,14 @@
           "select_group": {
             "title": "Orphanic — Select group",
             "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\n\nChoose a prefix group or Individual entities to browse its Entity IDs."
+          },
+          "delete_unavailable": {
+            "title": "Orphanic — Delete selected",
+            "description": "Deleting historical data is not implemented yet.\n\nNo historical data or Ignore List entries have been modified.",
+            "menu_options": {
+              "back_to_selection": "← Back",
+              "back_to_domains": "← Domains"
+            }
           }
         }
       }
