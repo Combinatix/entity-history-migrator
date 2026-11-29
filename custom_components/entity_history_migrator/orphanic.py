@@ -137,6 +137,7 @@ class OrphanicManager:
         self._ignored: set[str] = set()
         self._last_scan: str | None = None
         self._last_error: str | None = None
+        self._store_lock = asyncio.Lock()
         self._scan_task: asyncio.Task[None] | None = None
         # A change of target must never reapply old scan results or ignores.
         import hashlib
@@ -196,12 +197,13 @@ class OrphanicManager:
         self.sync_issue()
 
     async def _async_save(self) -> None:
-        await self._store.async_save({
+        async with self._store_lock:
+            await self._store.async_save({
             "storage_identity": self._storage_identity,
             "ignored": sorted(self._ignored),
             "records": self._records,
-            "last_scan": self._last_scan,
-        })
+                "last_scan": self._last_scan,
+            })
 
     def sync_issue(self) -> None:
         """Maintain exactly one Repairs issue for all nonignored orphans."""
@@ -319,7 +321,7 @@ class OrphanicRepairFlow(RepairsFlow):
         if not items:
             return self.async_abort(reason="orphanic_no_items")
         detail_lines = [
-            f"- \`{r['entity_id']}\` — {int(r.get('record_count', 0)):,} records; "
+            f"- `{r['entity_id']}` — {int(r.get('record_count', 0)):,} records; "
             f"{_format_time(r.get('first_seen'))} → {_format_time(r.get('last_seen'))}"
             for r in items[:20]
         ]
