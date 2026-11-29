@@ -476,21 +476,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async_sync_conflict_issues(hass, entry, journal, timeline)
 
-    # Orphanic uses only the linked Influx connection and the current Entity Registry.
-    # It never reads migration Timeline, Journal, or Ledger.
-    from .backends import linked_influxdb_settings
-
-    orphanic_settings = linked_influxdb_settings(hass, entry)
-    if orphanic_settings is not None:
-        try:
-            orphanic = OrphanicManager(hass, entry, orphanic_settings)
-            await orphanic.async_load()
-        except Exception:  # noqa: BLE001
-            _LOGGER.exception(
-                "Orphanic initialization failed; existing migration features remain available"
-            )
-        else:
-            hass.data[DOMAIN][entry.entry_id]["orphanic"] = orphanic
+    # Orphanic shares the database backend abstraction, not the migration
+    # Timeline, Journal, Ledger, or Worker state.
+    try:
+        orphanic = OrphanicManager(hass, entry, backend)
+        await orphanic.async_load()
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception(
+            "Orphanic initialization failed; existing migration features remain available"
+        )
+    else:
+        hass.data[DOMAIN][entry.entry_id]["orphanic"] = orphanic
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
