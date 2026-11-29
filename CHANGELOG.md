@@ -2,6 +2,14 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.2 — 2026-11-29 — Domain-grouped Orphanic Repairs (feature branch)
+
+- Replaced the original 20-record listing on Orphanic's primary Repairs screen with one menu entry per orphaned entity domain, showing its count in descending order.
+- Added a secondary domain-scoped, searchable multi-select of orphaned Entity IDs.
+- Added a Migrator-style tertiary confirmation menu with **Confirm**, **← Back** (preserves the selection), and **← Domains** (returns to the primary menu).
+- Ignore List updates happen only after **Confirm**. Existing read-only scan results, database backend isolation, and the migration Worker are unchanged.
+- Added static checks for dynamic domain options, confirmation navigation and translation consistency; Home Assistant runtime UI validation is pending.
+
 ## 0.8.1 — 2026-11-29 — Orphanic test build (feature branch)
 
 - Fixed the initial Orphanic scan failure from InfluxDB Flux `unsupported aggregate column type time`: record counts now aggregate numeric values instead of the `_time` column.
