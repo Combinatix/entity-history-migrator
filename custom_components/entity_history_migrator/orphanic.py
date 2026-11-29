@@ -64,8 +64,11 @@ def _inventory_query(bucket: str) -> str:
         '  |> filter(fn: (r) => exists r.domain and exists r.entity_id)\n'
         '  |> keep(columns: ["domain", "entity_id", "_time"])\n'
         '  |> group(columns: ["domain", "entity_id"])\n'
-        'base |> count(column: "_time")\n'
-        '  |> rename(columns: {_time: "record_count"})\n'
+        # Flux count() cannot aggregate a time-typed column. Supply one
+        # numeric constant per historical record and count those instead.
+        'base |> map(fn: (r) => ({ r with _value: 1 }))\n'
+        '  |> count(column: "_value")\n'
+        '  |> rename(columns: {_value: "record_count"})\n'
         '  |> yield(name: "count")\n'
         'base |> min(column: "_time") |> yield(name: "first")\n'
         'base |> max(column: "_time") |> yield(name: "last")\n'
