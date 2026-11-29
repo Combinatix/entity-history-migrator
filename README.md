@@ -2,7 +2,7 @@
 
 A custom integration for [Home Assistant](https://www.home-assistant.io/) that tracks entity lifecycle changes and helps reconcile historical data stored in InfluxDB.
 
-**Current source version: 0.8.1 (feature branch; test build, not released)**  
+**Current source version: 0.8.2 (feature branch; test build, not released)**  
 **Status:** Active development. See [`TESTS.md`](TESTS.md) for the distinction between verified runtime behavior, static checks, and pending tests.
 
 ## What it does
@@ -96,17 +96,17 @@ This repository does **not** currently contain a full pytest or Home Assistant i
 
 ## Roadmap note
 
-## Orphanic (0.8.1 test build)
+## Orphanic (0.8.2 test build)
 
 Orphanic is an independent, read-only orphan detector. It compares physical Entity IDs returned by the configured database backend with the current Home Assistant Entity Registry. Its only database call is `HistoryBackend.list_physical_history()`; the Flux query lives exclusively in `backends/influxdb_flux.py`. The same Orphanic module can therefore work with future database/query-language backends implementing this method. Orphanic does **not** consult the migration Timeline, Journal, or Ledger.
 
 - Open **Settings → Devices & services → Devices → Entity History Migrator** and press the diagnostic **Orphanic Scan** button to start a manual background scan.
-- One **Orphanic** Repairs issue represents all currently detected nonignored IDs.
+- One **Orphanic** Repairs issue represents all currently detected nonignored IDs. Its primary menu groups entities by domain, ordered by orphan count.
 - **Recheck again** queues a fresh full scan; a failed scan retains the last confirmed findings.
-- **Ignore selected** uses a native HA multi-select and persistently suppresses those IDs only for Orphanic.
+- Choosing a domain opens a searchable multi-select for its orphaned Entity IDs. Submitting opens a Migrator-style confirmation menu with **Confirm**, **← Back** (preserves selection), and **← Domains**. Only confirmation persistently ignores those IDs for Orphanic.
 - **Settings → Devices & services → Entity History Migrator → Configure → Orphanic — Ignored entities** removes selected IDs from the Ignore List and requests a new scan.
 - Diagnostics expose **Orphaned entities**, **Orphanic ignored entities**, and **Orphanic Last scan**.
-- **No InfluxDB history is modified by Orphanic in 0.8.1.** Bulk deletion is explicitly deferred.
+- **No InfluxDB history is modified by Orphanic in 0.8.2.** Bulk deletion is explicitly deferred.
 
 All results are scoped to the current InfluxDB URL, organization, and bucket. Scanning is manual, potentially expensive on large buckets, and does not run automatically at startup. Stored findings reflect the last completed scan, not a live database subscription.
 
