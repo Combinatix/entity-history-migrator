@@ -57,7 +57,8 @@
       }
     },
     "abort": {
-      "orphanic_not_loaded": "Orphanic is not loaded. Reload the integration first."
+      "orphanic_not_loaded": "Orphanic is not loaded. Reload the integration first.",
+      "orphanic_ignore_updated": "Removed selected Entity IDs from the Ignore List. Orphanic is rescanning."
     },
     "error": {
       "invalid_selection": "Choose one or more valid ignored Entity IDs.",
