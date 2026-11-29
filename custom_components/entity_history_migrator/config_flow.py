@@ -194,7 +194,7 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
             else:
                 try:
                     if await manager.async_unignore(selected):
-                        return self.async_create_entry(data=dict(self.config_entry.options))
+                        return self.async_abort(reason="orphanic_ignore_updated")
                     errors["base"] = "invalid_selection"
                 except Exception:  # noqa: BLE001
                     errors["base"] = "save_failed"
