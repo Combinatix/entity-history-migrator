@@ -121,14 +121,16 @@ def main() -> int:
         and 'vol.Optional("entity_ids", default=self._selected_ids)' in orphanic_text
         and 'if action == "back":' in orphanic_text
         and orphanic_text.count("await manager.async_ignore(") == 1
-        and "await manager.async_ignore(" in orphanic_text.split("def async_step_confirm_ignore(", 1)[1],
-        "Orphanic uses native recursive menus, leaf checkboxes and explicit Confirm",
+        and "await manager.async_ignore(" in orphanic_text.split("def async_step_ignore_selected(", 1)[1]
+        and "async_step_review_ignore" not in orphanic_text
+        and 'visible={"field": "action", "value": "delete"}' in orphanic_text
+        and "This is a destructive operation." in orphanic_text,
+        "Orphanic uses native recursive menus, direct Submit and conditional Delete warning",
     )
     check(
-        set(orphanic_flow["step"]) == {"init", "select_group", "ignore_selected", "review_ignore", "delete_unavailable"}
-        and set(orphanic_flow["step"]["ignore_selected"]["data"]) == {"entity_ids", "action"}
-        and set(orphanic_flow["step"]["review_ignore"]["menu_options"]) ==
-        {"confirm_ignore", "back_to_selection", "back_to_domains"}
+        set(orphanic_flow["step"]) == {"init", "select_group", "ignore_selected", "delete_unavailable"}
+        and set(orphanic_flow["step"]["ignore_selected"]["data"]) ==
+            {"entity_ids", "action", "delete_warning"}
         and "scope" in orphanic_flow["step"]["select_group"]["description"]
         and "scope" in orphanic_flow["step"]["ignore_selected"]["description"],
         "Orphanic recursive Repairs translations match UI actions",
@@ -144,11 +146,11 @@ def main() -> int:
     check(
         "from .entity_navigation import EntityPrefixNavigator, PrefixLevel" in config_flow_text
         and config_flow_text.count("await manager.async_unignore(") == 1
-        and "await manager.async_unignore(" in config_flow_text.split("def async_step_confirm_remove(", 1)[1]
-        and {"orphanic_ignored", "ignored_select_group", "ignored_select_entities", "review_remove"}
+        and "await manager.async_unignore(" in config_flow_text.split("def async_step_ignored_select_entities(", 1)[1]
+        and "async_step_review_remove" not in config_flow_text
+        and {"orphanic_ignored", "ignored_select_group", "ignored_select_entities"}
             <= set(options_flow["step"])
-        and set(options_flow["step"]["review_remove"]["menu_options"]) ==
-            {"confirm_remove", "back_to_selection", "back_to_domains"}
+        and "review_remove" not in options_flow["step"]
         and set(orphanic_flow["step"]["delete_unavailable"]["menu_options"]) ==
             {"back_to_selection", "back_to_domains"},
         "Ignored entities navigation and informational Delete translations match",

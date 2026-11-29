@@ -1,6 +1,6 @@
 # Orphanic — Recheck again and aggregated orphan management
 
-**Status:** 0.8.6 feature-branch test build. User confirmed 0.8.5 recursive navigation works well. The State Machine correction, initial checked selections, informational Delete and recursive Ignore List require HA runtime verification.
+**Status:** 0.8.7 feature-branch test build. User confirmed 0.8.6 menu structure works well. Direct Submit and conditional Delete warning require HA runtime verification.
 
 ## Definitions
 
@@ -19,20 +19,20 @@ Orphanic receives the existing configured `HistoryBackend` and invokes the datab
 - Queries must be read-only. Never write, copy, or delete historical data.
 - Do not run two overlapping scans. A failed scan must not overwrite a successful result or close an existing issue.
 
-## Repairs issue (0.8.6)
+## Repairs issue (0.8.7)
 
 - A single Orphan Detection issue represents all current nonignored orphans.
 - **Primary:** compact menu grouped by domain, with orphan counts ordered descending; **Recheck again** queues a new scan.
 - **Recursive navigation:** common-prefix groups of at least two IDs are native menu entries. At mixed levels include Individual entities (n); if no groups remain, show the leaf checkbox list directly. Collapse redundant common-prefix levels. Menu Back returns one visible level; no group can be selected as a checkbox.
 - **Leaf:** initially checked individual Entity IDs. Action offers Ignore selected, Delete selected and ← Back. Back + Submit requires no selected IDs and returns one visible level. Delete selected shows an informational notice only; no historical operation.
-- **Submit** opens a review of the exact selected Entity IDs. **Confirm** persists them in the standalone, editable Ignore List. **← Back** preserves unchanged selections; **← Domains** returns without saving.
+- **Ignore selected → Submit** persists exactly the checked Entity IDs immediately, without a review step. Delete selected displays a conditional read-only warning on HA 2026.11+ or a warning in the dropdown on older versions; Submit only shows Not implemented yet, with Back retaining selections.
 - A successful scan with zero nonignored orphans closes the issue. Failed scans preserve prior results and issue state.
 
 ## Ignore List
 
 Configure now uses the same reusable entity_navigation module as Repairs.
 
-- Configure > Orphanic — Ignored entities browses persisted ignored IDs using native domain/prefix menus, checked leaf lists, Back, and Remove from Ignore List → Submit → Confirm.
+- Configure > Orphanic — Ignored entities browses persisted ignored IDs using native domain/prefix menus, checked leaf lists, Back, and Remove from Ignore List → Submit (no confirmation step).
 - Removing IDs starts a new scan so existing orphans reappear in the aggregated Repairs issue.
 - Ignore List and findings are scoped to InfluxDB URL, organization and bucket.
 - Ignore entries are independent of migration Journal, Timeline, Ledger, and previous migrator repair decisions.
@@ -40,7 +40,7 @@ Configure now uses the same reusable entity_navigation module as Repairs.
 ## Future bulk operations (not included in 0.8.0)
 
 - Later versions may add **Delete selected** and **Delete all** to the same aggregated Repairs model.
-- A destructive operation requires a separate confirmation showing the exact selected Entity IDs and record counts.
+- Planned Delete selected uses the explicit checked Entity IDs and a destructive-operation warning in the original form before Submit, without a separate confirmation step. Actual deletion is not implemented; backend validation and safety requirements must be reviewed before enabling it.
 - The worker must recheck current InfluxDB and Entity Registry status immediately before each deletion, independently log each outcome, then run a full scan.
 - The issue should close only after a successful scan confirms zero nonignored orphans.
 - Do not rely on an opened flow remaining in sync while a bulk job runs.

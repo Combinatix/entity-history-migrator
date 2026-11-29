@@ -115,6 +115,8 @@ def run_tests(component: Path) -> None:
         SelectSelector=lambda config: config,
         SelectSelectorConfig=lambda **kw: kw,
         SelectSelectorMode=SimpleNamespace(LIST="list", DROPDOWN="dropdown"),
+        TextSelector=lambda config: config,
+        TextSelectorConfig=lambda **kw: kw,
     )
     tree = ast.parse((component / "orphanic.py").read_text(encoding="utf-8"))
     flow_node = next(node for node in tree.body
@@ -124,7 +126,9 @@ def run_tests(component: Path) -> None:
     scope = {**nav, "RepairsFlow": Flow, "OrphanicManager": Manager, "Any": Any,
              "Counter": Counter, "re": re, "vol": schema, "selector": selectors,
              "DOMAIN": "entity_history_migrator", "_format_time": lambda _: "—",
-             "_LOGGER": logging.getLogger(__name__)}
+             "_LOGGER": logging.getLogger(__name__),
+             "data_entry_flow": SimpleNamespace(Optional=lambda key, default, visible:
+                 (key, default, visible["field"], visible["value"]))}
     exec(compile(module, "<orphanic flow>", "exec"), scope)
     RepairFlow = scope["OrphanicRepairFlow"]
 
@@ -146,6 +150,7 @@ def run_tests(component: Path) -> None:
         assert form["type"] == "form"
         all_leaf = ("sensor.esp_001_humidity", "sensor.esp_001_temperature")
         assert form["data_schema"][("entity_ids", all_leaf)]["options"] == list(all_leaf)
+        assert form["data_schema"][("delete_warning", "This is a destructive operation.", "action", "delete")] == {"read_only": True}
         assert (await flow.async_step_ignore_selected({"action": "back"}))["menu_options"] == child["menu_options"]
         form = await getattr(flow, "async_step_" + first_key)()
         chosen = ["sensor.esp_001_humidity"]
@@ -153,12 +158,8 @@ def run_tests(component: Path) -> None:
         assert notice["step_id"] == "delete_unavailable" and not manager.saved
         form = await flow.async_step_back_to_selection()
         assert ("entity_ids", tuple(chosen)) in form["data_schema"]
-        review = await flow.async_step_ignore_selected({"action": "ignore", "entity_ids": chosen})
-        assert review["step_id"] == "review_ignore" and not manager.saved
-        form = await flow.async_step_back_to_selection()
-        assert ("entity_ids", tuple(chosen)) in form["data_schema"]
-        review = await flow.async_step_ignore_selected({"action": "ignore", "entity_ids": chosen})
-        assert (await flow.async_step_confirm_ignore())["reason"] == "orphanic_ignore_saved"
+        result = await flow.async_step_ignore_selected({"action": "ignore", "entity_ids": chosen})
+        assert result["type"] == "abort" and result["reason"] == "orphanic_ignore_saved"
         assert manager.saved == chosen
 
         # Explicit selection cannot cross a leaf or be silently expanded.
@@ -177,13 +178,12 @@ def run_tests(component: Path) -> None:
         assert result["reason"] == "stale_selection"
         manager.ids.remove("sensor.esp_001_voltage")
 
-        # A selected entity disappearing before Confirm must not be saved.
+        # A selected entity disappearing before Submit must not be saved.
         await flow.async_step_domain_sensor()
         await getattr(flow, "async_step_" + esp_key)()
         await getattr(flow, "async_step_" + first_key)()
-        await flow.async_step_ignore_selected({"action": "ignore", "entity_ids": chosen})
         manager.ids.remove(chosen[0])
-        assert (await flow.async_step_confirm_ignore())["reason"] == "stale_selection"
+        assert (await flow.async_step_ignore_selected({"action": "ignore", "entity_ids": chosen}))["reason"] == "stale_selection"
         assert manager.saved == chosen
 
         # Domain with no prefix groups goes directly to a form; Back has no
@@ -194,6 +194,17 @@ def run_tests(component: Path) -> None:
         invalid = await flow.async_step_ignore_selected({"action": "ignore", "entity_ids": []})
         assert invalid["errors"] == {"entity_ids": "invalid_selection"}
         assert (await flow.async_step_ignore_selected({"action": "back"}))["step_id"] == "init"
+
+        # Older HA marker rejects visible; warning stays in the dropdown.
+        original = scope["data_entry_flow"]
+        scope["data_entry_flow"] = SimpleNamespace(Optional=field)
+        try:
+            form = await flow.async_step_domain_sensor()
+            options = form["data_schema"][("action", "ignore")]["options"]
+            assert {"value": "delete", "label": "⚠ Delete selected (destructive)"} in options
+            assert not any(key[0] == "delete_warning" for key in form["data_schema"])
+        finally:
+            scope["data_entry_flow"] = original
 
     asyncio.run(exercise())
 
@@ -239,12 +250,8 @@ def run_tests(component: Path) -> None:
         assert (await flow.async_step_ignored_select_entities({"action": "back"}))["menu_options"] == child["menu_options"]
         await getattr(flow, "async_step_" + first_key)()
         chosen = [all_leaf[0]]
-        review = await flow.async_step_ignored_select_entities({"action": "remove", "entity_ids": chosen})
-        assert review["step_id"] == "review_remove" and not manager.saved
-        form = await flow.async_step_back_to_selection()
-        assert ("entity_ids", tuple(chosen)) in form["data_schema"]
-        await flow.async_step_ignored_select_entities({"action": "remove", "entity_ids": chosen})
-        assert (await flow.async_step_confirm_remove())["reason"] == "orphanic_ignore_updated"
+        result = await flow.async_step_ignored_select_entities({"action": "remove", "entity_ids": chosen})
+        assert result["type"] == "abort" and result["reason"] == "orphanic_ignore_updated"
         assert manager.saved == chosen and manager.scan_requested and all_leaf[1] in manager.ids
 
         # Empty selection is never reset to all checked on validation errors.
@@ -257,11 +264,10 @@ def run_tests(component: Path) -> None:
         assert (await flow.async_step_ignored_select_entities({"action": "back"}))["step_id"] == "orphanic_ignored"
         assert (await flow.async_step_orphanic_ignored())["menu_options"]["init"] == "← Back"
 
-        # Remove only reviewed IDs; a stale selection cannot be committed.
+        # Remove only submitted IDs; a stale selection cannot be committed.
         await flow.async_step_domain_sensor()
-        await flow.async_step_ignored_select_entities({"action": "remove", "entity_ids": ["sensor.first"]})
         manager.ids.remove("sensor.first")
-        assert (await flow.async_step_confirm_remove())["reason"] == "orphanic_stale_selection"
+        assert (await flow.async_step_ignored_select_entities({"action": "remove", "entity_ids": ["sensor.first"]}))["reason"] == "orphanic_stale_selection"
         assert manager.saved == chosen
         manager.ids = []
         assert (await flow.async_step_orphanic_ignored())["step_id"] == "orphanic_empty"

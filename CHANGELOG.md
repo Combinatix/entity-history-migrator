@@ -2,6 +2,14 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.7 — 2026-11-29 — Direct Orphanic actions
+
+- Ignore selected and Remove from Ignore List apply immediately on Submit; remove the extra confirmation steps.
+- Add a conditional read-only destructive-operation warning beneath Action on HA 2026.11+; older versions show the warning in the Delete option itself.
+- Delete remains informational only; no historical data changes. Back and prefix navigation are unchanged.
+- Record Action dropdown → Back as a future Migrator UI improvement.
+- Update isolated flow tests to cover immediate actions, stale selections, and both warning schema paths.
+
 ## 0.8.6 — 2026-11-29 — Live entity detection and shared Ignore List navigation
 
 - Compare database history with the union of the current Entity Registry and live State Machine, including unregistered entities such as sun.sun.

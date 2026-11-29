@@ -58,19 +58,10 @@
       },
       "ignored_select_entities": {
         "title": "Orphanic — Ignored entities",
-        "description": "**Scope:** `{scope}`  \n**Ignored Entity IDs:** {count}\n\nUncheck any Entity IDs you want to keep ignored. Choose **Remove from Ignore List** and press **Submit** to review, or choose **← Back** and press **Submit**. Historical data will not be deleted.",
+        "description": "**Scope:** `{scope}`  \n**Ignored Entity IDs:** {count}\n\nUncheck any Entity IDs you want to keep ignored. Choose **Remove from Ignore List** and press **Submit** to remove them immediately and request a scan, or choose **← Back** and press **Submit**. Historical data will not be deleted.",
         "data": {
           "entity_ids": "Ignored Entity IDs",
           "action": "Action"
-        }
-      },
-      "review_remove": {
-        "title": "Orphanic — Confirm removal",
-        "description": "Remove **{count} Entity IDs** from the Ignore List?\n\n{entity_ids}\n\nA scan will refresh the findings. No historical data will be modified.",
-        "menu_options": {
-          "confirm_remove": "Confirm",
-          "back_to_selection": "← Back",
-          "back_to_domains": "← Domains"
         }
       }
     },
@@ -238,19 +229,11 @@
           },
           "ignore_selected": {
             "title": "Orphanic — Select entities",
-            "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\n\nUncheck any Entity IDs you want to exclude. Choose **Ignore selected** and press **Submit** to review. **Delete selected** is not implemented yet. To return, choose **← Back** and press **Submit**; no selection is required. No InfluxDB history will be modified.",
+            "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\n\nUncheck any Entity IDs you want to exclude. Choose **Ignore selected** and press **Submit** to add them to the Ignore List immediately. **Delete selected** is not implemented yet. To return, choose **← Back** and press **Submit**; no selection is required. No InfluxDB history will be modified.",
             "data": {
               "entity_ids": "Orphaned Entity IDs",
-              "action": "Action"
-            }
-          },
-          "review_ignore": {
-            "title": "Orphanic — Confirm ignore",
-            "description": "Add **{count} Entity IDs** to the Ignore List?\n\n{entity_ids}\n\nIgnore only hides Orphanic warnings; no historical data will be modified.",
-            "menu_options": {
-              "confirm_ignore": "Confirm",
-              "back_to_selection": "← Back",
-              "back_to_domains": "← Domains"
+              "action": "Action",
+              "delete_warning": "⚠ Warning"
             }
           },
           "select_group": {

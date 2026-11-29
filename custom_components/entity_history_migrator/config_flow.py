@@ -194,7 +194,6 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
 
     def _clear_selection(self) -> None:
         self._selected_ids: list[str] | None = None
-        self._pending_ids: list[str] = []
         self._leaf_snapshot: tuple[str, ...] = ()
         self._menu_level: PrefixLevel | None = None
         self._group_options: dict[str, str] = {}
@@ -416,51 +415,9 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
         if errors:
             return self._render_form(level, errors)
 
-        self._pending_ids = list(self._selected_ids)
-        return await self.async_step_review_remove()
-
-    async def async_step_review_remove(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        if not self._pending_ids:
-            return await self._show_current()
-        return self.async_show_menu(
-            step_id="review_remove",
-            menu_options=["confirm_remove", "back_to_selection", "back_to_domains"],
-            description_placeholders={
-                "count": str(len(self._pending_ids)),
-                "entity_ids": "\n".join(f"- `{entity_id}`" for entity_id in self._pending_ids),
-            },
-        )
-
-    async def async_step_back_to_selection(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        self._pending_ids = []
-        return await self._show_current()
-
-    async def async_step_back_to_domains(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        return await self.async_step_orphanic_ignored()
-
-    async def async_step_confirm_remove(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Remove only the exact, explicitly confirmed ignored Entity IDs."""
-        manager = self._manager()
-        if manager is None:
-            return self.async_abort(reason="orphanic_not_loaded")
-        level = self._navigator.level(self._available_ids(manager))
-        pending = self._pending_ids
-        if (
-            not pending or level.groups
-            or not set(pending).issubset(level.individuals)
-            or not set(pending).issubset(self._leaf_snapshot)
-        ):
-            return self.async_abort(reason="orphanic_stale_selection")
+        # Submit is the sole approval for this reversible action.
         try:
-            if await manager.async_unignore(pending):
+            if await manager.async_unignore(self._selected_ids):
                 return self.async_abort(reason="orphanic_ignore_updated")
             return self.async_abort(reason="orphanic_stale_selection")
         except Exception:
