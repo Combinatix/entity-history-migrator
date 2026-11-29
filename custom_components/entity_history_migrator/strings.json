@@ -27,13 +27,41 @@
     "step": {
       "init": {
         "title": "Configure Entity History Migrator",
+        "menu_options": {
+          "migrator_settings": "Migrator settings",
+          "orphanic_ignored": "Orphanic — Ignored entities"
+        }
+      },
+      "migrator_settings": {
+        "title": "Migrator settings",
         "description": "**Current connection**\n{current_connection}",
         "data": {
           "migration_delay_seconds": "Settling delay after rename (seconds)",
           "trace_log_enabled": "Enable logging in /config/entity_history_migrator.log",
           "create_deletion_repair": "Create a Repair issue when an entity is deleted"
         }
+      },
+      "orphanic_ignored": {
+        "title": "Orphanic — Ignored entities",
+        "description": "Select Entity IDs to remove from the Orphanic Ignore List. Historical data will not be deleted. A new scan is queued after updating the list.",
+        "data": {
+          "entity_ids": "Remove from Ignore List"
+        }
+      },
+      "orphanic_empty": {
+        "title": "Orphanic — Ignored entities",
+        "description": "There are no ignored Entity IDs.",
+        "menu_options": {
+          "init": "Back to settings"
+        }
       }
+    },
+    "abort": {
+      "orphanic_not_loaded": "Orphanic is not loaded. Reload the integration first."
+    },
+    "error": {
+      "invalid_selection": "Choose one or more valid ignored Entity IDs.",
+      "save_failed": "Could not save Orphanic Ignore List."
     }
   },
   "issues": {
@@ -158,6 +186,40 @@
             "menu_options": {
               "confirm_keep_history": "Confirm",
               "back_to_deletion": "← Back"
+            }
+          }
+        }
+      }
+    },
+    "orphanic_detection": {
+      "title": "Orphanic: {count} orphaned Entity IDs",
+      "description": "Orphanic found **{count} Entity IDs** with historical data in InfluxDB that do not exist in the Home Assistant Entity Registry. Last successful scan: {last_scan}. No historical data has been modified.",
+      "fix_flow": {
+        "abort": {
+          "integration_not_loaded": "Entity History Migrator / Orphanic is not loaded.",
+          "orphanic_no_items": "No nonignored orphans remain. Run a fresh scan if needed.",
+          "orphanic_scan_queued": "A new full Orphanic scan was queued. Reopen this issue once it finishes.",
+          "orphanic_ignore_saved": "The selected Entity IDs have been added to the Ignore List. Reopen this issue to see remaining orphans."
+        },
+        "error": {
+          "invalid_selection": "Choose one or more currently detected orphaned Entity IDs.",
+          "stale_selection": "The result changed. Reopen the Repair and choose again.",
+          "save_failed": "Could not save the Ignore List."
+        },
+        "step": {
+          "init": {
+            "title": "Orphanic — Orphan detection",
+            "description": "**{count} orphaned Entity IDs** · Last scan: {last_scan}\n\n**First 20 results**\n{details}\n\nRecheck again performs a new InfluxDB and Entity Registry comparison. Ignore selected only suppresses future warnings; it never changes historical data.",
+            "menu_options": {
+              "recheck": "Recheck again",
+              "ignore_selected": "Ignore selected"
+            }
+          },
+          "ignore_selected": {
+            "title": "Orphanic — Ignore selected",
+            "description": "Choose one or more detected Entity IDs. They will be stored in Orphanic's independently editable Ignore List. No InfluxDB data will be modified.",
+            "data": {
+              "entity_ids": "Orphaned Entity IDs"
             }
           }
         }
