@@ -1,6 +1,6 @@
 # Orphanic — Recheck again and aggregated orphan management
 
-**Status:** Prepared for the 0.8.1 test build on the feature branch; first 0.8.0 live scan failed on Flux time-column aggregation, and the corrected 0.8.1 inventory requires runtime retesting.
+**Status:** 0.8.2 feature-branch test build. The initial 0.8.0 Flux scan failure was fixed in 0.8.1; 0.8.1 successfully displayed detected orphan IDs in Home Assistant. Domain-grouped Repairs navigation in 0.8.2 remains to be runtime tested.
 
 ## Definitions
 
@@ -19,12 +19,14 @@ Orphanic receives the existing configured `HistoryBackend` and invokes the datab
 - Queries must be read-only. Never write, copy, or delete historical data.
 - Do not run two overlapping scans. A failed scan must not overwrite a successful result or close an existing issue.
 
-## Repairs issue
+## Repairs issue (0.8.2)
 
-- A single Orphan Detection issue provides **Recheck again** and **Ignore selected**.
-- **Recheck again** starts a new full read-only inventory and completes the flow without holding open the Repairs dialog.
-- If the new inventory has no nonignored orphans, remove the issue. Otherwise update the same issue's count and content.
-- **Ignore selected** offers a multi-select of current nonignored orphan IDs. Selected IDs are persisted in a standalone Ignore List; they never cause data deletion.
+- A single Orphan Detection issue represents all current nonignored orphans.
+- **Primary:** a compact menu groups orphans by domain. Domain entries display the number of orphaned Entity IDs, sorted by count (descending); **Recheck again** queues a new full scan and closes the flow.
+- **Secondary:** the selected domain opens the existing Home Assistant searchable multi-select. **Submit** only stages the selected Entity IDs; it does **not** change the Ignore List.
+- **Tertiary:** consistent with Migrator's Rename historical data workflow, a confirmation menu offers **Confirm**, **← Back** (returns to the secondary form with selection preserved), and **← Domains** (returns to primary without saving).
+- **Confirm** persists only the selected IDs in the independent Ignore List. This never deletes or changes database history.
+- If a fresh inventory has no nonignored orphans, remove the issue. Errors must preserve previously confirmed scan results and issues.
 
 ## Ignore List
 
