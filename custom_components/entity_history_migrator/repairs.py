@@ -945,4 +945,7 @@ async def async_create_fix_flow(
     """Create the appropriate conflict or deletion Repair flow."""
     if data and data.get("repair_type") == "deletion":
         return EntityDeletionRepairFlow()
+    if data and data.get("repair_type") == "orphanic":
+        from .orphanic import OrphanicRepairFlow
+        return OrphanicRepairFlow()
     return HistoryConflictRepairFlow()
