@@ -162,12 +162,70 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
+        """Choose between existing migrator settings and Orphanic ignore-list management."""
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["migrator_settings", "orphanic_ignored"],
+        )
+
+    async def async_step_orphanic_ignored(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Remove selected ignored Entity IDs without touching migration options."""
+        from homeassistant.helpers import selector
+        from .const import DOMAIN
+        from .orphanic import OrphanicManager
+
+        loaded = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id, {})
+        manager = loaded.get("orphanic")
+        if not isinstance(manager, OrphanicManager):
+            return self.async_abort(reason="orphanic_not_loaded")
+        ids = manager.ignored_ids
+        if not ids:
+            return self.async_show_menu(
+                step_id="orphanic_empty",
+                menu_options=["init"],
+            )
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            selected = user_input.get("entity_ids", [])
+            if not selected or not set(selected).issubset(set(ids)):
+                errors["entity_ids"] = "invalid_selection"
+            else:
+                try:
+                    if await manager.async_unignore(selected):
+                        return self.async_create_entry(data=dict(self.config_entry.options))
+                    errors["base"] = "invalid_selection"
+                except Exception:  # noqa: BLE001
+                    errors["base"] = "save_failed"
+        return self.async_show_form(
+            step_id="orphanic_ignored",
+            data_schema=vol.Schema({
+                vol.Required("entity_ids"): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=ids,
+                        multiple=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                )
+            }),
+            errors=errors,
+        )
+
+    async def async_step_orphanic_empty(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        return await self.async_step_init()
+
+    async def async_step_migrator_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
         if user_input is not None:
             return self.async_create_entry(data=user_input)
 
         options = self.config_entry.options
         return self.async_show_form(
-            step_id="init",
+            step_id="migrator_settings",
             data_schema=vol.Schema(
                 {
                     vol.Required(
