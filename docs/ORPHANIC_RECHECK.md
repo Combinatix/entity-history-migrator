@@ -6,6 +6,10 @@
 
 An orphaned physical Entity ID is present in the configured InfluxDB history bucket as a `domain` and `entity_id` tag pair but absent from the current Home Assistant Entity Registry. Orphanic does not inspect the migration Timeline, Journal, Ledger, deletion decisions, or previous actions to classify orphans.
 
+## Database backend isolation
+
+Orphanic receives the existing configured `HistoryBackend` and invokes the database-neutral `list_physical_history()` method. It does not import InfluxDB clients or build Flux queries. The current InfluxDB Flux driver implements that method and returns full physical Entity IDs, record counts and actual first/last timestamps. Other database languages must implement the same backend contract, without changing Orphanic. Ignore List storage uses `backend.storage_identity`, not independent connection fingerprint logic.
+
 ## Manual full scan
 
 - Trigger from the **Orphanic Scan** button in the Entity History Migrator device.
