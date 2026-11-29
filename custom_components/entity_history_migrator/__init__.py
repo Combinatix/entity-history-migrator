@@ -31,6 +31,7 @@ from .engine.ledger import (
 )
 from .engine.timeline import EntityTimeline
 from .engine.worker import TraceLog, async_worker
+from .orphanic import OrphanicManager
 from .repairs import (
     async_create_deletion_issue,
     async_remove_conflict_issues,
@@ -474,6 +475,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     }
 
     async_sync_conflict_issues(hass, entry, journal, timeline)
+
+    # Orphanic uses only the linked Influx connection and the current Entity Registry.
+    # It never reads migration Timeline, Journal, or Ledger.
+    from .backends import linked_influxdb_settings
+
+    orphanic_settings = linked_influxdb_settings(hass, entry)
+    if orphanic_settings is not None:
+        orphanic = OrphanicManager(hass, entry, orphanic_settings)
+        await orphanic.async_load()
+        hass.data[DOMAIN][entry.entry_id]["orphanic"] = orphanic
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
