@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 import logging
+import re
+from collections import Counter
 from typing import Any
 
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
@@ -29,7 +31,6 @@ _LOGGER = logging.getLogger(__name__)
 _STORE_VERSION = 1
 _STORE_KEY = f"{DOMAIN}.orphanic"
 _ISSUE_ID = "orphanic_detection"
-_EPOCH = "1970-01-01T00:00:00Z"
 
 
 def _format_time(value: str | None) -> str:
@@ -221,7 +222,7 @@ class OrphanicManager:
 
 
 class OrphanicRepairFlow(RepairsFlow):
-    """One issue with multi-selection and a fresh recheck action."""
+    """Domain-based Repairs flow using Migrator-style form and confirmation."""
 
     def _manager(self) -> OrphanicManager | None:
         data = self.data or {}
@@ -230,29 +231,81 @@ class OrphanicRepairFlow(RepairsFlow):
         manager = loaded.get("orphanic")
         return manager if isinstance(manager, OrphanicManager) else None
 
+    @staticmethod
+    def _domain_counts(manager: OrphanicManager) -> Counter[str]:
+        """Group current nonignored orphan IDs by their HA domain."""
+        return Counter(
+            record["entity_id"].split(".", 1)[0]
+            for record in manager.active_records
+        )
+
+    def _available_ids(self, manager: OrphanicManager) -> list[str]:
+        """Return the current domain's selectable orphan IDs."""
+        domain = getattr(self, "_selected_domain", None)
+        if not isinstance(domain, str):
+            return []
+        return [
+            record["entity_id"]
+            for record in manager.active_records
+            if record["entity_id"].split(".", 1)[0] == domain
+        ]
+
+    def __getattr__(self, name: str) -> Any:
+        """Route dynamic HA menu steps for arbitrary Entity Registry domains.
+
+        Home Assistant menu options are step IDs. The active domains are only
+        known after a scan; a separate static method per domain would exclude
+        custom domains. FlowManager checks hasattr() then getattr() for each
+        menu option, so a validated dynamic step can use the normal menu UI.
+        """
+        prefix = "async_step_domain_"
+        if not name.startswith(prefix):
+            raise AttributeError(name)
+
+        domain = name.removeprefix(prefix)
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", domain):
+            raise AttributeError(name)
+
+        async def async_select_domain(
+            user_input: dict[str, Any] | None = None,
+        ) -> RepairsFlowResult:
+            manager = self._manager()
+            if manager is None:
+                return self.async_abort(reason="integration_not_loaded")
+            if domain not in self._domain_counts(manager):
+                return await self.async_step_init()
+            self._selected_domain = domain
+            self._selected_ids: list[str] = []
+            return await self.async_step_ignore_selected()
+
+        return async_select_domain
+
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
+        """Primary dialog: one menu item per domain, ordered by orphan count."""
         manager = self._manager()
         if manager is None:
             return self.async_abort(reason="integration_not_loaded")
-        items = manager.active_records
-        if not items:
+        if manager.active_count == 0:
             return self.async_abort(reason="orphanic_no_items")
-        detail_lines = [
-            f"- `{r['entity_id']}` — {int(r.get('record_count', 0)):,} records; "
-            f"{_format_time(r.get('first_seen'))} → {_format_time(r.get('last_seen'))}"
-            for r in items[:20]
-        ]
-        if len(items) > 20:
-            detail_lines.append(f"- … and {len(items) - 20} more (see Ignore selected)")
+
+        counts = self._domain_counts(manager)
+        options = {
+            f"domain_{domain}": f"{domain} ({count})"
+            for domain, count in sorted(
+                counts.items(), key=lambda pair: (-pair[1], pair[0])
+            )
+        }
+        options["recheck"] = "Recheck again"
+
         return self.async_show_menu(
             step_id="init",
-            menu_options=["recheck", "ignore_selected"],
+            menu_options=options,
             description_placeholders={
-                "count": str(len(items)),
+                "count": str(manager.active_count),
+                "domain_count": str(len(counts)),
                 "last_scan": _format_time(manager.last_scan),
-                "details": "\n".join(detail_lines),
             },
         )
 
@@ -268,30 +321,36 @@ class OrphanicRepairFlow(RepairsFlow):
     async def async_step_ignore_selected(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
+        """Secondary dialog: select IDs, then review without ignoring yet."""
         manager = self._manager()
         if manager is None:
             return self.async_abort(reason="integration_not_loaded")
-        available = [r["entity_id"] for r in manager.active_records]
+        available = self._available_ids(manager)
         if not available:
-            return self.async_abort(reason="orphanic_no_items")
+            return await self.async_step_init()
+
         errors: dict[str, str] = {}
+        selected_ids = getattr(self, "_selected_ids", [])
         if user_input is not None:
             selected = user_input.get("entity_ids", [])
-            if not selected or not set(selected).issubset(available):
+            if (
+                not isinstance(selected, list)
+                or not selected
+                or not set(selected).issubset(available)
+            ):
                 errors["entity_ids"] = "invalid_selection"
             else:
-                try:
-                    accepted = await manager.async_ignore(selected)
-                    if accepted:
-                        return self.async_abort(reason="orphanic_ignore_saved")
-                    errors["base"] = "stale_selection"
-                except Exception:
-                    _LOGGER.exception("Failed to save Orphanic ignore list")
-                    errors["base"] = "save_failed"
+                # Keep the selection until confirmation (or Back) as in
+                # Migrator's Rename historical data form.
+                self._selected_ids = list(dict.fromkeys(selected))
+                return await self.async_step_confirm_ignore()
+
         return self.async_show_form(
             step_id="ignore_selected",
             data_schema=vol.Schema({
-                vol.Required("entity_ids"): selector.SelectSelector(
+                vol.Required(
+                    "entity_ids", default=[item for item in selected_ids if item in available]
+                ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=available,
                         multiple=True,
@@ -300,4 +359,65 @@ class OrphanicRepairFlow(RepairsFlow):
                 )
             }),
             errors=errors,
+            description_placeholders={
+                "domain": self._selected_domain,
+                "count": str(len(available)),
+            },
         )
+
+    async def async_step_confirm_ignore(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Tertiary dialog: native Confirm / Back menu, no data writes yet."""
+        manager = self._manager()
+        if manager is None:
+            return self.async_abort(reason="integration_not_loaded")
+        selected = getattr(self, "_selected_ids", [])
+        if not selected or not set(selected).issubset(self._available_ids(manager)):
+            self._selected_ids = []
+            return await self.async_step_ignore_selected()
+
+        return self.async_show_menu(
+            step_id="confirm_ignore",
+            menu_options=[
+                "confirm_ignore_selected", "back_to_selection", "back_to_domains"
+            ],
+            description_placeholders={
+                "domain": self._selected_domain,
+                "selected_count": str(len(selected)),
+            },
+        )
+
+    async def async_step_back_to_selection(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Return to the secondary form with the previous IDs preselected."""
+        return await self.async_step_ignore_selected()
+
+    async def async_step_back_to_domains(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Return to the primary domain menu without changing Ignore List."""
+        self._selected_ids = []
+        return await self.async_step_init()
+
+    async def async_step_confirm_ignore_selected(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Persist an Ignore decision only after explicit confirmation."""
+        manager = self._manager()
+        if manager is None:
+            return self.async_abort(reason="integration_not_loaded")
+
+        selected = getattr(self, "_selected_ids", [])
+        if not selected or not set(selected).issubset(self._available_ids(manager)):
+            self._selected_ids = []
+            return await self.async_step_ignore_selected()
+
+        try:
+            if await manager.async_ignore(selected):
+                return self.async_abort(reason="orphanic_ignore_saved")
+            return self.async_abort(reason="stale_selection")
+        except Exception:
+            _LOGGER.exception("Failed to save Orphanic ignore list")
+            return self.async_abort(reason="save_failed")
