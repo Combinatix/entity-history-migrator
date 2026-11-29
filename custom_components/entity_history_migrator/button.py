@@ -18,8 +18,9 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Expose the manual scan in the standard Home Assistant device UI."""
-    manager: OrphanicManager = hass.data[DOMAIN][entry.entry_id]["orphanic"]
-    async_add_entities([OrphanicScanButton(entry, manager)])
+    manager = hass.data[DOMAIN][entry.entry_id].get("orphanic")
+    if isinstance(manager, OrphanicManager):
+        async_add_entities([OrphanicScanButton(entry, manager)])
 
 
 class OrphanicScanButton(ButtonEntity):
