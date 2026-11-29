@@ -90,6 +90,15 @@ def main() -> int:
         "first/last-seen values use the shared Repairs timestamp formatter",
     )
 
+    orphanic_text = (COMPONENT / "orphanic.py").read_text(encoding="utf-8")
+    check(
+        "'base |> map(fn: (r) => ({ r with _value: 1 }))" in orphanic_text
+        and "'  |> count(column: \"_value\")" in orphanic_text
+        and "'  |> rename(columns: {_value: \"record_count\"})" in orphanic_text
+        and 'count(column: "_time")' not in orphanic_text,
+        "Orphanic counts numeric samples rather than unsupported Flux time aggregation",
+    )
+
     python_files = sorted(COMPONENT.rglob("*.py")) + [Path(__file__)]
     for path in python_files:
         source = path.read_text(encoding="utf-8")
