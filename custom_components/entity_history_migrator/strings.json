@@ -217,9 +217,9 @@
           },
           "ignore_selected": {
             "title": "Orphanic — Select entities",
-            "description": "**Domain:** `{domain}`  \n**Orphaned Entity IDs:** {count}\n\nSelect groups or individual Entity IDs to ignore. A prefix group selects all its listed members. Choose an Action and press **Submit** to review your selection. No InfluxDB history will be modified.",
+            "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\n\nSelect individual Entity IDs, choose **Ignore selected** and press **Submit** to review. To return, choose **← Back** and press **Submit**; no selection is required. No InfluxDB history will be modified.",
             "data": {
-              "entity_ids": "Groups and individual Entity IDs",
+              "entity_ids": "Orphaned Entity IDs",
               "action": "Action"
             }
           },
@@ -231,6 +231,10 @@
               "back_to_selection": "← Back",
               "back_to_domains": "← Domains"
             }
+          },
+          "select_group": {
+            "title": "Orphanic — Select group",
+            "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\n\nChoose a prefix group or Individual entities to browse its Entity IDs."
           }
         }
       }

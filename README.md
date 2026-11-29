@@ -2,7 +2,7 @@
 
 A custom integration for [Home Assistant](https://www.home-assistant.io/) that tracks entity lifecycle changes and helps reconcile historical data stored in InfluxDB.
 
-**Current source version: 0.8.4 (feature branch; test build, not released)**  
+**Current source version: 0.8.5 (feature branch; test build, not released)**  
 **Status:** Active development. See [`TESTS.md`](TESTS.md) for the distinction between verified runtime behavior, static checks, and pending tests.
 
 ## What it does
@@ -96,17 +96,17 @@ This repository does **not** currently contain a full pytest or Home Assistant i
 
 ## Roadmap note
 
-## Orphanic (0.8.4 test build)
+## Orphanic (0.8.5 test build)
 
 Orphanic is an independent, read-only orphan detector. It compares physical Entity IDs returned by the configured database backend with the current Home Assistant Entity Registry. Its only database call is `HistoryBackend.list_physical_history()`; the Flux query lives exclusively in `backends/influxdb_flux.py`. The same Orphanic module can therefore work with future database/query-language backends implementing this method. Orphanic does **not** consult the migration Timeline, Journal, or Ledger.
 
 - Open **Settings → Devices & services → Devices → Entity History Migrator** and press the diagnostic **Orphanic Scan** button to start a manual background scan.
 - One **Orphanic** Repairs issue represents all currently detected nonignored IDs. Its primary menu groups entities by domain, ordered by orphan count.
 - **Recheck again** queues a fresh full scan; a failed scan retains the last confirmed findings.
-- Choosing a domain opens a visible LIST-mode selector with common-prefix groups (two or more IDs) first and ungrouped Entity IDs below. No rows are checked initially. Select groups or individual IDs, choose **Action** (currently **Ignore selected** only), and press **Submit** to review the expanded IDs. **Confirm** saves the Ignore List; **← Back** preserves unchanged selections.
+- Choosing a domain opens recursive common-prefix navigation (two or more IDs per group). Groups are menu items, never checkboxes. Mixed levels include **Individual entities (n)**; redundant single-group levels are skipped. Leaf levels show unchecked Entity ID checkboxes and **Action** (Ignore selected or ← Back). **Submit** opens review; **Confirm** saves the Ignore List, and **← Back** from review preserves selection. Navigation Back returns one visible level. The shared navigation module is ready for later reuse in Configure; the Ignore List settings UI is unchanged.
 - **Settings → Devices & services → Entity History Migrator → Configure → Orphanic — Ignored entities** removes selected IDs from the Ignore List and requests a new scan.
 - Diagnostics expose **Orphaned entities**, **Orphanic ignored entities**, and **Orphanic Last scan**.
-- **No InfluxDB history is modified by Orphanic in 0.8.4.** Bulk deletion is explicitly deferred.
+- **No InfluxDB history is modified by Orphanic in 0.8.5.** Bulk deletion is explicitly deferred.
 
 All results are scoped to the current InfluxDB URL, organization, and bucket. Scanning is manual, potentially expensive on large buckets, and does not run automatically at startup. Stored findings reflect the last completed scan, not a live database subscription.
 

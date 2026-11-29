@@ -26,6 +26,7 @@ import voluptuous as vol
 
 from .backends.base import HistoryBackend
 from .const import DOMAIN
+from .entity_navigation import EntityPrefixNavigator, PrefixLevel
 
 _LOGGER = logging.getLogger(__name__)
 _STORE_VERSION = 1
@@ -221,45 +222,8 @@ class OrphanicManager:
         ir.async_delete_issue(self.hass, DOMAIN, _ISSUE_ID)
 
 
-def _selection_rows(entity_ids: list[str]) -> dict[str, list[str]]:
-    """Build disjoint prefix groups first, followed by ungrouped Entity IDs.
-
-    Use the first underscore-delimited token as a bucket, then extend to the
-    longest shared complete token prefix. Never group partial words or invent
-    an Other group. Group keys cannot collide with actual HA Entity IDs.
-    """
-    buckets: dict[str, list[str]] = {}
-    singles: list[str] = []
-    for entity_id in sorted(set(entity_ids)):
-        domain, _, object_id = entity_id.partition(".")
-        first, sep, _ = object_id.partition("_")
-        if not sep or not first:
-            singles.append(entity_id)
-            continue
-        buckets.setdefault(f"{domain}.{first}_", []).append(entity_id)
-
-    groups: dict[str, list[str]] = {}
-    for prefix, members in buckets.items():
-        if len(members) < 2:
-            singles.extend(members)
-            continue
-        parts = [member[len(prefix):].split("_") for member in members]
-        while all(len(part) > 1 for part in parts):
-            token = parts[0][0]
-            if not token or any(part[0] != token for part in parts):
-                break
-            prefix += token + "_"
-            parts = [part[1:] for part in parts]
-        groups[f"group:{prefix}"] = members
-
-    return {
-        **dict(sorted(groups.items())),
-        **{entity_id: [entity_id] for entity_id in sorted(singles)},
-    }
-
-
 class OrphanicRepairFlow(RepairsFlow):
-    """Domain-based Repairs flow using Migrator-style form and confirmation."""
+    """Browse orphaned Entity IDs with native menus and leaf-only checkboxes."""
 
     def _manager(self) -> OrphanicManager | None:
         data = self.data or {}
@@ -270,64 +234,80 @@ class OrphanicRepairFlow(RepairsFlow):
 
     @staticmethod
     def _domain_counts(manager: OrphanicManager) -> Counter[str]:
-        """Group current nonignored orphan IDs by their HA domain."""
         return Counter(
             record["entity_id"].split(".", 1)[0]
             for record in manager.active_records
         )
 
     def _available_ids(self, manager: OrphanicManager) -> list[str]:
-        """Return the current domain's selectable orphan IDs."""
         domain = getattr(self, "_selected_domain", None)
-        if not isinstance(domain, str):
-            return []
         return [
             record["entity_id"]
             for record in manager.active_records
             if record["entity_id"].split(".", 1)[0] == domain
         ]
 
+    def _clear_selection(self) -> None:
+        self._selected_ids: list[str] = []
+        self._pending_ids: list[str] = []
+        self._leaf_snapshot: tuple[str, ...] = ()
+        self._menu_level: PrefixLevel | None = None
+        self._group_options: dict[str, str] = {}
+
     def __getattr__(self, name: str) -> Any:
-        """Route dynamic HA menu steps for arbitrary Entity Registry domains.
+        """Route native dynamic menu steps without accepting unshown groups."""
+        domain_prefix = "async_step_domain_"
+        if name.startswith(domain_prefix):
+            domain = name.removeprefix(domain_prefix)
+            if not re.fullmatch(r"[a-z][a-z0-9_]*", domain):
+                raise AttributeError(name)
 
-        Home Assistant menu options are step IDs. The active domains are only
-        known after a scan; a separate static method per domain would exclude
-        custom domains. FlowManager checks hasattr() then getattr() for each
-        menu option, so a validated dynamic step can use the normal menu UI.
-        """
-        prefix = "async_step_domain_"
-        if not name.startswith(prefix):
-            raise AttributeError(name)
+            async def async_select_domain(
+                user_input: dict[str, Any] | None = None,
+            ) -> RepairsFlowResult:
+                manager = self._manager()
+                if manager is None:
+                    return self.async_abort(reason="integration_not_loaded")
+                if domain not in self._domain_counts(manager):
+                    return await self.async_step_init()
+                self._selected_domain = domain
+                self._navigator = EntityPrefixNavigator(domain)
+                self._clear_selection()
+                return await self._show_current()
 
-        domain = name.removeprefix(prefix)
-        if not re.fullmatch(r"[a-z][a-z0-9_]*", domain):
-            raise AttributeError(name)
+            return async_select_domain
 
-        async def async_select_domain(
-            user_input: dict[str, Any] | None = None,
-        ) -> RepairsFlowResult:
-            manager = self._manager()
-            if manager is None:
-                return self.async_abort(reason="integration_not_loaded")
-            if domain not in self._domain_counts(manager):
-                return await self.async_step_init()
-            self._selected_domain = domain
-            self._selected_rows = []
-            self._selection_snapshot = {}
-            return await self.async_step_ignore_selected()
+        key = name.removeprefix("async_step_")
+        options = self.__dict__.get("_group_options", {})
+        if name.startswith("async_step_group_") and key in options:
+            prefix = options[key]
 
-        return async_select_domain
+            async def async_select_group(
+                user_input: dict[str, Any] | None = None,
+            ) -> RepairsFlowResult:
+                manager = self._manager()
+                if manager is None:
+                    return self.async_abort(reason="integration_not_loaded")
+                level = self._navigator.level(self._available_ids(manager))
+                if level != self._menu_level or prefix not in level.groups:
+                    return self.async_abort(reason="stale_selection")
+                self._navigator.open_group(level, prefix)
+                self._clear_selection()
+                return await self._show_current()
+
+            return async_select_group
+        raise AttributeError(name)
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        """Primary dialog: one menu item per domain, ordered by orphan count."""
         manager = self._manager()
         if manager is None:
             return self.async_abort(reason="integration_not_loaded")
         if manager.active_count == 0:
             return self.async_abort(reason="orphanic_no_items")
 
+        self._clear_selection()
         counts = self._domain_counts(manager)
         options = {
             f"domain_{domain}": f"{domain} ({count})"
@@ -336,7 +316,6 @@ class OrphanicRepairFlow(RepairsFlow):
             )
         }
         options["recheck"] = "Recheck again"
-
         return self.async_show_menu(
             step_id="init",
             menu_options=options,
@@ -356,75 +335,85 @@ class OrphanicRepairFlow(RepairsFlow):
         manager.request_scan()
         return self.async_abort(reason="orphanic_scan_queued")
 
-    async def async_step_ignore_selected(
-        self, user_input: dict[str, Any] | None = None
-    ) -> RepairsFlowResult:
-        """Select disjoint groups or individual IDs, then review before saving."""
+    async def _show_current(self) -> RepairsFlowResult:
         manager = self._manager()
         if manager is None:
             return self.async_abort(reason="integration_not_loaded")
         available = self._available_ids(manager)
-        if not available:
+        level = self._navigator.level(available)
+        while not level.count:
+            self._clear_selection()
+            if not self._navigator.back():
+                return await self.async_step_init()
+            level = self._navigator.level(available)
+
+        if not level.groups:
+            return self._render_form(level)
+
+        self._clear_selection()
+        self._menu_level = level
+        self._group_options = {
+            f"group_{index}": prefix
+            for index, prefix in enumerate(level.groups)
+        }
+        options = {
+            key: f"{prefix} ({len(level.groups[prefix])})"
+            for key, prefix in self._group_options.items()
+        }
+        if level.individuals:
+            options["individual_entities"] = f"Individual entities ({len(level.individuals)})"
+        options["back_level"] = "← Back"
+        return self.async_show_menu(
+            step_id="select_group",
+            menu_options=options,
+            description_placeholders={
+                "scope": level.label,
+                "count": str(level.count),
+            },
+        )
+
+    async def async_step_select_group(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        return await self._show_current()
+
+    async def async_step_individual_entities(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        manager = self._manager()
+        if manager is None:
+            return self.async_abort(reason="integration_not_loaded")
+        level = self._navigator.level(self._available_ids(manager))
+        if level != self._menu_level or not level.groups or not level.individuals:
+            return self.async_abort(reason="stale_selection")
+        self._navigator.open_individuals(level)
+        self._clear_selection()
+        return await self._show_current()
+
+    async def async_step_back_level(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        self._clear_selection()
+        if not self._navigator.back():
             return await self.async_step_init()
+        return await self._show_current()
 
-        rows = _selection_rows(available)
-        previous_rows = getattr(self, "_selection_snapshot", {})
-        selected = getattr(self, "_selected_rows", [])
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            selected = user_input.get("entity_ids", [])
-            action = user_input.get("action")
-            if (
-                not isinstance(selected, list)
-                or not selected
-                or not all(isinstance(item, str) for item in selected)
-            ):
-                errors["entity_ids"] = "invalid_selection"
-            elif any(
-                key not in rows or previous_rows.get(key) != rows[key]
-                for key in selected
-            ):
-                errors["base"] = "stale_selection"
-            if action != "ignore":
-                errors["action"] = "invalid_action"
-
-            if not errors:
-                self._selected_rows = list(dict.fromkeys(selected))
-                self._pending_ids = sorted({
-                    entity_id
-                    for key in self._selected_rows
-                    for entity_id in rows[key]
-                })
-                self._selection_snapshot = rows
-                return await self.async_step_review_ignore()
-
-        # Preserve only rows whose membership is unchanged. Never silently
-        # include a newly discovered orphan in a previously selected group.
-        default_selected = [
-            key for key in selected
-            if isinstance(key, str) and key in rows
-            and previous_rows.get(key) == rows[key]
-        ] if isinstance(selected, list) else []
-        self._selected_rows = default_selected
-        self._selection_snapshot = rows
-        options = [
-            {
-                "value": key,
-                "label": (
-                    f"{key.removeprefix('group:')} ({len(members)})"
-                    if key.startswith("group:") else key
-                ),
-            }
-            for key, members in rows.items()
+    def _render_form(
+        self, level: PrefixLevel, errors: dict[str, str] | None = None,
+    ) -> RepairsFlowResult:
+        self._menu_level = None
+        self._group_options = {}
+        self._leaf_snapshot = level.individuals
+        self._selected_ids = [
+            item for item in self._selected_ids if item in level.individuals
         ]
         return self.async_show_form(
             step_id="ignore_selected",
             data_schema=vol.Schema({
-                vol.Required("entity_ids", default=default_selected):
+                vol.Optional("entity_ids", default=self._selected_ids):
                     selector.SelectSelector(
                         selector.SelectSelectorConfig(
-                            options=options,
+                            options=list(level.individuals),
                             multiple=True,
                             mode=selector.SelectSelectorMode.LIST,
                         )
@@ -433,57 +422,104 @@ class OrphanicRepairFlow(RepairsFlow):
                     selector.SelectSelector(
                         selector.SelectSelectorConfig(
                             options=[
-                                {"value": "ignore", "label": "Ignore selected"}
+                                {"value": "ignore", "label": "Ignore selected"},
+                                {"value": "back", "label": "← Back"},
                             ],
                             mode=selector.SelectSelectorMode.DROPDOWN,
                         )
                     ),
             }),
-            errors=errors,
+            errors=errors or {},
             description_placeholders={
-                "domain": self._selected_domain,
-                "count": str(len(available)),
+                "scope": level.label,
+                "count": str(level.count),
             },
         )
+
+    async def async_step_ignore_selected(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        if user_input is None:
+            return await self._show_current()
+        # Back is navigation, not an operation; it accepts an empty selection.
+        action = user_input.get("action")
+        if action == "back":
+            return await self.async_step_back_level()
+
+        manager = self._manager()
+        if manager is None:
+            return self.async_abort(reason="integration_not_loaded")
+        level = self._navigator.level(self._available_ids(manager))
+        if level.groups or not level.count:
+            return self.async_abort(reason="stale_selection")
+
+        selected = user_input.get("entity_ids", [])
+        errors: dict[str, str] = {}
+        if (
+            not isinstance(selected, list)
+            or not selected
+            or not all(isinstance(item, str) for item in selected)
+        ):
+            errors["entity_ids"] = "invalid_selection"
+        elif (
+            not set(selected).issubset(self._leaf_snapshot)
+            or not set(selected).issubset(level.individuals)
+        ):
+            return self.async_abort(reason="stale_selection")
+        if action != "ignore":
+            errors["action"] = "invalid_action"
+
+        self._selected_ids = (
+            sorted({item for item in selected
+                    if isinstance(item, str) and item in self._leaf_snapshot
+                    and item in level.individuals})
+            if isinstance(selected, list) else []
+        )
+        if errors:
+            return self._render_form(level, errors)
+
+        self._pending_ids = list(self._selected_ids)
+        return await self.async_step_review_ignore()
 
     async def async_step_review_ignore(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        """Display the exact expanded IDs; Submit alone does not save."""
-        pending = getattr(self, "_pending_ids", [])
-        if not pending:
-            return await self.async_step_ignore_selected()
+        if not self._pending_ids:
+            return await self._show_current()
         return self.async_show_menu(
             step_id="review_ignore",
             menu_options=["confirm_ignore", "back_to_selection", "back_to_domains"],
             description_placeholders={
-                "count": str(len(pending)),
-                "entity_ids": "\n".join(f"- `{entity_id}`" for entity_id in pending),
+                "count": str(len(self._pending_ids)),
+                "entity_ids": "\n".join(f"- `{entity_id}`" for entity_id in self._pending_ids),
             },
         )
 
     async def async_step_back_to_selection(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        return await self.async_step_ignore_selected()
+        self._pending_ids = []
+        return await self._show_current()
 
     async def async_step_back_to_domains(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        self._selected_rows = []
-        self._pending_ids = []
-        self._selection_snapshot = {}
         return await self.async_step_init()
 
     async def async_step_confirm_ignore(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        """Only explicit Confirm may persist the reviewed physical IDs."""
+        """Persist only the exact, explicitly confirmed Entity IDs."""
         manager = self._manager()
         if manager is None:
             return self.async_abort(reason="integration_not_loaded")
-        pending = getattr(self, "_pending_ids", [])
-        if not pending or not set(pending).issubset(self._available_ids(manager)):
+        level = self._navigator.level(self._available_ids(manager))
+        pending = self._pending_ids
+        if (
+            not pending or level.groups
+            or not set(pending).issubset(level.individuals)
+            or not set(pending).issubset(self._leaf_snapshot)
+        ):
             return self.async_abort(reason="stale_selection")
         try:
             if await manager.async_ignore(pending):

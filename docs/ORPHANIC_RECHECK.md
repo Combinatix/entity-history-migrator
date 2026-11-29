@@ -1,6 +1,6 @@
 # Orphanic — Recheck again and aggregated orphan management
 
-**Status:** 0.8.4 feature-branch test build. A 0.8.1 scan displayed orphaned IDs in Home Assistant; prefix grouping and explicit confirmation are pending runtime UI testing.
+**Status:** 0.8.5 feature-branch test build. A 0.8.1 scan displayed orphaned IDs in Home Assistant; 0.8.4 rendered grouped checkboxes, superseded by recursive navigation. HA runtime verification of 0.8.5 is pending.
 
 ## Definitions
 
@@ -19,16 +19,18 @@ Orphanic receives the existing configured `HistoryBackend` and invokes the datab
 - Queries must be read-only. Never write, copy, or delete historical data.
 - Do not run two overlapping scans. A failed scan must not overwrite a successful result or close an existing issue.
 
-## Repairs issue (0.8.4)
+## Repairs issue (0.8.5)
 
 - A single Orphan Detection issue represents all current nonignored orphans.
 - **Primary:** compact menu grouped by domain, with orphan counts ordered descending; **Recheck again** queues a new scan.
-- **Secondary:** LIST-mode checkboxes for common-prefix groups (two or more IDs), then ungrouped Entity IDs. All rows start unchecked. Each group selects all of its members; no Other group.
-- **Action** appears below the entity selection. Only **Ignore selected** is currently enabled; future Delete actions will need a separate explicit confirmation.
-- **Submit** opens a review of the exact expanded Entity IDs. **Confirm** persists them in the standalone, editable Ignore List. **← Back** preserves unchanged selections; **← Domains** returns without saving.
+- **Recursive navigation:** common-prefix groups of at least two IDs are native menu entries. At mixed levels include Individual entities (n); if no groups remain, show the leaf checkbox list directly. Collapse redundant common-prefix levels. Menu Back returns one visible level; no group can be selected as a checkbox.
+- **Leaf:** initially unchecked individual Entity ID checkboxes. Action offers Ignore selected and ← Back. Back + Submit requires no selected IDs and returns one visible level. Future Delete actions require explicit confirmation.
+- **Submit** opens a review of the exact selected Entity IDs. **Confirm** persists them in the standalone, editable Ignore List. **← Back** preserves unchanged selections; **← Domains** returns without saving.
 - A successful scan with zero nonignored orphans closes the issue. Failed scans preserve prior results and issue state.
 
 ## Ignore List
+
+The reusable entity_navigation module is available for a future settings navigation update. Configure remains unchanged in 0.8.5 pending validation of Repairs.
 
 - Configure > Orphanic — Ignored entities lists persisted ignored IDs with native multi-select and Remove selected.
 - Removing IDs starts a new scan so existing orphans reappear in the aggregated Repairs issue.

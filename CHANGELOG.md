@@ -2,6 +2,15 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.5 — 2026-11-29 — Recursive Orphanic prefix navigation (feature branch)
+
+- Replace group checkboxes with native recursive prefix menus, with Individual entities only at mixed levels.
+- Skip redundant single-group levels; show unchecked individual IDs directly at leaves.
+- Back on menus and through the leaf Action selector returns one visible level. Back from review retains checked IDs.
+- Introduce reusable database- and HA-independent entity_navigation module; keep Ignore List settings unchanged until Repairs is validated.
+- Add isolated navigation and actual flow-class tests, including stale selections and exact coverage of leaf IDs.
+- No migration, inventory backend, or historical-data write changes. HA runtime validation remains pending.
+
 ## 0.8.4 — 2026-11-29 — Prefix-grouped Orphanic selection (feature branch)
 
 - Added disjoint checkbox groups for two or more Entity IDs sharing complete underscore-delimited prefixes, followed by individual ungrouped IDs.

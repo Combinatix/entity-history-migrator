@@ -116,58 +116,29 @@ def main() -> int:
     orphanic_flow = load_json(strings_path)["issues"]["orphanic_detection"]["fix_flow"]
     check(
         'f"domain_{domain}": f"{domain} ({count})"' in orphanic_text
-        and 'def __getattr__(self, name: str)' in orphanic_text
-        and 'menu_options=options' in orphanic_text
-        and 'key=lambda pair: (-pair[1], pair[0])' in orphanic_text
-        and 'rows = _selection_rows(available)' in orphanic_text
+        and 'from .entity_navigation import EntityPrefixNavigator, PrefixLevel' in orphanic_text
         and 'mode=selector.SelectSelectorMode.LIST' in orphanic_text
-        and 'vol.Required("action", default="ignore")' in orphanic_text
-        and 'action != "ignore"' in orphanic_text
-        and "def async_step_confirm_ignore(" in orphanic_text
-        and "def async_step_back_to_selection(" in orphanic_text
+        and 'vol.Optional("entity_ids", default=self._selected_ids)' in orphanic_text
+        and 'if action == "back":' in orphanic_text
         and orphanic_text.count("await manager.async_ignore(") == 1
         and "await manager.async_ignore(" in orphanic_text.split("def async_step_confirm_ignore(", 1)[1],
-        "Orphanic groups domains and prefix rows; only Confirm saves the selection",
+        "Orphanic uses native recursive menus, leaf checkboxes and explicit Confirm",
     )
     check(
-        set(orphanic_flow["step"]) == {"init", "ignore_selected", "review_ignore"}
+        set(orphanic_flow["step"]) == {"init", "select_group", "ignore_selected", "review_ignore"}
         and set(orphanic_flow["step"]["ignore_selected"]["data"]) == {"entity_ids", "action"}
         and set(orphanic_flow["step"]["review_ignore"]["menu_options"]) ==
         {"confirm_ignore", "back_to_selection", "back_to_domains"}
-        and "domain_count" in orphanic_flow["step"]["init"]["description"],
-        "Orphanic grouped Repairs translations match UI actions",
+        and "scope" in orphanic_flow["step"]["select_group"]["description"]
+        and "scope" in orphanic_flow["step"]["ignore_selected"]["description"],
+        "Orphanic recursive Repairs translations match UI actions",
     )
 
-    # Execute the pure grouping function without importing Home Assistant.
-    import ast
+    import runpy
 
-    tree = ast.parse(orphanic_text)
-    grouping = next(node for node in tree.body
-                    if isinstance(node, ast.FunctionDef) and node.name == "_selection_rows")
-    scope: dict[str, Any] = {}
-    exec(compile(ast.Module(body=[grouping], type_ignores=[]), "<grouping>", "exec"), scope)
-    make_rows = scope["_selection_rows"]
-    sample = ["sensor.aaa_led_test_wifi_rssi", "sensor.aaa_led_test_last_boot",
-              "sensor.byt3_power", "sensor.byt3_energy", "sensor.single", "sensor.byt30_power"]
-    expected = {
-        "group:sensor.aaa_led_test_": sorted(sample[:2]),
-        "group:sensor.byt3_": sorted(sample[2:4]),
-        "sensor.byt30_power": ["sensor.byt30_power"],
-        "sensor.single": ["sensor.single"],
-    }
-    rows = make_rows(sample)
-    check(rows == expected and list(rows) == list(expected)
-          and make_rows(list(reversed(sample))) == expected,
-          "Orphanic groups two or more by complete prefixes, groups first, stable ordering")
-    check(
-        make_rows([]) == {}
-        and make_rows(["sensor.foo_bar"]) == {"sensor.foo_bar": ["sensor.foo_bar"]}
-        and make_rows(["sensor.foo_bar", "sensor.foo_bar_baz"]) ==
-        {"group:sensor.foo_": ["sensor.foo_bar", "sensor.foo_bar_baz"]}
-        and make_rows(["sensor.foo_a", "switch.foo_a"]) ==
-        {"sensor.foo_a": ["sensor.foo_a"], "switch.foo_a": ["switch.foo_a"]},
-        "Orphanic grouping handles empty, singleton, prefix boundary and mixed-domain cases",
-    )
+    navigation_tests = runpy.run_path(str(ROOT / "scripts" / "test_entity_navigation.py"))
+    navigation_tests["run_tests"](COMPONENT)
+    check(True, "Recursive navigation and isolated Repairs flow tests passed")
 
     python_files = sorted(COMPONENT.rglob("*.py")) + [Path(__file__)]
     for path in python_files:
