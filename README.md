@@ -98,7 +98,7 @@ This repository does **not** currently contain a full pytest or Home Assistant i
 
 ## Orphanic (0.8.0 preview)
 
-Orphanic is an independent, read-only orphan detector. It compares the physical `domain.entity_id` pairs present in the linked InfluxDB Flux bucket with the current Home Assistant Entity Registry. It does **not** consult the migration Timeline, Journal, or Ledger.
+Orphanic is an independent, read-only orphan detector. It compares physical Entity IDs returned by the configured database backend with the current Home Assistant Entity Registry. Its only database call is `HistoryBackend.list_physical_history()`; the Flux query lives exclusively in `backends/influxdb_flux.py`. The same Orphanic module can therefore work with future database/query-language backends implementing this method. Orphanic does **not** consult the migration Timeline, Journal, or Ledger.
 
 - Open **Settings → Devices & services → Devices → Entity History Migrator** and press the diagnostic **Orphanic Scan** button to start a manual background scan.
 - One **Orphanic** Repairs issue represents all currently detected nonignored IDs.
