@@ -2,7 +2,7 @@
 
 A custom integration for [Home Assistant](https://www.home-assistant.io/) that tracks entity lifecycle changes and helps reconcile historical data stored in InfluxDB.
 
-**Current source version: 0.8.0 (feature branch; not released)**  
+**Current source version: 0.8.1 (feature branch; test build, not released)**  
 **Status:** Active development. See [`TESTS.md`](TESTS.md) for the distinction between verified runtime behavior, static checks, and pending tests.
 
 ## What it does
@@ -96,7 +96,7 @@ This repository does **not** currently contain a full pytest or Home Assistant i
 
 ## Roadmap note
 
-## Orphanic (0.8.0 preview)
+## Orphanic (0.8.1 test build)
 
 Orphanic is an independent, read-only orphan detector. It compares physical Entity IDs returned by the configured database backend with the current Home Assistant Entity Registry. Its only database call is `HistoryBackend.list_physical_history()`; the Flux query lives exclusively in `backends/influxdb_flux.py`. The same Orphanic module can therefore work with future database/query-language backends implementing this method. Orphanic does **not** consult the migration Timeline, Journal, or Ledger.
 
@@ -106,7 +106,7 @@ Orphanic is an independent, read-only orphan detector. It compares physical Enti
 - **Ignore selected** uses a native HA multi-select and persistently suppresses those IDs only for Orphanic.
 - **Settings → Devices & services → Entity History Migrator → Configure → Orphanic — Ignored entities** removes selected IDs from the Ignore List and requests a new scan.
 - Diagnostics expose **Orphaned entities**, **Orphanic ignored entities**, and **Orphanic Last scan**.
-- **No InfluxDB history is ever modified by Orphanic in 0.8.0.** Bulk deletion is explicitly deferred.
+- **No InfluxDB history is modified by Orphanic in 0.8.1.** Bulk deletion is explicitly deferred.
 
 All results are scoped to the current InfluxDB URL, organization, and bucket. Scanning is manual, potentially expensive on large buckets, and does not run automatically at startup. Stored findings reflect the last completed scan, not a live database subscription.
 
