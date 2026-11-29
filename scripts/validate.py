@@ -91,12 +91,26 @@ def main() -> int:
     )
 
     orphanic_text = (COMPONENT / "orphanic.py").read_text(encoding="utf-8")
+    base_text = (COMPONENT / "backends" / "base.py").read_text(encoding="utf-8")
+    flux_text = (COMPONENT / "backends" / "influxdb_flux.py").read_text(encoding="utf-8")
+    integration_text = (COMPONENT / "__init__.py").read_text(encoding="utf-8")
     check(
-        "'base |> map(fn: (r) => ({ r with _value: 1 }))" in orphanic_text
-        and "'  |> count(column: \"_value\")" in orphanic_text
-        and "'  |> rename(columns: {_value: \"record_count\"})" in orphanic_text
-        and 'count(column: "_time")' not in orphanic_text,
-        "Orphanic counts numeric samples rather than unsupported Flux time aggregation",
+        "def list_physical_history(" in base_text
+        and "def list_physical_history(" in flux_text
+        and "self._backend.list_physical_history" in orphanic_text
+        and "OrphanicManager(hass, entry, backend)" in integration_text
+        and "self._storage_identity = backend.storage_identity" in orphanic_text
+        and "InfluxDBClient" not in orphanic_text
+        and "query_api" not in orphanic_text
+        and "_inventory_query" not in orphanic_text,
+        "Orphanic uses only the database-neutral HistoryBackend inventory API",
+    )
+    check(
+        "base |> map(fn: (r) => ({ r with _value: 1 }))" in flux_text
+        and 'count(column: "_value")' in flux_text
+        and 'rename(columns: {_value: "record_count"})' in flux_text
+        and 'count(column: "_time")' not in flux_text,
+        "InfluxDB Flux backend counts numeric samples, never time columns",
     )
 
     python_files = sorted(COMPONENT.rglob("*.py")) + [Path(__file__)]
