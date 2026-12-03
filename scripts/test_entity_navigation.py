@@ -259,7 +259,7 @@ def run_tests(component: Path) -> None:
         try:
             form = await flow.async_step_domain_sensor()
             options = form["data_schema"][("action", "clear")]["options"]
-            assert {"value": "delete", "label": "⚠ Delete selected (destructive)"} in options
+            assert {"value": "delete", "label": "⚠ Delete history of selected entities from DB"} in options
             assert not any(key[0] == "delete_warning" for key in form["data_schema"])
         finally:
             scope["data_entry_flow"] = original
@@ -285,6 +285,77 @@ def run_tests(component: Path) -> None:
         assert set(manager.ids) == set(ids) - {"sensor.single"} and manager.saved == chosen
 
     asyncio.run(exercise())
+
+    # Exercise scan status transitions using the actual manager methods.
+    manager_ast = next(node for node in tree.body if isinstance(node, ast.ClassDef)
+                       and node.name == "OrphanicManager")
+    scan_nodes = [node for node in manager_ast.body
+                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                  and node.name in {"blocked_reason", "scan_status", "request_scan", "_async_scan"}]
+    test_class = ast.ClassDef(name="ScanManager", bases=[], keywords=[],
+                              body=scan_nodes, decorator_list=[])
+    scan_scope = {"_LOGGER": logging.getLogger(__name__), "datetime": __import__("datetime").datetime,
+                  "UTC": __import__("datetime").UTC, "_current_entity_ids": lambda _: set()}
+    exec(compile(ast.fix_missing_locations(ast.Module(body=[test_class], type_ignores=[])),
+                 "<scan status>", "exec"), scan_scope)
+
+    async def exercise_scan_status():
+        manager = scan_scope["ScanManager"]()
+        manager._scan_task = None
+        manager._last_scan = None
+        manager._last_error = None
+        manager._last_request_blocked = False
+        gate = [None]
+        manager._scan_gate = lambda: gate[0]
+        events = []
+        async def trace(message):
+            events.append(message)
+        async def save():
+            pass
+        manager._async_trace = trace
+        manager._async_save = save
+        manager.sync_issue = lambda: None
+        manager._ignored = set()
+        manager.ignored_count = 0
+        manager._records = {}
+        manager._backend = SimpleNamespace(list_physical_history=lambda: {})
+        async def query(fn):
+            return fn()
+        manager.hass = SimpleNamespace(async_add_executor_job=query)
+        manager.entry = SimpleNamespace(async_create_background_task=lambda hass, coro, name: asyncio.create_task(coro))
+        assert manager.scan_status == "not_scanned"
+        gate[0] = "Open Migrator issues: 1"
+        assert not manager.request_scan()
+        assert manager.scan_status == "blocked" and manager._last_scan is None
+        gate[0] = None
+        assert manager.scan_status == "blocked"
+        assert manager.request_scan()
+        assert manager.scan_status == "scanning"
+        assert not manager.request_scan()
+        await manager._scan_task
+        assert manager.scan_status == "complete" and manager._last_scan is not None
+        previous = manager._last_scan
+        assert manager.request_scan()
+        gate[0] = "blocked before query"
+        await manager._scan_task
+        assert manager.scan_status == "blocked" and manager._last_scan == previous
+        gate[0] = None
+        async def blocked_query(fn):
+            gate[0] = "blocked during query"
+            return fn()
+        manager.hass.async_add_executor_job = blocked_query
+        assert manager.request_scan()
+        await manager._scan_task
+        assert manager.scan_status == "blocked" and manager._last_scan == previous
+        gate[0] = None
+        async def failed_query(fn):
+            raise OSError("test")
+        manager.hass.async_add_executor_job = failed_query
+        assert manager.request_scan()
+        await manager._scan_task
+        assert manager.scan_status == "error" and manager._last_scan == previous
+
+    asyncio.run(exercise_scan_status())
 
     # Exercise the actual cache-clear method with an isolated persistence stub.
     manager_node = next(node for node in tree.body if isinstance(node, ast.ClassDef)

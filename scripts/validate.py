@@ -233,6 +233,18 @@ def main() -> int:
         "One shared trace instance supports Migrator, Orphanic and EHM prefixes",
     )
 
+    check(
+        'return "blocked"' in orphanic_text
+        and orphanic_text.count("self._last_request_blocked = True") == 3
+        and '"label": "Add to Ignore List"' in orphanic_text
+        and 'delete_label = "Delete history of selected entities from DB"' in orphanic_text,
+        "Blocked scan requests and concise Orphanic action labels",
+    )
+    for source in (sensor_text, binary_text, button_text):
+        check('frozenset({"description"})' in source and '"description"' in source,
+              "Entity descriptions are excluded from Recorder")
+    check('"reason": reason' in binary_text, "Blocked sensor retains dynamic reason")
+
     import runpy
 
     navigation_tests = runpy.run_path(str(ROOT / "scripts" / "test_entity_navigation.py"))

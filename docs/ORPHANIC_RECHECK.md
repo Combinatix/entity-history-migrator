@@ -1,6 +1,6 @@
 # Orphanic — Recheck again and aggregated orphan management
 
-**Status:** 0.8.12 feature-branch test build. User confirmed 0.8.9 Select All and Ignore List actions; complete runtime validation remains pending. Scan gating is introduced in 0.8.12. Shared TraceLog uses the General settings option and `[Orphanic]` prefix.
+**Status:** 0.8.13 feature-branch test build. User confirmed 0.8.9 Select All and Ignore List actions; complete runtime validation remains pending. Scan gating is introduced in 0.8.12. Shared TraceLog uses the General settings option and `[Orphanic]` prefix.
 
 ## Definitions
 
@@ -26,8 +26,8 @@ Orphanic receives the existing configured `HistoryBackend` and invokes the datab
 - **Recursive navigation:** common-prefix groups of at least two IDs are native menu entries. At mixed levels include Individual entities (n); if no groups remain, show the leaf checkbox list directly. Collapse redundant common-prefix levels. Menu Back returns one visible level; no group can be selected as a checkbox.
 - **Select All (n):** available at the root and every grouped menu; opens a flat list of all IDs in scope, prechecked, and returns to the originating menu via Back. At root it spans all domains. The same applies in Ignored entities.
 - **Record counts:** labels append cached field-record counts from the last successful scan; unknown means no cached count. Counts are not live, and labels never change physical IDs.
-- **Leaf:** initially checked individual Entity IDs. Action offers Ignore selected, Delete selected and ← Back. Back + Submit requires no selected IDs and returns one visible level. Delete selected shows an informational notice only; no historical operation.
-- **Ignore selected → Submit** persists exactly the checked Entity IDs immediately, without a review step. Delete selected displays a conditional ConstantSelector warning on HA 2026.11+ or a warning in the dropdown on older versions. Submit only shows Not implemented yet with native Close. All terminal notices use native Close; Back during navigation is unchanged.
+- **Leaf:** initially checked individual Entity IDs. Action offers Clear selected until next scan, Add to Ignore List, Delete history of selected entities from DB and ← Back. Back + Submit requires no selected IDs and returns one visible level. Delete selected shows an informational notice only; no historical operation.
+- **Add to Ignore List → Submit** persists exactly the checked Entity IDs immediately, without a review step. Delete selected displays a conditional ConstantSelector warning on HA 2026.11+ or a warning in the dropdown on older versions. Submit only shows Not implemented yet with native Close. All terminal notices use native Close; Back during navigation is unchanged.
 - A successful scan with zero nonignored orphans closes the issue. Failed scans preserve prior results and issue state.
 
 ## Ignore List
@@ -59,3 +59,10 @@ Global blocking while Migrator has unresolved work has been proposed in place of
 - Migrator diagnostics: Queued (pending/analyzing/retry/ready/migrating/approved), Completed (retained completed revisions), Skipped (retained ignored/no-source revisions), Failed (current failed revisions). Queued and Failed count current revisions, not time windows. Retired Ready, Conflicts, Approved, Ignored and No source entities are removed from the registry; ordinary deletion handling applies.
 - Clear selected until next scan is the first/default Orphanic action; removes only checked active cached IDs, not history or ignored entries.
 - Orphanic Blocked by Migrator exposes reason attribute. Manual scans are refused during unfinished, conflict or failed current migrations, open Migrator issues, or queued/review/failed deletion decisions. Gate checked before and after querying. No auto-retry or history deletion added. Failed migrations may require recovery before a scan can run.
+
+### 0.8.13
+
+- Scan status reports blocked when a scan is refused or discarded because of Migrator. The result remains until the next accepted scan request; restart restores the existing persisted last-scan information, not transient blocked/error status.
+- Rename Orphanic actions to Add to Ignore List and Delete history of selected entities from DB; shorten both selection dialog descriptions while retaining the field-record count explanation and conditional destructive warning. Delete remains informational only.
+- Add English description attributes to all ten entities; exclude description from HA Recorder while retaining the dynamic reason attribute on Blocked by Migrator.
+- No changes to migration logic, scan gate criteria, database operations, Settings navigation, or persistent formats.

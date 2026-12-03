@@ -30,6 +30,10 @@ class OrphanicScanButton(ButtonEntity):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_name = "Scan"
     _attr_icon = "mdi:database-search"
+    _unrecorded_attributes = frozenset({"description"})
+    _attr_extra_state_attributes = {
+        "description": "Requests a read-only scan of database history for orphaned Entity IDs. Use button.press in automations; check Scan status for the outcome.",
+    }
 
     def __init__(self, entry: ConfigEntry, manager: OrphanicManager) -> None:
         self._manager = manager

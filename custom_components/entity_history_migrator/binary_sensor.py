@@ -24,6 +24,8 @@ class OrphanicBlockedSensor(BinarySensorEntity):
     _attr_name = "Blocked by Migrator"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_should_poll = True
+    _unrecorded_attributes = frozenset({"description"})
+    _description = "Indicates whether Migrator currently prevents an Orphanic scan. Check reason for details; use this sensor to run scans only when unblocked."
     _attr_icon = "mdi:lock-alert-outline"
 
     def __init__(self, entry, manager):
@@ -38,4 +40,4 @@ class OrphanicBlockedSensor(BinarySensorEntity):
     async def async_update(self):
         reason = self._manager.blocked_reason
         self._attr_is_on = reason is not None
-        self._attr_extra_state_attributes = {"reason": reason}
+        self._attr_extra_state_attributes = {"description": self._description, "reason": reason}

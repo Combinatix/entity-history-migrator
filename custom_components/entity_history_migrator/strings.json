@@ -49,7 +49,7 @@
       },
       "ignored_select_entities": {
         "title": "Orphanic — Ignored entities",
-        "description": "**Scope:** `{scope}`  \n**Ignored Entity IDs:** {count}\nCounts in parentheses are stored field records from the last successful scan; unknown means no cached count is available.\n\nUncheck any Entity IDs you want to keep ignored. Choose **Remove from Ignore List** and press **Submit** to remove them immediately and request a scan, or choose **← Back** and press **Submit**. Historical data will not be deleted.",
+        "description": "**Scope:** `{scope}`  \n**Ignored Entity IDs:** {count}\n\nCounts in parentheses are database field records from the last successful scan; unknown means no cached count is available.\n\nSelect entities and choose an action.",
         "data": {
           "entity_ids": "Ignored Entity IDs",
           "action": "Action"
@@ -244,7 +244,7 @@
           },
           "ignore_selected": {
             "title": "Orphanic — Select entities",
-            "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\nCounts in parentheses are stored field records from the last successful scan; unknown means no cached count is available.\n\nUncheck any Entity IDs you want to exclude. Choose **Ignore selected** and press **Submit** to add them to the Ignore List immediately. **Delete selected** is not implemented yet. **Clear selected until next scan** removes only checked Entity IDs from the cache, without changing the Ignore List. To return, choose **← Back** and press **Submit**; no selection is required. No InfluxDB history will be modified.",
+            "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\n\nCounts in parentheses are database field records from the last successful scan; unknown means no cached count is available.\n\nSelect entities and choose an action.",
             "data": {
               "entity_ids": "Orphaned Entity IDs",
               "action": "Action",

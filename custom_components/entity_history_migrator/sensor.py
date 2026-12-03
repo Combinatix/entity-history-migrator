@@ -27,6 +27,18 @@ _SENSOR_DEFINITIONS = (
     ("failed", "Failed migrations", "mdi:alert-octagon-outline"),
 )
 
+_MIGRATOR_DESCRIPTIONS = {
+    "queued": "Number of pending and running migration jobs. Zero indicates an empty migration queue; conflicts are reported separately in Repairs.",
+    "completed": "Total completed migration revisions retained in the journal. Use to monitor successful migrations over time.",
+    "skipped": "Total retained migration revisions ignored or found to have no source history. Use to monitor migrations that needed no further processing.",
+    "failed": "Number of current migration revisions that failed. A nonzero value indicates that investigation is needed; these failures are not automatically retried.",
+}
+
+_ORPHANIC_DESCRIPTIONS = {
+    "orphaned": "Number of currently reported nonignored orphaned Entity IDs in the scan cache. Use to monitor remaining findings; Clear removes findings until the next scan.",
+    "ignored": "Number of Entity IDs in the persistent Ignore List. Manage the list in Configure > Orphanic — Manage Ignore List.",
+}
+
 _RETIRED_KEYS = ("ready", "conflicts", "approved", "ignored", "no_source")
 
 
@@ -66,6 +78,7 @@ class MigratorCountSensor(SensorEntity):
     _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_should_poll = True
+    _unrecorded_attributes = frozenset({"description"})
 
     def __init__(
         self,
@@ -84,6 +97,7 @@ class MigratorCountSensor(SensorEntity):
         self._attr_name = name
         self._attr_icon = icon
         self._attr_native_value = 0
+        self._attr_extra_state_attributes = {"description": _MIGRATOR_DESCRIPTIONS[key]}
 
     async def async_update(self) -> None:
         """Refresh the count from persistent journal state."""
@@ -96,6 +110,7 @@ class OrphanicCountSensor(SensorEntity):
     _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_should_poll = True
+    _unrecorded_attributes = frozenset({"description"})
 
     def __init__(self, entry: ConfigEntry, manager: OrphanicManager, key: str, name: str, icon: str) -> None:
         self._manager = manager
@@ -103,6 +118,7 @@ class OrphanicCountSensor(SensorEntity):
         self._attr_unique_id = f"{entry.entry_id}_orphanic_{key}"
         self._attr_name = name
         self._attr_icon = icon
+        self._attr_extra_state_attributes = {"description": _ORPHANIC_DESCRIPTIONS[key]}
         self._attr_device_info = {"identifiers": {(DOMAIN, f"{entry.entry_id}_orphanic")}, "name": "Orphanic", "manufacturer": "Combinatix"}
 
     async def async_update(self) -> None:
@@ -115,9 +131,13 @@ class OrphanicLastScanSensor(SensorEntity):
     _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_should_poll = True
+    _unrecorded_attributes = frozenset({"description"})
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_name = "Last scan"
     _attr_icon = "mdi:clock-check-outline"
+    _attr_extra_state_attributes = {
+        "description": "Time of the last successful scan. Use to check how recent the inventory is or to schedule a new scan.",
+    }
 
     def __init__(self, entry: ConfigEntry, manager: OrphanicManager) -> None:
         self._manager = manager
@@ -136,8 +156,12 @@ class OrphanicStatusSensor(SensorEntity):
     _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_should_poll = True
+    _unrecorded_attributes = frozenset({"description"})
     _attr_name = "Scan status"
     _attr_icon = "mdi:database-clock"
+    _attr_extra_state_attributes = {
+        "description": "Status of the latest scan request: not_scanned, scanning, complete, blocked or error. Use to monitor scan progress and outcomes.",
+    }
 
     def __init__(self, entry: ConfigEntry, manager: OrphanicManager) -> None:
         self._manager = manager

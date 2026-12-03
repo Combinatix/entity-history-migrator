@@ -78,6 +78,7 @@ class OrphanicManager:
         self._ignored: set[str] = set()
         self._last_scan: str | None = None
         self._last_error: str | None = None
+        self._last_request_blocked = False
         self._store_lock = asyncio.Lock()
         self._scan_task: asyncio.Task[None] | None = None
         # Reuse the backend's canonical storage identity; do not duplicate
@@ -134,6 +135,8 @@ class OrphanicManager:
     def scan_status(self) -> str:
         if self._scan_task and not self._scan_task.done():
             return "scanning"
+        if self._last_request_blocked:
+            return "blocked"
         return "error" if self._last_error else ("complete" if self._last_scan else "not_scanned")
 
     async def async_load(self) -> None:
@@ -189,9 +192,11 @@ class OrphanicManager:
         if self._scan_task and not self._scan_task.done():
             return False
         if reason := self.blocked_reason:
+            self._last_request_blocked = True
             _LOGGER.info("Orphanic scan blocked: %s", reason)
             return False
         self._last_error = None
+        self._last_request_blocked = False
         self._scan_task = self.entry.async_create_background_task(
             self.hass, self._async_scan(), "Orphanic inventory scan"
         )
@@ -202,12 +207,14 @@ class OrphanicManager:
         await self._async_trace("SCAN START")
         try:
             if reason := self.blocked_reason:
+                self._last_request_blocked = True
                 await self._async_trace(f"SCAN BLOCKED reason={reason}")
                 return
             inventory = await self.hass.async_add_executor_job(
                 self._backend.list_physical_history
             )
             if reason := self.blocked_reason:
+                self._last_request_blocked = True
                 await self._async_trace(f"SCAN DISCARDED reason={reason}")
                 return
             # Read both live HA collections after the database query.
@@ -517,7 +524,7 @@ class OrphanicRepairFlow(RepairsFlow):
         # Conditional form fields were introduced in HA 2026.11. Feature
         # detection keeps the older native form working without frontend hacks.
         warning_field = {}
-        delete_label = "⚠ Delete selected (destructive)"
+        delete_label = "⚠ Delete history of selected entities from DB"
         try:
             marker = data_entry_flow.Optional(
                 "delete_warning",
@@ -530,7 +537,7 @@ class OrphanicRepairFlow(RepairsFlow):
                     label="⚠️ All historical data for the selected entities will be permanently deleted.",
                 )
             )
-            delete_label = "Delete selected"
+            delete_label = "Delete history of selected entities from DB"
         except (AttributeError, TypeError):
             pass
 
@@ -550,7 +557,7 @@ class OrphanicRepairFlow(RepairsFlow):
                         selector.SelectSelectorConfig(
                             options=[
                                 {"value": "clear", "label": "Clear selected until next scan"},
-                                {"value": "ignore", "label": "Ignore selected"},
+                                {"value": "ignore", "label": "Add to Ignore List"},
                                 {"value": "delete", "label": delete_label},
                                 {"value": "back", "label": "← Back"},
                             ],
