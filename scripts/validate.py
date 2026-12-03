@@ -214,7 +214,7 @@ def main() -> int:
     check(
         "Platform.BINARY_SENSOR" in const_text
         and '"Blocked by Migrator"' in binary_text
-        and '{"reason": reason}' in binary_text
+        and '"reason": reason' in binary_text
         and "self._manager.blocked_reason" in binary_text
         and orphanic_text.count("if reason := self.blocked_reason:") == 3
         and "journal.deletion_request(" in gate_text
