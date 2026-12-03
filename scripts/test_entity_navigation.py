@@ -97,6 +97,8 @@ def run_tests(component: Path) -> None:
             return {"type": "menu", **kwargs}
         def async_show_form(self, **kwargs):
             return {"type": "form", **kwargs}
+        def async_create_entry(self, **kwargs):
+            return {"type": "create_entry", **kwargs}
         def async_abort(self, **kwargs):
             return {"type": "abort", **kwargs}
 
@@ -123,6 +125,9 @@ def run_tests(component: Path) -> None:
             self.saved.extend(selected)
             self.ids = [item for item in self.ids if item not in selected]
             self.scan_requested = True
+            return True
+        async def async_clear_records(self):
+            self.ids = []
             return True
         async def async_ignore(self, selected):
             if not set(selected).issubset(self.ids):
@@ -266,7 +271,58 @@ def run_tests(component: Path) -> None:
         result = await flow.async_step_ignore_selected({"action": "ignore", "entity_ids": chosen})
         assert result["reason"] == "orphanic_ignore_saved" and manager.saved == chosen
 
+        # Clear from a single domain with no selection clears every domain.
+        form = await flow.async_step_domain_sensor()
+        assert form["type"] in ("form", "menu")
+        await flow.async_step_init()
+        await flow.async_step_select_all()
+        result = await flow.async_step_ignore_selected({"action": "clear", "entity_ids": []})
+        assert result["reason"] == "orphanic_records_cleared"
+        assert not manager.ids and manager.saved == chosen
+
     asyncio.run(exercise())
+
+    # Exercise the actual cache-clear method with an isolated persistence stub.
+    manager_node = next(node for node in tree.body if isinstance(node, ast.ClassDef)
+                        and node.name == "OrphanicManager")
+    clear_node = next(node for node in manager_node.body if isinstance(node, ast.AsyncFunctionDef)
+                      and node.name == "async_clear_records")
+    clear_scope = {}
+    exec(compile(ast.Module(body=[clear_node], type_ignores=[]), "<clear cache>", "exec"), clear_scope)
+
+    async def exercise_clear():
+        original = {"sensor.old": {"entity_id": "sensor.old", "record_count": 12}}
+        cache = SimpleNamespace(_records=original, _ignored={"sensor.keep"},
+                                _last_scan="timestamp", _scan_task=None)
+        events = []
+        async def save():
+            events.append(("save", dict(cache._records)))
+        async def trace(message):
+            events.append(("trace", message))
+        cache._async_save = save
+        cache._async_trace = trace
+        cache.sync_issue = lambda: events.append(("sync", len(cache._records)))
+        clear = clear_scope["async_clear_records"]
+        assert await clear(cache)
+        assert cache._records == {} and cache._ignored == {"sensor.keep"}
+        assert cache._last_scan == "timestamp"
+        assert events == [("save", {}), ("sync", 0), ("trace", "CLEAR RECORDS count=1")]
+        cache._records = original
+        cache._scan_task = SimpleNamespace(done=lambda: False)
+        assert not await clear(cache) and cache._records is original
+        cache._scan_task = None
+        async def fail():
+            raise OSError("test")
+        cache._async_save = fail
+        try:
+            await clear(cache)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("Expected failed save")
+        assert cache._records is original
+
+    asyncio.run(exercise_clear())
 
     # Verify the real helper dynamically reads both sets on every invocation.
     current_node = next(node for node in tree.body
@@ -286,7 +342,17 @@ def run_tests(component: Path) -> None:
     config_tree = ast.parse((component / "config_flow.py").read_text(encoding="utf-8"))
     options_node = next(node for node in config_tree.body
                         if isinstance(node, ast.ClassDef) and node.name == "EntityHistoryMigratorOptionsFlow")
-    options_scope = {**scope, "config_entries": SimpleNamespace(OptionsFlow=Flow), "logging": logging}
+    options_scope = {**scope, "config_entries": SimpleNamespace(OptionsFlow=Flow), "logging": logging,
+                     "section": lambda schema, config: schema,
+                     "_settling_delay_schema": lambda: int,
+                     "_connection_summary": lambda _: "connection",
+                     "linked_influxdb_settings": lambda *_: None,
+                     "CONF_TRACE_LOG_ENABLED": "trace_log_enabled",
+                     "CONF_MIGRATION_DELAY": "migration_delay_seconds",
+                     "CONF_CREATE_DELETION_REPAIR": "create_deletion_repair",
+                     "DEFAULT_TRACE_LOG_ENABLED": False,
+                     "DEFAULT_MIGRATION_DELAY": 60,
+                     "DEFAULT_CREATE_DELETION_REPAIR": False}
     exec(compile(ast.Module(body=[ast.parse("from __future__ import annotations").body[0], options_node],
                             type_ignores=[]), "<options flow>", "exec"), options_scope)
     OptionsFlow = options_scope["EntityHistoryMigratorOptionsFlow"]
@@ -294,10 +360,20 @@ def run_tests(component: Path) -> None:
     async def exercise_settings():
         manager = Manager(ids)
         flow = OptionsFlow()
-        flow.config_entry = SimpleNamespace(entry_id="test")
+        flow.config_entry = SimpleNamespace(entry_id="test", options={"other": 123})
         flow.hass = SimpleNamespace(data={"entity_history_migrator": {"test": {"orphanic": manager}}})
-        assert (await flow.async_step_init())["step_id"] == "init"
-        root = await flow.async_step_orphanic_ignored()
+        settings = await flow.async_step_init()
+        assert settings["type"] == "form" and settings["step_id"] == "init"
+        assert list(settings["data_schema"]) == [("general", None), ("migrator", None), ("orphanic", None)]
+        inputs = {"general": {"trace_log_enabled": True},
+                  "migrator": {"migration_delay_seconds": 90, "create_deletion_repair": True},
+                  "orphanic": {"manage_ignore_list": False}}
+        saved = await flow.async_step_init(inputs)
+        assert saved["data"] == {"other": 123, "trace_log_enabled": True,
+                                 "migration_delay_seconds": 90, "create_deletion_repair": True}
+        inputs["orphanic"]["manage_ignore_list"] = True
+        root = await flow.async_step_init(inputs)
+        assert root["type"] == "menu" and flow.config_entry.options == {"other": 123}
         assert root["menu_options"]["domain_sensor"] == "sensor (9)"
         assert list(root["menu_options"])[-2:] == ["select_all", "init"]
         assert root["menu_options"]["select_all"] == "Select All (10)"

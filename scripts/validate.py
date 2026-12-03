@@ -171,27 +171,42 @@ def main() -> int:
     sensor_text = (COMPONENT / "sensor.py").read_text(encoding="utf-8")
     worker_text = (COMPONENT / "engine" / "worker.py").read_text(encoding="utf-8")
     strings = load_json(strings_path)
+    button_text = (COMPONENT / "button.py").read_text(encoding="utf-8")
     check(
-        all(f'"Migrator {name}"' in sensor_text for name in (
+        all(f'"{name}"' in sensor_text for name in (
             "Queued migrations", "Ready migrations", "Conflicts",
             "Approved migrations", "Ignored migrations", "No source data",
-            "Failed migrations",
+            "Failed migrations", "Orphaned entities", "Ignored entities",
         ))
-        and '"Orphanic Orphaned entities"' in sensor_text
-        and '"Orphanic Ignored entities"' in sensor_text
+        and '"name": "Migrator"' in sensor_text
+        and sensor_text.count('"name": "Orphanic"') == 3
+        and sensor_text.count('(DOMAIN, f"{entry.entry_id}_orphanic")') == 3
+        and '(DOMAIN, entry.entry_id)' in sensor_text
+        and '(DOMAIN, f"{entry.entry_id}_orphanic")' in button_text
+        and '"name": "Orphanic"' in button_text
         and 'f"{entry.entry_id}_{key}"' in sensor_text
-        and 'f"{entry.entry_id}_orphanic_{key}"' in sensor_text,
-        "Diagnostic display names have module prefixes and retain unique ID templates",
+        and 'f"{entry.entry_id}_orphanic_{key}"' in sensor_text
+        and 'f"{entry.entry_id}_orphanic_scan"' in button_text,
+        "Separate Migrator and Orphanic devices retain entity unique ID templates",
     )
+    sections = options_flow["step"]["init"]["sections"]
     check(
-        list(options_flow["step"]["init"]["menu_options"]) ==
-            ["general_settings", "migrator_settings", "orphanic_ignored"]
-        and "trace_log_enabled" in options_flow["step"]["general_settings"]["data"]
-        and "trace_log_enabled" not in options_flow["step"]["migrator_settings"]["data"]
-        and config_flow_text.count("data={**self.config_entry.options, **user_input}") == 2
+        list(sections) == ["general", "migrator", "orphanic"]
+        and "trace_log_enabled" in sections["general"]["data"]
+        and "migration_delay_seconds" in sections["migrator"]["data"]
+        and "manage_ignore_list" in sections["orphanic"]["data"]
+        and "**self.config_entry.options" in config_flow_text
+        and "async_step_general_settings" not in config_flow_text
+        and "async_step_migrator_settings" not in config_flow_text
         and all(strings["issues"][key]["title"].startswith("Migrator: ")
                 for key in ("history_conflict", "entity_deleted")),
-        "General and Migrator settings preserve options and module-specific Repairs titles",
+        "Single sectioned settings form preserves options and module Repairs titles",
+    )
+    check(
+        '"value": "clear", "label": "Clear issue until next scan"' in orphanic_text
+        and 'await manager.async_clear_records()' in orphanic_text
+        and "orphanic_records_cleared" in orphanic_flow["abort"],
+        "Clear entire Orphanic scan cache is exposed as a dropdown action",
     )
     check(
         'module: str = "Migrator"' in worker_text

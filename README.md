@@ -2,7 +2,7 @@
 
 A custom integration for [Home Assistant](https://www.home-assistant.io/) that tracks entity lifecycle changes and helps reconcile historical data stored in InfluxDB.
 
-**Current source version: 0.8.10 (feature branch; test build, not released)**  
+**Current source version: 0.8.11 (feature branch; test build, not released)**  
 **Status:** Active development. See [`TESTS.md`](TESTS.md) for the distinction between verified runtime behavior, static checks, and pending tests.
 
 ## What it does
@@ -48,9 +48,9 @@ The initial setup asks for a settling delay after a rename (0–3600 seconds; de
 
 The integration options also include:
 
-- **General settings → Trace logging** — writes a shared trace log to `/config/entity_history_migrator.log`, with `[EHM]`, `[Migrator]` and `[Orphanic]` prefixes. Existing logging settings are retained.
-- **Migrator settings** — settling delay and **Create a Repair issue when an entity is deleted**.
-- **Orphanic — Ignored entities** — manage the independent Ignore List.
+- **Configure → General → Trace logging** — writes a shared trace log to `/config/entity_history_migrator.log`, with `[EHM]`, `[Migrator]` and `[Orphanic]` prefixes. Existing logging settings are retained.
+- **Configure → Migrator** — settling delay and **Create a Repair issue when an entity is deleted**.
+- **Configure → Orphanic → Manage Ignore List → Submit** — opens the independent Ignore List without saving other settings edits.
 
 ## Data safety
 
@@ -97,18 +97,18 @@ This repository does **not** currently contain a full pytest or Home Assistant i
 
 ## Roadmap note
 
-## Orphanic (0.8.10 test build)
+## Orphanic (0.8.11 test build)
 
 Orphanic is an independent, read-only orphan detector. It compares physical Entity IDs returned by the configured database backend with the union of the current Home Assistant Entity Registry and live State Machine, dynamically on each scan. Its only database call is `HistoryBackend.list_physical_history()`; the Flux query lives exclusively in `backends/influxdb_flux.py`. The same Orphanic module can therefore work with future database/query-language backends implementing this method. Orphanic does **not** consult the migration Timeline, Journal, or Ledger.
 
-- Open **Settings → Devices & services → Devices → Entity History Migrator** and press the diagnostic **Orphanic Scan** button to start a manual background scan.
+- Open **Settings → Devices & services → Devices → Orphanic** and press the diagnostic **Scan** button to start a manual background scan.
 - One **Orphanic** Repairs issue represents all currently detected nonignored IDs. Its primary menu groups entities by domain, ordered by orphan count.
 - **Recheck again** queues a fresh full scan; a failed scan retains the last confirmed findings.
 - Choosing a domain opens recursive common-prefix navigation (two or more IDs per group). Groups are menu items, never checkboxes. Mixed levels include **Individual entities (n)**; redundant single-group levels are skipped. Leaf levels show all Entity IDs checked initially and **Action** (Ignore selected, Delete selected or ← Back). Delete selected has a conditional plain-text destructive-operation warning using ConstantSelector on HA 2026.11+ (warning in the dropdown on older versions). Submit only shows an informational notice with the native Close button. **Ignore selected → Submit** saves immediately, without a confirmation step. Navigation Back returns one visible level. The same shared navigation module is used in Configure for Ignored entities.
-- **Settings → Devices & services → Entity History Migrator → Configure → Orphanic — Ignored entities** uses the same recursive domain/prefix menus, checked leaf IDs and direct Submit to remove selected IDs from the Ignore List and request a new scan, without a confirmation step.
+- **Settings → Devices & services → Entity History Migrator → Configure → Orphanic → Manage Ignore List → Submit** uses the same recursive domain/prefix menus, checked leaf IDs and direct Submit to remove selected IDs from the Ignore List and request a new scan, without a confirmation step.
 - Diagnostics expose **Orphanic Orphaned entities**, **Orphanic Ignored entities**, **Orphanic Last scan**, and **Orphanic Scan status**. Migrator diagnostic names use the `Migrator` prefix. Existing unique IDs and entity registry IDs are retained.
 - **Select All (n)** at the domain root and every grouped menu opens a flat, fully checked list of all IDs in that scope; Back returns to its originating menu. Both Repairs and Ignored entities show cached field-record counts in parentheses (unknown if unavailable), without querying the database during navigation.
-- **No InfluxDB history is modified by Orphanic in 0.8.10.** Bulk deletion is explicitly deferred.
+- **No InfluxDB history is modified by Orphanic in 0.8.11.** Bulk deletion is explicitly deferred.
 
 All results are scoped to the current InfluxDB URL, organization, and bucket. Scanning is manual, potentially expensive on large buckets, and does not run automatically at startup. Stored findings reflect the last completed scan, not a live database subscription.
 
@@ -119,6 +119,10 @@ For design and recheck constraints, see [`docs/ORPHANIC_RECHECK.md`](docs/ORPHAN
 Copyright 2026 Jiri Kosar, Licensed under the Apache License, Version 2.0.
 
 
-### 0.8.10 scope
+### 0.8.11 scope
 
-EHM is the integration, Migrator and Orphanic are functional modules, and Worker is the executor. The Worker, migration algorithms, persistent formats, file locations, and scan scheduling are unchanged in 0.8.10. Global scan blocking / failed-state handling remains undecided. Source reorganization is planned for 0.8.11; Orphanic Delete and common execution are planned for 0.9.0, subject to approval.
+EHM is the integration, Migrator and Orphanic are functional modules, and Worker is the executor. The Worker, migration algorithms, persistent formats, file locations, and scan scheduling are unchanged in 0.8.11. Global scan blocking / failed-state handling remains undecided. Source reorganization remains deferred; Orphanic Delete and common execution are planned for 0.9.0, subject to approval.
+
+### 0.8.11 UI changes
+
+Migrator and Orphanic are separate HA devices within one integration. Existing unique IDs are preserved; use Recreate entity IDs if desired after checking device assignments. Configure uses three native sections in a single form. Clear issue until next scan clears the entire persisted Orphanic cache (not Ignore List, last scan timestamp or InfluxDB history); the count refreshes on its normal polling interval. The action is unavailable during an ongoing scan. A subsequent scan can recreate the issue.

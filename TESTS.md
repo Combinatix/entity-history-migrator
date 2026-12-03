@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-03 (0.8.10 test candidate)  
+**Last updated:** 2026-12-03 (0.8.11 test candidate)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.8.10` (pending terminology, settings and shared trace runtime validation)  
+**Feature-branch test build:** `0.8.11` (pending separate devices, unified Settings and Clear runtime validation)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
 **Last runtime-validated migration baseline:** `0.7.7`  
 **Integration:** `entity_history_migrator`  
@@ -230,3 +230,9 @@ The register was prepared from private runtime logs, journal/timeline snapshots,
 ---
 
 **Current conclusion:** Version 0.7.7 remains the last runtime-validated migration baseline. Version 0.7.11's Repairs terminology and Rename historical data cleanup were visually reviewed by the user (partial coverage in EH-027). Version 0.7.12 shortens Repairs dialogs and corrects custom archive Back navigation. Version 0.7.13 unifies user-facing Repairs timestamps in the Home Assistant local timezone; runtime review is pending (EH-031). The migration Worker, Timeline, Journal, Ledger, backend write workflows and startup reconciliation remain unchanged. Orphanik and storage-identity protection are not implemented.
+
+### 0.8.11 runtime checks (NOT TESTED)
+
+- EH-047: Upgrade existing installation: Migrator and Orphanic devices contain seven and five entities respectively; unique IDs and existing Entity IDs remain unchanged, including disabled entities. Check fresh installation and Recreate entity IDs separately.
+- EH-048: Configure renders three sections, connection summary and existing values; Submit saves only existing settings keys, retains other options; Manage Ignore List routes without saving other edits, Back restores current saved settings.
+- EH-049: Clear from a leaf with empty or partial selection clears all cached records, issue disappears, count reaches zero at next poll, Ignore List and last scan survive restart, a new scan recreates findings; verify failed save and active scan rejection; no InfluxDB writes.

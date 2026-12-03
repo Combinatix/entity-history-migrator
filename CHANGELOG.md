@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.11 — 2026-12-03 — Separate devices, unified settings and clear Orphanic issue
+
+- Separate Migrator and Orphanic devices, keeping the original Migrator device identifier and all entity unique IDs.
+- Consolidate Configure into General, Migrator and Orphanic sections. Manage Ignore List opens existing navigation without saving other settings edits.
+- Add Clear issue until next scan to the Repairs Action dropdown; clear the entire stored scan cache, preserve Ignore List and last scan timestamp, sync the issue and trace the action. Reject clearing during an active scan; restore cache on save failure when no newer result owns it.
+- No changes to Migrator algorithms, Worker, backend writes, storage schema or actual Orphanic history deletion.
+
 ## 0.8.10 — 2026-12-03 — Module terminology and shared trace
 
 - Prefix Migrator diagnostic names and Repairs titles; standardize Orphanic diagnostic names. Preserve existing entity unique IDs, storage and issue identifiers.

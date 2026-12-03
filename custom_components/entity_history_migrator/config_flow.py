@@ -13,7 +13,7 @@ from homeassistant import config_entries
 from homeassistant.components.influxdb.const import CONF_BUCKET
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import FlowResult
+from homeassistant.data_entry_flow import FlowResult, section
 from homeassistant.helpers import selector
 
 from .backends import linked_influxdb_settings
@@ -170,10 +170,52 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Choose between existing migrator settings and Orphanic ignore-list management."""
-        return self.async_show_menu(
+        """Show one native settings form with three module sections."""
+        if user_input is not None:
+            if user_input.get("orphanic", {}).get("manage_ignore_list"):
+                # Browsing the list must not reload the integration.
+                # This is navigation, not a save of settings.
+                return await self.async_step_orphanic_ignored()
+            general = user_input["general"]
+            migrator = user_input["migrator"]
+            return self.async_create_entry(
+                data={
+                    **self.config_entry.options,
+                    CONF_TRACE_LOG_ENABLED: general[CONF_TRACE_LOG_ENABLED],
+                    CONF_MIGRATION_DELAY: migrator[CONF_MIGRATION_DELAY],
+                    CONF_CREATE_DELETION_REPAIR: migrator[CONF_CREATE_DELETION_REPAIR],
+                }
+            )
+
+        options = self.config_entry.options
+        return self.async_show_form(
             step_id="init",
-            menu_options=["general_settings", "migrator_settings", "orphanic_ignored"],
+            data_schema=vol.Schema({
+                vol.Required("general"): section(vol.Schema({
+                    vol.Required(
+                        CONF_TRACE_LOG_ENABLED,
+                        default=options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED),
+                    ): bool,
+                }), {"collapsed": False}),
+                vol.Required("migrator"): section(vol.Schema({
+                    vol.Required(
+                        CONF_MIGRATION_DELAY,
+                        default=options.get(CONF_MIGRATION_DELAY, DEFAULT_MIGRATION_DELAY),
+                    ): _settling_delay_schema(),
+                    vol.Required(
+                        CONF_CREATE_DELETION_REPAIR,
+                        default=options.get(CONF_CREATE_DELETION_REPAIR, DEFAULT_CREATE_DELETION_REPAIR),
+                    ): bool,
+                }), {"collapsed": False}),
+                vol.Required("orphanic"): section(vol.Schema({
+                    vol.Optional("manage_ignore_list", default=False): bool,
+                }), {"collapsed": False}),
+            }),
+            description_placeholders={
+                "current_connection": _connection_summary(
+                    linked_influxdb_settings(self.hass, self.config_entry)
+                ),
+            },
         )
 
     def _manager(self) -> OrphanicManager | None:
@@ -455,56 +497,3 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         return await self.async_step_init()
-
-    async def async_step_general_settings(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Edit shared integration settings without changing Migrator options."""
-        if user_input is not None:
-            return self.async_create_entry(
-                data={**self.config_entry.options, **user_input}
-            )
-        options = self.config_entry.options
-        return self.async_show_form(
-            step_id="general_settings",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_TRACE_LOG_ENABLED,
-                        default=options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED),
-                    ): bool,
-                }
-            ),
-        )
-
-    async def async_step_migrator_settings(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        if user_input is not None:
-            return self.async_create_entry(
-                data={**self.config_entry.options, **user_input}
-            )
-
-        options = self.config_entry.options
-        return self.async_show_form(
-            step_id="migrator_settings",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_MIGRATION_DELAY,
-                        default=options.get(CONF_MIGRATION_DELAY, DEFAULT_MIGRATION_DELAY),
-                    ): _settling_delay_schema(),
-                    vol.Required(
-                        CONF_CREATE_DELETION_REPAIR,
-                        default=options.get(
-                            CONF_CREATE_DELETION_REPAIR, DEFAULT_CREATE_DELETION_REPAIR
-                        ),
-                    ): bool,
-                }
-            ),
-            description_placeholders={
-                "current_connection": _connection_summary(
-                    linked_influxdb_settings(self.hass, self.config_entry)
-                ),
-            },
-        )

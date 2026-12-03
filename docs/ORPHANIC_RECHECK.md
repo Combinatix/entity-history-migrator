@@ -1,6 +1,6 @@
 # Orphanic — Recheck again and aggregated orphan management
 
-**Status:** 0.8.10 feature-branch test build. User confirmed 0.8.9 Select All and Ignore List actions; complete runtime validation remains pending. Scan behavior remains unchanged in 0.8.10. Shared TraceLog uses the General settings option and `[Orphanic]` prefix.
+**Status:** 0.8.11 feature-branch test build. User confirmed 0.8.9 Select All and Ignore List actions; complete runtime validation remains pending. Scan behavior remains unchanged in 0.8.11. Shared TraceLog uses the General settings option and `[Orphanic]` prefix.
 
 ## Definitions
 
@@ -34,7 +34,7 @@ Orphanic receives the existing configured `HistoryBackend` and invokes the datab
 
 Configure now uses the same reusable entity_navigation module as Repairs.
 
-- Configure > Orphanic — Ignored entities browses persisted ignored IDs using native domain/prefix menus, checked leaf lists, Back, and Remove from Ignore List → Submit (no confirmation step).
+- Configure > Orphanic > Manage Ignore List > Submit browses persisted ignored IDs using native domain/prefix menus, checked leaf lists, Back, and Remove from Ignore List → Submit (no confirmation step).
 - Removing IDs starts a new scan so existing orphans reappear in the aggregated Repairs issue.
 - Ignore List and findings are scoped to InfluxDB URL, organization and bucket.
 - Ignore entries are independent of migration Journal, Timeline, Ledger, and previous migrator repair decisions.
@@ -47,6 +47,8 @@ Configure now uses the same reusable entity_navigation module as Repairs.
 - The issue should close only after a successful scan confirms zero nonignored orphans.
 - Do not rely on an opened flow remaining in sync while a bulk job runs.
 
-## Scope after 0.8.10
+## Scope after 0.8.11
 
 Global blocking while Migrator has unresolved work has been proposed in place of per-ID protection, but exact blocking and failed-state handling are deferred. Scan stays independent of Worker; no automatic startup or periodic scan. Source file reorganization is deferred to 0.8.11. No changes to Migrator functionality without explicit approval.
+
+**Clear issue until next scan:** from the Action dropdown, Submit clears the entire cached inventory, regardless of selection. The persisted Ignore List and last scan timestamp are retained; cached counts become unknown. No database history is touched. A later successful scan may recreate the issue. Clearing is rejected while a scan is running.

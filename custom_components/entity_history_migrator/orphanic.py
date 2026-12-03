@@ -256,6 +256,24 @@ class OrphanicManager:
         await self._async_trace(f"REMOVE IGNORE count={len(selected)} ids={','.join(sorted(selected))}")
         return True
 
+    async def async_clear_records(self) -> bool:
+        """Discard the whole cached inventory, not the Ignore List or history."""
+        if self._scan_task and not self._scan_task.done():
+            return False
+        previous = self._records
+        cleared: dict[str, dict[str, Any]] = {}
+        self._records = cleared
+        try:
+            await self._async_save()
+        except Exception:
+            # A scan started after this action may already own the new cache.
+            if self._records is cleared:
+                self._records = previous
+            raise
+        self.sync_issue()
+        await self._async_trace(f"CLEAR RECORDS count={len(previous)}")
+        return True
+
     def remove_issue(self) -> None:
         ir.async_delete_issue(self.hass, DOMAIN, _ISSUE_ID)
 
@@ -511,6 +529,7 @@ class OrphanicRepairFlow(RepairsFlow):
                             options=[
                                 {"value": "ignore", "label": "Ignore selected"},
                                 {"value": "delete", "label": delete_label},
+                                {"value": "clear", "label": "Clear issue until next scan"},
                                 {"value": "back", "label": "← Back"},
                             ],
                             mode=selector.SelectSelectorMode.DROPDOWN,
@@ -538,6 +557,16 @@ class OrphanicRepairFlow(RepairsFlow):
         manager = self._manager()
         if manager is None:
             return self.async_abort(reason="integration_not_loaded")
+        if action == "clear":
+            # The action applies to the whole inventory, not checked IDs.
+            try:
+                if await manager.async_clear_records():
+                    return self.async_abort(reason="orphanic_records_cleared")
+                return self.async_abort(reason="orphanic_scan_running")
+            except Exception:
+                _LOGGER.exception("Failed to clear Orphanic scan cache")
+                return self.async_abort(reason="orphanic_clear_failed")
+
         level = self._navigator.level(self._available_ids(manager))
         if level.groups or not level.count:
             return self.async_abort(reason="stale_selection")
