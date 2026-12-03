@@ -38,7 +38,7 @@ from .const import (
 )
 
 
-from .entity_navigation import EntityPrefixNavigator, PrefixLevel
+from .entity_navigation import EntityPrefixNavigator, PrefixLevel, entity_options
 from .orphanic import OrphanicManager
 
 
@@ -189,13 +189,14 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
         domain = getattr(self, "_selected_domain", None)
         return [
             entity_id for entity_id in manager.ignored_ids
-            if entity_id.split(".", 1)[0] == domain
+            if domain is None or entity_id.split(".", 1)[0] == domain
         ]
 
     def _clear_selection(self) -> None:
         self._selected_ids: list[str] | None = None
         self._leaf_snapshot: tuple[str, ...] = ()
         self._menu_level: PrefixLevel | None = None
+        self._root_snapshot: tuple[str, ...] = ()
         self._group_options: dict[str, str] = {}
 
     def __getattr__(self, name: str) -> Any:
@@ -259,6 +260,9 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
             f"domain_{domain}": f"{domain} ({count})"
             for domain, count in sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))
         }
+        self._selected_domain = None
+        self._root_snapshot = tuple(sorted(set(manager.ignored_ids)))
+        options["select_all"] = f"Select All ({len(self._root_snapshot)})"
         options["init"] = "← Back"
         return self.async_show_menu(
             step_id="orphanic_ignored",
@@ -282,7 +286,7 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
             level = self._navigator.level(available)
 
         if not level.groups:
-            return self._render_form(level)
+            return self._render_form(level, manager.record_counts)
 
         self._clear_selection()
         self._menu_level = level
@@ -296,6 +300,7 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
         }
         if level.individuals:
             options["individual_entities"] = f"Individual entities ({len(level.individuals)})"
+        options["select_all"] = f"Select All ({level.count})"
         options["back_level"] = "← Back"
         return self.async_show_menu(
             step_id="ignored_select_group",
@@ -324,6 +329,26 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
         self._clear_selection()
         return await self._show_current()
 
+    async def async_step_select_all(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        manager = self._manager()
+        if manager is None:
+            return self.async_abort(reason="orphanic_not_loaded")
+        if self._menu_level is not None:
+            level = self._navigator.level(self._available_ids(manager))
+            if level != self._menu_level or not level.groups:
+                return self.async_abort(reason="orphanic_stale_selection")
+            self._navigator.open_all(level)
+        else:
+            current = tuple(sorted(set(manager.ignored_ids)))
+            if not self._root_snapshot or current != self._root_snapshot:
+                return self.async_abort(reason="orphanic_stale_selection")
+            self._selected_domain = None
+            self._navigator = EntityPrefixNavigator(None)
+        self._clear_selection()
+        return await self._show_current()
+
     async def async_step_back_level(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
@@ -333,9 +358,11 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
         return await self._show_current()
 
     def _render_form(
-        self, level: PrefixLevel, errors: dict[str, str] | None = None,
+        self, level: PrefixLevel, record_counts: dict[str, int],
+        errors: dict[str, str] | None = None,
     ) -> FlowResult:
         self._menu_level = None
+        self._root_snapshot = ()
         self._group_options = {}
         self._leaf_snapshot = level.individuals
         # A new leaf starts fully selected; an explicitly empty selection is
@@ -350,7 +377,7 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
                 vol.Optional("entity_ids", default=self._selected_ids):
                     selector.SelectSelector(
                         selector.SelectSelectorConfig(
-                            options=list(level.individuals),
+                            options=entity_options(level.individuals, record_counts),
                             multiple=True,
                             mode=selector.SelectSelectorMode.LIST,
                         )
@@ -413,7 +440,7 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
             if isinstance(selected, list) else []
         )
         if errors:
-            return self._render_form(level, errors)
+            return self._render_form(level, manager.record_counts, errors)
 
         # Submit is the sole approval for this reversible action.
         try:

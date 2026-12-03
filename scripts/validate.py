@@ -160,6 +160,14 @@ def main() -> int:
         "Ignored entities navigation and informational Delete translations match",
     )
 
+    check(
+        all('async def async_step_select_all(' in source
+            and 'options["select_all"] = f"Select All ({level.count})"' in source
+            and "options=entity_options(level.individuals, record_counts)" in source
+            for source in (orphanic_text, config_flow_text)),
+        "Both Orphanic flows support flat Select All and cached record-count labels",
+    )
+
     import runpy
 
     navigation_tests = runpy.run_path(str(ROOT / "scripts" / "test_entity_navigation.py"))

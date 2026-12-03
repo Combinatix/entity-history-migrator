@@ -2,6 +2,14 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.9 — 2026-12-03 — Orphanic Select All and record counts
+
+- Add Select All (n) at the root and every grouped level in Repairs and Ignored entities; flatten the current branch, including all domains at root.
+- All flat-list IDs start checked; Back returns exactly one visible level. No redundant Select All on checkbox leaves.
+- Show last successful scan field-record counts in labels, keeping actual Entity IDs unchanged. Missing cached counts are marked unknown.
+- Reject stale menu snapshots and out-of-scope selections; keep existing actions and native Close unchanged.
+- Actual deletion, deletion revalidation, verification, logging and coordination remain planned, not implemented.
+
 ## 0.8.8 — 2026-11-29 — Orphanic warning and final dialog polish
 
 - Replace the disabled text field with the user-tested native ConstantSelector, conditionally displayed for Delete selected.

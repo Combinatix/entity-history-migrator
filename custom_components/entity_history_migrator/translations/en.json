@@ -43,7 +43,7 @@
       },
       "orphanic_ignored": {
         "title": "Orphanic — Ignored entities",
-        "description": "**{count} ignored Entity IDs** in **{domain_count} domains**\n\nChoose a domain to browse the Ignore List."
+        "description": "**{count} ignored Entity IDs** in **{domain_count} domains**\n\nChoose a domain or Select All to browse the Ignore List."
       },
       "orphanic_empty": {
         "title": "Orphanic — Ignored entities",
@@ -54,11 +54,11 @@
       },
       "ignored_select_group": {
         "title": "Orphanic — Select group",
-        "description": "**Scope:** `{scope}`  \n**Ignored Entity IDs:** {count}\n\nChoose a prefix group or Individual entities to browse its Entity IDs."
+        "description": "**Scope:** `{scope}`  \n**Ignored Entity IDs:** {count}\n\nChoose a prefix group or Individual entities to browse its Entity IDs, or Select All to browse the entire branch."
       },
       "ignored_select_entities": {
         "title": "Orphanic — Ignored entities",
-        "description": "**Scope:** `{scope}`  \n**Ignored Entity IDs:** {count}\n\nUncheck any Entity IDs you want to keep ignored. Choose **Remove from Ignore List** and press **Submit** to remove them immediately and request a scan, or choose **← Back** and press **Submit**. Historical data will not be deleted.",
+        "description": "**Scope:** `{scope}`  \n**Ignored Entity IDs:** {count}\nCounts in parentheses are stored field records from the last successful scan; unknown means no cached count is available.\n\nUncheck any Entity IDs you want to keep ignored. Choose **Remove from Ignore List** and press **Submit** to remove them immediately and request a scan, or choose **← Back** and press **Submit**. Historical data will not be deleted.",
         "data": {
           "entity_ids": "Ignored Entity IDs",
           "action": "Action"
@@ -226,11 +226,11 @@
         "step": {
           "init": {
             "title": "Orphanic — Orphan detection",
-            "description": "**{count} orphaned Entity IDs** in **{domain_count} domains**  \nLast scan: {last_scan}\n\nChoose a domain to review its orphaned entities, or **Recheck again** to refresh the results. No historical data will be modified."
+            "description": "**{count} orphaned Entity IDs** in **{domain_count} domains**  \nLast scan: {last_scan}\n\nChoose a domain, Select All to browse every orphaned Entity ID, or **Recheck again** to refresh the results. No historical data will be modified."
           },
           "ignore_selected": {
             "title": "Orphanic — Select entities",
-            "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\n\nUncheck any Entity IDs you want to exclude. Choose **Ignore selected** and press **Submit** to add them to the Ignore List immediately. **Delete selected** is not implemented yet. To return, choose **← Back** and press **Submit**; no selection is required. No InfluxDB history will be modified.",
+            "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\nCounts in parentheses are stored field records from the last successful scan; unknown means no cached count is available.\n\nUncheck any Entity IDs you want to exclude. Choose **Ignore selected** and press **Submit** to add them to the Ignore List immediately. **Delete selected** is not implemented yet. To return, choose **← Back** and press **Submit**; no selection is required. No InfluxDB history will be modified.",
             "data": {
               "entity_ids": "Orphaned Entity IDs",
               "action": "Action",
@@ -239,7 +239,7 @@
           },
           "select_group": {
             "title": "Orphanic — Select group",
-            "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\n\nChoose a prefix group or Individual entities to browse its Entity IDs."
+            "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\n\nChoose a prefix group or Individual entities to browse its Entity IDs, or Select All to browse the entire branch."
           }
         }
       }

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import NamedTuple
 
 
@@ -13,6 +13,7 @@ class PrefixLevel(NamedTuple):
     groups: dict[str, tuple[str, ...]]
     individuals: tuple[str, ...]
     individual_only: bool = False
+    all_only: bool = False
 
     @property
     def count(self) -> int:
@@ -20,7 +21,9 @@ class PrefixLevel(NamedTuple):
 
     @property
     def label(self) -> str:
-        scope = self.prefix.removesuffix(".")
+        scope = self.prefix.removesuffix(".") or "All domains"
+        if self.all_only:
+            return f"{scope} — Select All"
         return f"{scope} — Individual entities" if self.individual_only else scope
 
 
@@ -58,14 +61,19 @@ def _partition(
 class EntityPrefixNavigator:
     """Keep visible navigation history, using a fresh set of IDs per view."""
 
-    def __init__(self, domain: str) -> None:
-        self._path: list[tuple[str, bool]] = [(domain + ".", False)]
+    def __init__(self, domain: str | None) -> None:
+        # None is the flat all-domains branch entered from the domain menu.
+        self._path: list[tuple[str, str]] = [
+            (domain + ".", "groups") if domain is not None else ("", "all")
+        ]
 
     def level(self, entity_ids: Iterable[str]) -> PrefixLevel:
-        prefix, individual_only = self._path[-1]
+        prefix, mode = self._path[-1]
         members = tuple(sorted({item for item in entity_ids if item.startswith(prefix)}))
+        if mode == "all":
+            return PrefixLevel(prefix, {}, members, all_only=True)
         groups, individuals = _partition(prefix, members)
-        if individual_only:
+        if mode == "individual":
             return PrefixLevel(prefix, {}, individuals, True)
 
         # A sole group containing everything adds no useful navigation choice.
@@ -78,12 +86,18 @@ class EntityPrefixNavigator:
     def open_group(self, level: PrefixLevel, prefix: str) -> None:
         if prefix not in level.groups:
             raise ValueError("Unknown group")
-        self._path.append((prefix, False))
+        self._path.append((prefix, "groups"))
 
     def open_individuals(self, level: PrefixLevel) -> None:
         if not level.groups or not level.individuals:
             raise ValueError("No mixed-level individual branch")
-        self._path.append((level.prefix, True))
+        self._path.append((level.prefix, "individual"))
+
+    def open_all(self, level: PrefixLevel) -> None:
+        """Flatten the visible branch without adding hidden navigation levels."""
+        if not level.groups:
+            raise ValueError("Select All requires a grouped menu")
+        self._path.append((level.prefix, "all"))
 
     def back(self) -> bool:
         """Pop one visible navigation level; False means return to domains."""
@@ -91,3 +105,15 @@ class EntityPrefixNavigator:
             return False
         self._path.pop()
         return True
+
+
+def entity_options(
+    entity_ids: Iterable[str], record_counts: Mapping[str, int],
+) -> list[dict[str, str]]:
+    """Decorate labels only; never change the submitted physical Entity ID."""
+    result = []
+    for entity_id in entity_ids:
+        count = record_counts.get(entity_id)
+        display = f"{count:,}".replace(",", " ") if count is not None else "unknown"
+        result.append({"value": entity_id, "label": f"{entity_id} ({display})"})
+    return result

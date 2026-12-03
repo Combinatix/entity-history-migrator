@@ -40,6 +40,26 @@ def run_tests(component: Path) -> None:
     assert navigator.back() and navigator.level(ids) == esp
     assert navigator.back() and navigator.level(ids) == level
     assert not navigator.back()
+    navigator.open_all(level)
+    flat = navigator.level(ids)
+    assert flat.all_only and not flat.groups
+    assert flat.individuals == tuple(sorted(item for item in ids if item.startswith("sensor.")))
+    assert navigator.back() and navigator.level(ids) == level
+    navigator.open_group(level, "sensor.esp_")
+    navigator.open_all(esp)
+    assert navigator.level(ids).individuals == tuple(sorted(item for item in ids if item.startswith("sensor.esp_")))
+    assert navigator.back() and navigator.level(ids) == esp
+    assert navigator.back() and navigator.level(ids) == level
+    all_domains = Navigator(None)
+    assert all_domains.level(ids).individuals == tuple(sorted(set(ids)))
+    assert all_domains.level(ids).label == "All domains — Select All"
+    assert not all_domains.back()
+    assert nav["entity_options"](["sensor.a", "sensor.b", "sensor.c"],
+                                {"sensor.a": 125430, "sensor.b": 0}) == [
+        {"value": "sensor.a", "label": "sensor.a (125 430)"},
+        {"value": "sensor.b", "label": "sensor.b (0)"},
+        {"value": "sensor.c", "label": "sensor.c (unknown)"},
+    ]
     assert Navigator("sensor").level([]).count == 0
     assert Navigator("sensor").level(["sensor.single"]).individuals == ("sensor.single",)
     unrelated = ["sensor.foo_a", "sensor.bar_a"]
@@ -87,6 +107,9 @@ def run_tests(component: Path) -> None:
         @property
         def active_records(self):
             return [{"entity_id": item} for item in sorted(set(self.ids))]
+        @property
+        def record_counts(self):
+            return {item: 125430 for item in self.ids if item != "sensor.single"}
         @property
         def active_count(self):
             return len(self.ids)
@@ -137,19 +160,41 @@ def run_tests(component: Path) -> None:
         flow = RepairFlow()
         flow.data = {"entry_id": "test"}
         flow.hass = SimpleNamespace(data={"entity_history_migrator": {"test": {"orphanic": manager}}})
-        assert (await flow.async_step_init())["step_id"] == "init"
+        root = await flow.async_step_init()
+        assert root["menu_options"]["select_all"] == "Select All (10)"
+        assert list(root["menu_options"])[-2:] == ["select_all", "recheck"]
+        form = await flow.async_step_select_all()
+        all_ids = tuple(sorted(ids))
+        assert ("entity_ids", all_ids) in form["data_schema"]
+        assert {"value": "sensor.single", "label": "sensor.single (unknown)"} in form["data_schema"][("entity_ids", all_ids)]["options"]
+        assert (await flow.async_step_ignore_selected({"action": "back"}))["menu_options"] == root["menu_options"]
+        manager.ids.append("sensor.new")
+        assert (await flow.async_step_select_all())["reason"] == "stale_selection"
+        manager.ids.remove("sensor.new")
         menu = await flow.async_step_domain_sensor()
+        assert list(menu["menu_options"])[-2:] == ["select_all", "back_level"]
+        assert menu["menu_options"]["select_all"] == "Select All (9)"
+        form = await flow.async_step_select_all()
+        domain_ids = tuple(sorted(item for item in ids if item.startswith("sensor.")))
+        assert ("entity_ids", domain_ids) in form["data_schema"]
+        assert (await flow.async_step_ignore_selected({"action": "back"}))["menu_options"] == menu["menu_options"]
         assert menu["menu_options"]["individual_entities"] == "Individual entities (2)"
         esp_key = next(key for key, label in menu["menu_options"].items()
                        if label == "sensor.esp_ (5)")
         child = await getattr(flow, "async_step_" + esp_key)()
         assert child["menu_options"]["individual_entities"] == "Individual entities (1)"
+        assert child["menu_options"]["select_all"] == "Select All (5)"
+        form = await flow.async_step_select_all()
+        assert ("entity_ids", tuple(sorted(item for item in ids if item.startswith("sensor.esp_")))) in form["data_schema"]
+        assert (await flow.async_step_ignore_selected({"action": "back"}))["menu_options"] == child["menu_options"]
         first_key = next(key for key, label in child["menu_options"].items()
                          if label == "sensor.esp_001_ (2)")
         form = await getattr(flow, "async_step_" + first_key)()
         assert form["type"] == "form"
         all_leaf = ("sensor.esp_001_humidity", "sensor.esp_001_temperature")
-        assert form["data_schema"][("entity_ids", all_leaf)]["options"] == list(all_leaf)
+        assert form["data_schema"][("entity_ids", all_leaf)]["options"] == [
+            {"value": item, "label": f"{item} (125 430)"} for item in all_leaf
+        ]
         assert form["data_schema"][("delete_warning", True, "action", "delete")] == {
             "value": True,
             "label": "⚠️ All historical data for the selected entities will be permanently deleted.",
@@ -212,6 +257,15 @@ def run_tests(component: Path) -> None:
         finally:
             scope["data_entry_flow"] = original
 
+        # Cross-domain selection applies only submitted IDs, never the whole scope.
+        manager.ids = list(ids)
+        manager.saved = []
+        await flow.async_step_init()
+        await flow.async_step_select_all()
+        chosen = ["sensor.single", "switch.esp_001_temperature"]
+        result = await flow.async_step_ignore_selected({"action": "ignore", "entity_ids": chosen})
+        assert result["reason"] == "orphanic_ignore_saved" and manager.saved == chosen
+
     asyncio.run(exercise())
 
     # Verify the real helper dynamically reads both sets on every invocation.
@@ -245,14 +299,28 @@ def run_tests(component: Path) -> None:
         assert (await flow.async_step_init())["step_id"] == "init"
         root = await flow.async_step_orphanic_ignored()
         assert root["menu_options"]["domain_sensor"] == "sensor (9)"
+        assert list(root["menu_options"])[-2:] == ["select_all", "init"]
+        assert root["menu_options"]["select_all"] == "Select All (10)"
+        form = await flow.async_step_select_all()
+        assert ("entity_ids", tuple(sorted(ids))) in form["data_schema"]
+        assert (await flow.async_step_ignored_select_entities({"action": "back"}))["menu_options"] == root["menu_options"]
         menu = await flow.async_step_domain_sensor()
+        assert menu["menu_options"]["select_all"] == "Select All (9)"
+        form = await flow.async_step_select_all()
+        assert ("entity_ids", tuple(sorted(item for item in ids if item.startswith("sensor.")))) in form["data_schema"]
+        assert (await flow.async_step_ignored_select_entities({"action": "back"}))["menu_options"] == menu["menu_options"]
         esp_key = next(k for k, label in menu["menu_options"].items() if label == "sensor.esp_ (5)")
         child = await getattr(flow, "async_step_" + esp_key)()
+        form = await flow.async_step_select_all()
+        assert ("entity_ids", tuple(sorted(item for item in ids if item.startswith("sensor.esp_")))) in form["data_schema"]
+        assert (await flow.async_step_ignored_select_entities({"action": "back"}))["menu_options"] == child["menu_options"]
         first_key = next(k for k, label in child["menu_options"].items() if label == "sensor.esp_001_ (2)")
         form = await getattr(flow, "async_step_" + first_key)()
         all_leaf = ("sensor.esp_001_humidity", "sensor.esp_001_temperature")
         assert form["step_id"] == "ignored_select_entities"
-        assert form["data_schema"][("entity_ids", all_leaf)]["options"] == list(all_leaf)
+        assert form["data_schema"][("entity_ids", all_leaf)]["options"] == [
+            {"value": item, "label": f"{item} (125 430)"} for item in all_leaf
+        ]
         assert (await flow.async_step_ignored_select_entities({"action": "back"}))["menu_options"] == child["menu_options"]
         await getattr(flow, "async_step_" + first_key)()
         chosen = [all_leaf[0]]
@@ -277,6 +345,16 @@ def run_tests(component: Path) -> None:
         assert manager.saved == chosen
         manager.ids = []
         assert (await flow.async_step_orphanic_ignored())["step_id"] == "orphanic_empty"
+
+        # Root Select All can submit across domains while honoring deselection.
+        manager.ids = list(ids)
+        manager.saved = []
+        await flow.async_step_orphanic_ignored()
+        await flow.async_step_select_all()
+        chosen = ["sensor.single", "switch.esp_001_temperature"]
+        result = await flow.async_step_ignored_select_entities({"action": "remove", "entity_ids": chosen})
+        assert result["reason"] == "orphanic_ignore_updated"
+        assert manager.saved == chosen and len(manager.ids) == len(ids) - 2
 
     asyncio.run(exercise_settings())
 
