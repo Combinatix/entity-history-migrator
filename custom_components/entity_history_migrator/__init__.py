@@ -32,6 +32,7 @@ from .engine.ledger import (
 from .engine.timeline import EntityTimeline
 from .engine.worker import TraceLog, async_worker
 from .orphanic import OrphanicManager
+from .migrator_status import blocking_reason
 from .repairs import (
     async_create_deletion_issue,
     async_remove_conflict_issues,
@@ -476,10 +477,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async_sync_conflict_issues(hass, entry, journal, timeline)
 
-    # Orphanic shares the database backend abstraction, not the migration
-    # Timeline, Journal, Ledger, or Worker state.
+    # Orphanic shares the backend and a read-only Migrator scan gate.
+    # It never executes or modifies migration state.
     try:
-        orphanic = OrphanicManager(hass, entry, backend, trace=trace)
+        orphanic = OrphanicManager(
+            hass, entry, backend, trace=trace,
+            scan_gate=lambda: blocking_reason(hass, journal, timeline, backend.storage_identity),
+        )
         await orphanic.async_load()
     except Exception:  # noqa: BLE001
         _LOGGER.exception(

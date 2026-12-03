@@ -225,7 +225,7 @@ class InfluxDBFluxBackend(HistoryBackend):
     settings: InfluxConnectionSettings
 
     backend_type = BACKEND_INFLUXDB_FLUX
-    display_name = "InfluxDB (Flux)"
+    display_name = "InfluxDB v2"
     capabilities = BackendCapabilities(
         supports_copy=True,
         supports_delete=True,
@@ -233,6 +233,16 @@ class InfluxDBFluxBackend(HistoryBackend):
         supports_time_ranges=True,
         supports_ledger=True,
     )
+
+    def connection_details(self) -> tuple[str, ...]:
+        """Connection information for the UI, without authentication data."""
+        return (
+            "Inherited from the Home Assistant InfluxDB integration.",
+            f"URL: {self.settings['url']}",
+            f"Organization: {self.settings['organization']}",
+            f"Bucket: {self.settings['bucket']}",
+            f"Verify SSL: {'Yes' if self.settings['verify_ssl'] else 'No'}",
+        )
 
     @property
     def target_name(self) -> str:

@@ -1,6 +1,6 @@
 # Orphanic — Recheck again and aggregated orphan management
 
-**Status:** 0.8.11 feature-branch test build. User confirmed 0.8.9 Select All and Ignore List actions; complete runtime validation remains pending. Scan behavior remains unchanged in 0.8.11. Shared TraceLog uses the General settings option and `[Orphanic]` prefix.
+**Status:** 0.8.12 feature-branch test build. User confirmed 0.8.9 Select All and Ignore List actions; complete runtime validation remains pending. Scan gating is introduced in 0.8.12. Shared TraceLog uses the General settings option and `[Orphanic]` prefix.
 
 ## Definitions
 
@@ -34,7 +34,7 @@ Orphanic receives the existing configured `HistoryBackend` and invokes the datab
 
 Configure now uses the same reusable entity_navigation module as Repairs.
 
-- Configure > Orphanic > Manage Ignore List > Submit browses persisted ignored IDs using native domain/prefix menus, checked leaf lists, Back, and Remove from Ignore List → Submit (no confirmation step).
+- Configure > Orphanic — Manage Ignore List browses persisted ignored IDs using native domain/prefix menus, checked leaf lists, Back, and Remove from Ignore List → Submit (no confirmation step).
 - Removing IDs starts a new scan so existing orphans reappear in the aggregated Repairs issue.
 - Ignore List and findings are scoped to InfluxDB URL, organization and bucket.
 - Ignore entries are independent of migration Journal, Timeline, Ledger, and previous migrator repair decisions.
@@ -49,6 +49,13 @@ Configure now uses the same reusable entity_navigation module as Repairs.
 
 ## Scope after 0.8.11
 
-Global blocking while Migrator has unresolved work has been proposed in place of per-ID protection, but exact blocking and failed-state handling are deferred. Scan stays independent of Worker; no automatic startup or periodic scan. Source file reorganization is deferred to 0.8.11. No changes to Migrator functionality without explicit approval.
+Global blocking while Migrator has unresolved work has been proposed in place of per-ID protection, but exact blocking and failed-state handling are deferred. Scan stays independent of Worker; no automatic startup or periodic scan. Source file reorganization remains deferred. No changes to Migrator functionality without explicit approval.
 
-**Clear issue until next scan:** from the Action dropdown, Submit clears the entire cached inventory, regardless of selection. The persisted Ignore List and last scan timestamp are retained; cached counts become unknown. No database history is touched. A later successful scan may recreate the issue. Clearing is rejected while a scan is running.
+**Clear selected until next scan:** from the Action dropdown, Submit removes only selected active Entity IDs from the cached inventory. The persisted Ignore List and last scan timestamp are retained; other cached counts remain available. No database history is touched. A later successful scan may recreate the issue. Clearing is rejected while a scan is running.
+
+### 0.8.12
+
+- Configure opens Settings or Orphanic — Manage Ignore List. Settings displays backend-supplied read-only connection details; connection editing is not supported.
+- Migrator diagnostics: Queued (pending/analyzing/retry/ready/migrating/approved), Completed (retained completed revisions), Skipped (retained ignored/no-source revisions), Failed (current failed revisions). Queued and Failed count current revisions, not time windows. Retired Ready, Conflicts, Approved, Ignored and No source entities are removed from the registry; ordinary deletion handling applies.
+- Clear selected until next scan is the first/default Orphanic action; removes only checked active cached IDs, not history or ignored entries.
+- Orphanic Blocked by Migrator exposes reason attribute. Manual scans are refused during unfinished, conflict or failed current migrations, open Migrator issues, or queued/review/failed deletion decisions. Gate checked before and after querying. No auto-retry or history deletion added. Failed migrations may require recovery before a scan can run.

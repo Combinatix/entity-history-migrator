@@ -2,6 +2,14 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.12 — 2026-12-03 — Diagnostics, scan gate and Settings
+
+- Configure opens Settings or Orphanic — Manage Ignore List. Settings displays backend-supplied read-only connection details; connection editing is not supported.
+- Migrator diagnostics: Queued (pending/analyzing/retry/ready/migrating/approved), Completed (retained completed revisions), Skipped (retained ignored/no-source revisions), Failed (current failed revisions). Queued and Failed count current revisions, not time windows. Retired Ready, Conflicts, Approved, Ignored and No source entities are removed from the registry; ordinary deletion handling applies.
+- Clear selected until next scan is the first/default Orphanic action; removes only checked active cached IDs, not history or ignored entries.
+- Orphanic Blocked by Migrator exposes reason attribute. Manual scans are refused during unfinished, conflict or failed current migrations, open Migrator issues, or queued/review/failed deletion decisions. Gate checked before and after querying. No auto-retry or history deletion added. Failed migrations may require recovery before a scan can run.
+
+
 ## 0.8.11 — 2026-12-03 — Separate devices, unified settings and clear Orphanic issue
 
 - Separate Migrator and Orphanic devices, keeping the original Migrator device identifier and all entity unique IDs.

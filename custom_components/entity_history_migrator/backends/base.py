@@ -50,6 +50,10 @@ class HistoryBackend(ABC):
     display_name: str
     capabilities: BackendCapabilities
 
+    def connection_details(self) -> tuple[str, ...]:
+        """Safe read-only details for the Settings dialog; never include secrets."""
+        return (f"Target: {self.target_name}",)
+
     @property
     @abstractmethod
     def target_name(self) -> str:

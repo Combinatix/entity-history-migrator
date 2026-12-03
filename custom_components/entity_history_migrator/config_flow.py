@@ -16,7 +16,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult, section
 from homeassistant.helpers import selector
 
-from .backends import linked_influxdb_settings
+from .backends import describe_connection
 from .backends.influxdb_flux import (
     CONF_INFLUXDB_ENTRY_ID,
     InfluxConnectionSettings,
@@ -170,12 +170,16 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Show one native settings form with three module sections."""
+        """Separate navigation from editable settings."""
+        return self.async_show_menu(
+            step_id="init", menu_options=["settings", "orphanic_ignored"],
+        )
+
+    async def async_step_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Edit shared and Migrator options in one sectioned form."""
         if user_input is not None:
-            if user_input.get("orphanic", {}).get("manage_ignore_list"):
-                # Browsing the list must not reload the integration.
-                # This is navigation, not a save of settings.
-                return await self.async_step_orphanic_ignored()
             general = user_input["general"]
             migrator = user_input["migrator"]
             return self.async_create_entry(
@@ -188,10 +192,18 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
             )
 
         options = self.config_entry.options
+        backend_name, details = describe_connection(self.hass, self.config_entry)
+        # Native ConstantSelectors render plain text, one field per line.
+        connection_fields = {
+            vol.Optional(f"connection_info_{index}", default=True):
+                selector.ConstantSelector(selector.ConstantSelectorConfig(value=True, label=line))
+            for index, line in enumerate((f"Database connection ({backend_name})", *details))
+        }
         return self.async_show_form(
-            step_id="init",
+            step_id="settings",
             data_schema=vol.Schema({
                 vol.Required("general"): section(vol.Schema({
+                    **connection_fields,
                     vol.Required(
                         CONF_TRACE_LOG_ENABLED,
                         default=options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED),
@@ -207,15 +219,7 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
                         default=options.get(CONF_CREATE_DELETION_REPAIR, DEFAULT_CREATE_DELETION_REPAIR),
                     ): bool,
                 }), {"collapsed": False}),
-                vol.Required("orphanic"): section(vol.Schema({
-                    vol.Optional("manage_ignore_list", default=False): bool,
-                }), {"collapsed": False}),
             }),
-            description_placeholders={
-                "current_connection": _connection_summary(
-                    linked_influxdb_settings(self.hass, self.config_entry)
-                ),
-            },
         )
 
     def _manager(self) -> OrphanicManager | None:
@@ -487,6 +491,11 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
         # Submit is the sole approval for this reversible action.
         try:
             if await manager.async_unignore(self._selected_ids):
+                if reason := manager.blocked_reason:
+                    return self.async_abort(
+                        reason="orphanic_ignore_updated_blocked",
+                        description_placeholders={"reason": reason},
+                    )
                 return self.async_abort(reason="orphanic_ignore_updated")
             return self.async_abort(reason="orphanic_stale_selection")
         except Exception:

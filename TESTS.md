@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-03 (0.8.11 test candidate)  
+**Last updated:** 2026-12-03 (0.8.12 test candidate)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.8.11` (pending separate devices, unified Settings and Clear runtime validation)  
+**Feature-branch test build:** `0.8.12` (runtime validation pending; 0.8.11 separate devices confirmed, Clear scope corrected, Settings checkbox reported not working)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
 **Last runtime-validated migration baseline:** `0.7.7`  
 **Integration:** `entity_history_migrator`  
@@ -236,3 +236,12 @@ The register was prepared from private runtime logs, journal/timeline snapshots,
 - EH-047: Upgrade existing installation: Migrator and Orphanic devices contain seven and five entities respectively; unique IDs and existing Entity IDs remain unchanged, including disabled entities. Check fresh installation and Recreate entity IDs separately.
 - EH-048: Configure renders three sections, connection summary and existing values; Submit saves only existing settings keys, retains other options; Manage Ignore List routes without saving other edits, Back restores current saved settings.
 - EH-049: Clear from a leaf with empty or partial selection clears all cached records, issue disappears, count reaches zero at next poll, Ignore List and last scan survive restart, a new scan recreates findings; verify failed save and active scan rejection; no InfluxDB writes.
+
+### 0.8.12
+
+- Configure opens Settings or Orphanic — Manage Ignore List. Settings displays backend-supplied read-only connection details; connection editing is not supported.
+- Migrator diagnostics: Queued (pending/analyzing/retry/ready/migrating/approved), Completed (retained completed revisions), Skipped (retained ignored/no-source revisions), Failed (current failed revisions). Queued and Failed count current revisions, not time windows. Retired Ready, Conflicts, Approved, Ignored and No source entities are removed from the registry; ordinary deletion handling applies.
+- Clear selected until next scan is the first/default Orphanic action; removes only checked active cached IDs, not history or ignored entries.
+- Orphanic Blocked by Migrator exposes reason attribute. Manual scans are refused during unfinished, conflict or failed current migrations, open Migrator issues, or queued/review/failed deletion decisions. Gate checked before and after querying. No auto-retry or history deletion added. Failed migrations may require recovery before a scan can run.
+
+HA runtime checks pending: native menu and ConstantSelector rendering, registry cleanup and ordinary deletion Repairs, counters and blocked sensor, partial clear persistence, blocked scan and recheck.

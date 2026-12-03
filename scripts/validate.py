@@ -98,7 +98,7 @@ def main() -> int:
         "def list_physical_history(" in base_text
         and "def list_physical_history(" in flux_text
         and "self._backend.list_physical_history" in orphanic_text
-        and "OrphanicManager(hass, entry, backend, trace=trace)" in integration_text
+        and "scan_gate=lambda: blocking_reason(" in integration_text
         and "self._storage_identity = backend.storage_identity" in orphanic_text
         and "InfluxDBClient" not in orphanic_text
         and "query_api" not in orphanic_text
@@ -174,8 +174,7 @@ def main() -> int:
     button_text = (COMPONENT / "button.py").read_text(encoding="utf-8")
     check(
         all(f'"{name}"' in sensor_text for name in (
-            "Queued migrations", "Ready migrations", "Conflicts",
-            "Approved migrations", "Ignored migrations", "No source data",
+            "Queued migrations", "Completed migrations", "Skipped migrations",
             "Failed migrations", "Orphaned entities", "Ignored entities",
         ))
         and '"name": "Migrator"' in sensor_text
@@ -189,24 +188,40 @@ def main() -> int:
         and 'f"{entry.entry_id}_orphanic_scan"' in button_text,
         "Separate Migrator and Orphanic devices retain entity unique ID templates",
     )
-    sections = options_flow["step"]["init"]["sections"]
+    sections = options_flow["step"]["settings"]["sections"]
     check(
-        list(sections) == ["general", "migrator", "orphanic"]
+        list(options_flow["step"]["init"]["menu_options"]) == ["settings", "orphanic_ignored"]
+        and list(sections) == ["general", "migrator"]
         and "trace_log_enabled" in sections["general"]["data"]
         and "migration_delay_seconds" in sections["migrator"]["data"]
-        and "manage_ignore_list" in sections["orphanic"]["data"]
+        and "manage_ignore_list" not in config_flow_text
+        and "describe_connection(self.hass, self.config_entry)" in config_flow_text
+        and "selector.ConstantSelector(" in config_flow_text
         and "**self.config_entry.options" in config_flow_text
-        and "async_step_general_settings" not in config_flow_text
-        and "async_step_migrator_settings" not in config_flow_text
         and all(strings["issues"][key]["title"].startswith("Migrator: ")
                 for key in ("history_conflict", "entity_deleted")),
-        "Single sectioned settings form preserves options and module Repairs titles",
+        "Native Settings menu separates editing and Ignore List; backend supplies read-only details",
     )
     check(
-        '"value": "clear", "label": "Clear issue until next scan"' in orphanic_text
-        and 'await manager.async_clear_records()' in orphanic_text
+        '"value": "clear", "label": "Clear selected until next scan"' in orphanic_text
+        and 'vol.Required("action", default="clear")' in orphanic_text
+        and 'await manager.async_clear_records(self._selected_ids)' in orphanic_text
         and "orphanic_records_cleared" in orphanic_flow["abort"],
-        "Clear entire Orphanic scan cache is exposed as a dropdown action",
+        "Clear selected is first and default, respecting validated selection",
+    )
+    gate_text = (COMPONENT / "migrator_status.py").read_text(encoding="utf-8")
+    binary_text = (COMPONENT / "binary_sensor.py").read_text(encoding="utf-8")
+    check(
+        "Platform.BINARY_SENSOR" in const_text
+        and '"Blocked by Migrator"' in binary_text
+        and '{"reason": reason}' in binary_text
+        and "self._manager.blocked_reason" in binary_text
+        and orphanic_text.count("if reason := self.blocked_reason:") == 3
+        and "journal.deletion_request(" in gate_text
+        and "journal.current_entries(timeline)" in gate_text
+        and "journal.entries()" in gate_text
+        and "registry.async_remove(entity_id)" in sensor_text,
+        "Diagnostic binary sensor and Orphanic scan use the same read-only gate; retired sensors removed",
     )
     check(
         'module: str = "Migrator"' in worker_text

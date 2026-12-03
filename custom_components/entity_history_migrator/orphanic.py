@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 import logging
 import re
 from collections import Counter
+from collections.abc import Callable
 from typing import Any, TYPE_CHECKING
 
 from homeassistant import data_entry_flow
@@ -65,11 +66,13 @@ class OrphanicManager:
         backend: HistoryBackend,
         *,
         trace: TraceLog | None = None,
+        scan_gate: Callable[[], str | None] | None = None,
     ) -> None:
         self.hass = hass
         self.entry = entry
         self._backend = backend
         self._trace = trace
+        self._scan_gate = scan_gate
         self._store: Store[dict[str, Any]] = Store(hass, _STORE_VERSION, _STORE_KEY)
         self._records: dict[str, dict[str, Any]] = {}
         self._ignored: set[str] = set()
@@ -122,6 +125,10 @@ class OrphanicManager:
     @property
     def last_scan(self) -> str | None:
         return self._last_scan
+
+    @property
+    def blocked_reason(self) -> str | None:
+        return self._scan_gate() if self._scan_gate is not None else None
 
     @property
     def scan_status(self) -> str:
@@ -181,6 +188,9 @@ class OrphanicManager:
         """Queue a background scan; repeated presses cannot overlap scans."""
         if self._scan_task and not self._scan_task.done():
             return False
+        if reason := self.blocked_reason:
+            _LOGGER.info("Orphanic scan blocked: %s", reason)
+            return False
         self._last_error = None
         self._scan_task = self.entry.async_create_background_task(
             self.hass, self._async_scan(), "Orphanic inventory scan"
@@ -191,9 +201,15 @@ class OrphanicManager:
         """Only a completed query may replace the previous confirmed result."""
         await self._async_trace("SCAN START")
         try:
+            if reason := self.blocked_reason:
+                await self._async_trace(f"SCAN BLOCKED reason={reason}")
+                return
             inventory = await self.hass.async_add_executor_job(
                 self._backend.list_physical_history
             )
+            if reason := self.blocked_reason:
+                await self._async_trace(f"SCAN DISCARDED reason={reason}")
+                return
             # Read both live HA collections after the database query.
             current_ids = _current_entity_ids(self.hass)
             new_orphans = {
@@ -256,12 +272,15 @@ class OrphanicManager:
         await self._async_trace(f"REMOVE IGNORE count={len(selected)} ids={','.join(sorted(selected))}")
         return True
 
-    async def async_clear_records(self) -> bool:
-        """Discard the whole cached inventory, not the Ignore List or history."""
+    async def async_clear_records(self, entity_ids: list[str]) -> bool:
+        """Discard only selected active cached IDs, not ignored IDs or history."""
         if self._scan_task and not self._scan_task.done():
             return False
+        selected = set(entity_ids)
+        if not selected or not selected.issubset(set(self._records) - self._ignored):
+            return False
         previous = self._records
-        cleared: dict[str, dict[str, Any]] = {}
+        cleared = {key: value for key, value in previous.items() if key not in selected}
         self._records = cleared
         try:
             await self._async_save()
@@ -271,7 +290,7 @@ class OrphanicManager:
                 self._records = previous
             raise
         self.sync_issue()
-        await self._async_trace(f"CLEAR RECORDS count={len(previous)}")
+        await self._async_trace(f"CLEAR RECORDS count={len(selected)} ids={','.join(sorted(selected))}")
         return True
 
     def remove_issue(self) -> None:
@@ -391,8 +410,11 @@ class OrphanicRepairFlow(RepairsFlow):
         manager = self._manager()
         if manager is None:
             return self.async_abort(reason="integration_not_loaded")
-        manager.request_scan()
-        return self.async_abort(reason="orphanic_scan_queued")
+        if manager.request_scan():
+            return self.async_abort(reason="orphanic_scan_queued")
+        if reason := manager.blocked_reason:
+            return self.async_abort(reason="orphanic_scan_blocked", description_placeholders={"reason": reason})
+        return self.async_abort(reason="orphanic_scan_running")
 
     async def _show_current(self) -> RepairsFlowResult:
         manager = self._manager()
@@ -523,13 +545,13 @@ class OrphanicRepairFlow(RepairsFlow):
                             mode=selector.SelectSelectorMode.LIST,
                         )
                     ),
-                vol.Required("action", default="ignore"):
+                vol.Required("action", default="clear"):
                     selector.SelectSelector(
                         selector.SelectSelectorConfig(
                             options=[
+                                {"value": "clear", "label": "Clear selected until next scan"},
                                 {"value": "ignore", "label": "Ignore selected"},
                                 {"value": "delete", "label": delete_label},
-                                {"value": "clear", "label": "Clear issue until next scan"},
                                 {"value": "back", "label": "← Back"},
                             ],
                             mode=selector.SelectSelectorMode.DROPDOWN,
@@ -557,16 +579,6 @@ class OrphanicRepairFlow(RepairsFlow):
         manager = self._manager()
         if manager is None:
             return self.async_abort(reason="integration_not_loaded")
-        if action == "clear":
-            # The action applies to the whole inventory, not checked IDs.
-            try:
-                if await manager.async_clear_records():
-                    return self.async_abort(reason="orphanic_records_cleared")
-                return self.async_abort(reason="orphanic_scan_running")
-            except Exception:
-                _LOGGER.exception("Failed to clear Orphanic scan cache")
-                return self.async_abort(reason="orphanic_clear_failed")
-
         level = self._navigator.level(self._available_ids(manager))
         if level.groups or not level.count:
             return self.async_abort(reason="stale_selection")
@@ -584,7 +596,7 @@ class OrphanicRepairFlow(RepairsFlow):
             or not set(selected).issubset(level.individuals)
         ):
             return self.async_abort(reason="stale_selection")
-        if action not in ("ignore", "delete"):
+        if action not in ("clear", "ignore", "delete"):
             errors["action"] = "invalid_action"
 
         self._selected_ids = (
@@ -595,6 +607,17 @@ class OrphanicRepairFlow(RepairsFlow):
         )
         if errors:
             return self._render_form(level, manager.record_counts, errors)
+
+        if action == "clear":
+            if manager.scan_status == "scanning":
+                return self.async_abort(reason="orphanic_scan_running")
+            try:
+                if await manager.async_clear_records(self._selected_ids):
+                    return self.async_abort(reason="orphanic_records_cleared")
+                return self.async_abort(reason="stale_selection")
+            except Exception:
+                _LOGGER.exception("Failed to clear selected Orphanic scan records")
+                return self.async_abort(reason="orphanic_clear_failed")
 
         if action == "delete":
             return self.async_abort(reason="delete_unavailable")

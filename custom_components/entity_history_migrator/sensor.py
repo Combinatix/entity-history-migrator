@@ -14,19 +14,20 @@ from .const import DOMAIN
 from .engine.journal import ProcessingJournal
 from .engine.timeline import EntityTimeline
 from .orphanic import OrphanicManager
+from .migrator_status import diagnostic_counts
+from homeassistant.helpers import entity_registry as er
 
 SCAN_INTERVAL = timedelta(seconds=5)
 
 
 _SENSOR_DEFINITIONS = (
     ("queued", "Queued migrations", "mdi:timer-sand"),
-    ("ready", "Ready migrations", "mdi:check-circle-outline"),
-    ("conflicts", "Conflicts", "mdi:alert-circle-outline"),
-    ("approved", "Approved migrations", "mdi:clipboard-check-outline"),
-    ("ignored", "Ignored migrations", "mdi:minus-circle-outline"),
-    ("no_source", "No source data", "mdi:database-off-outline"),
+    ("completed", "Completed migrations", "mdi:check-circle-outline"),
+    ("skipped", "Skipped migrations", "mdi:skip-next"),
     ("failed", "Failed migrations", "mdi:alert-octagon-outline"),
 )
+
+_RETIRED_KEYS = ("ready", "conflicts", "approved", "ignored", "no_source")
 
 
 async def async_setup_entry(
@@ -35,6 +36,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up diagnostic count sensors."""
+    registry = er.async_get(hass)
+    for key in _RETIRED_KEYS:
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_{key}")
+        if entity_id is not None:
+            registry.async_remove(entity_id)
     data = hass.data[DOMAIN][entry.entry_id]
     journal: ProcessingJournal = data["journal"]
     timeline: EntityTimeline = data["timeline"]
@@ -81,7 +87,7 @@ class MigratorCountSensor(SensorEntity):
 
     async def async_update(self) -> None:
         """Refresh the count from persistent journal state."""
-        self._attr_native_value = self._journal.summary(self._timeline)[self._key]
+        self._attr_native_value = diagnostic_counts(self._journal, self._timeline)[self._key]
 
 
 class OrphanicCountSensor(SensorEntity):

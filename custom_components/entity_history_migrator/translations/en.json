@@ -27,30 +27,9 @@
     "step": {
       "init": {
         "title": "Configure Entity History Migrator",
-        "sections": {
-          "general": {
-            "name": "General",
-            "description": "**Current connection**\n{current_connection}",
-            "data": {
-              "trace_log_enabled": "Enable logging in /config/entity_history_migrator.log"
-            }
-          },
-          "migrator": {
-            "name": "Migrator",
-            "data": {
-              "migration_delay_seconds": "Settling delay after rename (seconds)",
-              "create_deletion_repair": "Create a Repair issue when an entity is deleted"
-            }
-          },
-          "orphanic": {
-            "name": "Orphanic",
-            "data": {
-              "manage_ignore_list": "Manage Ignore List"
-            },
-            "data_description": {
-              "manage_ignore_list": "Select this and press Submit to open the Ignore List without saving changes to General or Migrator settings."
-            }
-          }
+        "menu_options": {
+          "settings": "Settings",
+          "orphanic_ignored": "Orphanic — Manage Ignore List"
         }
       },
       "orphanic_ignored": {
@@ -75,13 +54,32 @@
           "entity_ids": "Ignored Entity IDs",
           "action": "Action"
         }
+      },
+      "settings": {
+        "title": "Settings",
+        "sections": {
+          "general": {
+            "name": "General",
+            "data": {
+              "trace_log_enabled": "Enable logging in /config/entity_history_migrator.log"
+            }
+          },
+          "migrator": {
+            "name": "Migrator",
+            "data": {
+              "migration_delay_seconds": "Settling delay after rename (seconds)",
+              "create_deletion_repair": "Create a Repair issue when an entity is deleted"
+            }
+          }
+        }
       }
     },
     "abort": {
       "orphanic_not_loaded": "Orphanic is not loaded. Reload the integration first.",
       "orphanic_ignore_updated": "Removed selected Entity IDs from the Ignore List. Orphanic is rescanning.",
       "orphanic_stale_selection": "The selection changed while this dialog was open. Reopen the Ignore List and select again.",
-      "orphanic_save_failed": "Could not save the Orphanic Ignore List. No history was modified."
+      "orphanic_save_failed": "Could not save the Orphanic Ignore List. No history was modified.",
+      "orphanic_ignore_updated_blocked": "Removed selected Entity IDs from the Ignore List. Scan blocked by Migrator: {reason}. Run Scan when unblocked."
     },
     "error": {
       "invalid_selection": "Choose one or more valid ignored Entity IDs.",
@@ -228,9 +226,10 @@
           "stale_selection": "The selection changed while this dialog was open. Reopen the Repair and select again.",
           "save_failed": "Could not save the Orphanic Ignore List. No history was modified.",
           "delete_unavailable": "Deleting historical data is not implemented yet.\n\nNo historical data or Ignore List entries have been modified.",
-          "orphanic_records_cleared": "Orphanic scan results cleared. The issue will return if a subsequent scan finds orphaned Entity IDs. The Ignore List and historical data were not changed.",
-          "orphanic_scan_running": "A scan is running. Reopen the issue after the scan finishes to clear the results.",
-          "orphanic_clear_failed": "Could not save the cleared Orphanic scan cache. No historical data was modified."
+          "orphanic_records_cleared": "Selected Entity IDs were cleared from the scan cache. Remaining findings are unchanged. Cleared IDs may return at the next scan. No history or Ignore List entries were modified.",
+          "orphanic_scan_running": "A scan is already running. Reopen this issue after it finishes.",
+          "orphanic_clear_failed": "Could not save the cleared Orphanic scan cache. No historical data was modified.",
+          "orphanic_scan_blocked": "Scan blocked by Migrator: {reason}. Run a scan when unblocked."
         },
         "error": {
           "invalid_selection": "Choose one or more currently detected orphaned Entity IDs.",
@@ -245,7 +244,7 @@
           },
           "ignore_selected": {
             "title": "Orphanic — Select entities",
-            "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\nCounts in parentheses are stored field records from the last successful scan; unknown means no cached count is available.\n\nUncheck any Entity IDs you want to exclude. Choose **Ignore selected** and press **Submit** to add them to the Ignore List immediately. **Delete selected** is not implemented yet. **Clear issue until next scan** clears the entire cached scan result, regardless of the checked IDs, without changing the Ignore List. To return, choose **← Back** and press **Submit**; no selection is required. No InfluxDB history will be modified.",
+            "description": "**Scope:** `{scope}`  \n**Orphaned Entity IDs:** {count}\nCounts in parentheses are stored field records from the last successful scan; unknown means no cached count is available.\n\nUncheck any Entity IDs you want to exclude. Choose **Ignore selected** and press **Submit** to add them to the Ignore List immediately. **Delete selected** is not implemented yet. **Clear selected until next scan** removes only checked Entity IDs from the cache, without changing the Ignore List. To return, choose **← Back** and press **Submit**; no selection is required. No InfluxDB history will be modified.",
             "data": {
               "entity_ids": "Orphaned Entity IDs",
               "action": "Action",
