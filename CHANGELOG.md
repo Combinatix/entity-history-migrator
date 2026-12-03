@@ -2,6 +2,14 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.10 — 2026-12-03 — Module terminology and shared trace
+
+- Prefix Migrator diagnostic names and Repairs titles; standardize Orphanic diagnostic names. Preserve existing entity unique IDs, storage and issue identifiers.
+- Add General settings for the existing trace option, keeping Migrator settings and all saved options.
+- Share the existing TraceLog instance with Orphanic; prefix EHM, Migrator and Orphanic messages; log scan outcomes and Ignore List changes. Preserve log path and rotation.
+- Record user-confirmed 0.8.9 Select All / Ignore List test coverage as partial.
+- No migration algorithm, scheduling, file layout, scan blocking or history deletion changes.
+
 ## 0.8.9 — 2026-12-03 — Orphanic Select All and record counts
 
 - Add Select All (n) at the root and every grouped level in Repairs and Ignored entities; flatten the current branch, including all domains at root.

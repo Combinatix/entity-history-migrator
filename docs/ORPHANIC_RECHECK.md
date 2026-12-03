@@ -1,6 +1,6 @@
 # Orphanic — Recheck again and aggregated orphan management
 
-**Status:** 0.8.9 feature-branch test build. User reports 0.8.8 working excellently. Select All and cached record-count labels require HA runtime verification.
+**Status:** 0.8.10 feature-branch test build. User confirmed 0.8.9 Select All and Ignore List actions; complete runtime validation remains pending. Scan behavior remains unchanged in 0.8.10. Shared TraceLog uses the General settings option and `[Orphanic]` prefix.
 
 ## Definitions
 
@@ -41,8 +41,12 @@ Configure now uses the same reusable entity_navigation module as Repairs.
 
 ## Future bulk operations (not included in 0.8.0)
 
-- Later versions may add **Delete selected** and **Delete all** to the same aggregated Repairs model.
+- Later versions may enable **Delete selected** in the aggregated Repairs model; Select All supplies the explicit selection, not a separate Delete all operation.
 - Planned Delete selected uses the explicit checked Entity IDs and a destructive-operation warning in the original form before Submit, without a separate confirmation step. Actual deletion is not implemented; backend validation and safety requirements must be reviewed before enabling it.
-- Future standalone asynchronous Orphanic deletion job: recheck current InfluxDB, Entity Registry and State Machine immediately before each entity deletion; skip entities that exist again. Delete and verify individually, continue on entity-specific failure, stop on systemic failure; do not automatically retry. Log each outcome and summary, then run a full scan even after partial failure. Prevent concurrent Orphanic deletion jobs and coordinate with Migrator writes to affected history. This is a future design, not implemented in 0.8.9.
+- Future Orphanic deletion job on the common Worker (planned for 0.9.0, not implemented): recheck current InfluxDB, Entity Registry and State Machine immediately before each entity deletion; skip entities that exist again. Delete and verify individually, continue on entity-specific failure, stop on systemic failure; do not automatically retry. Log each outcome and summary, then run a full scan even after partial failure. Prevent concurrent Orphanic deletion jobs and coordinate with Migrator writes to affected history. This is a future design, not implemented in 0.8.9.
 - The issue should close only after a successful scan confirms zero nonignored orphans.
 - Do not rely on an opened flow remaining in sync while a bulk job runs.
+
+## Scope after 0.8.10
+
+Global blocking while Migrator has unresolved work has been proposed in place of per-ID protection, but exact blocking and failed-state handling are deferred. Scan stays independent of Worker; no automatic startup or periodic scan. Source file reorganization is deferred to 0.8.11. No changes to Migrator functionality without explicit approval.

@@ -479,7 +479,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Orphanic shares the database backend abstraction, not the migration
     # Timeline, Journal, Ledger, or Worker state.
     try:
-        orphanic = OrphanicManager(hass, entry, backend)
+        orphanic = OrphanicManager(hass, entry, backend, trace=trace)
         await orphanic.async_load()
     except Exception:  # noqa: BLE001
         _LOGGER.exception(

@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 import logging
 import re
 from collections import Counter
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from homeassistant import data_entry_flow
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
@@ -28,6 +28,9 @@ import voluptuous as vol
 from .backends.base import HistoryBackend
 from .const import DOMAIN
 from .entity_navigation import EntityPrefixNavigator, PrefixLevel, entity_options
+
+if TYPE_CHECKING:
+    from .engine.worker import TraceLog
 
 _LOGGER = logging.getLogger(__name__)
 _STORE_VERSION = 1
@@ -60,10 +63,13 @@ class OrphanicManager:
         hass: HomeAssistant,
         entry: ConfigEntry,
         backend: HistoryBackend,
+        *,
+        trace: TraceLog | None = None,
     ) -> None:
         self.hass = hass
         self.entry = entry
         self._backend = backend
+        self._trace = trace
         self._store: Store[dict[str, Any]] = Store(hass, _STORE_VERSION, _STORE_KEY)
         self._records: dict[str, dict[str, Any]] = {}
         self._ignored: set[str] = set()
@@ -74,6 +80,14 @@ class OrphanicManager:
         # Reuse the backend's canonical storage identity; do not duplicate
         # connection configuration or fingerprint logic in Orphanic.
         self._storage_identity = backend.storage_identity
+
+    async def _async_trace(self, message: str) -> None:
+        """Log Orphanic actions without changing their result on trace I/O failure."""
+        if self._trace is not None:
+            try:
+                await self._trace.async_write(message, module="Orphanic")
+            except Exception:
+                _LOGGER.exception("Could not write Orphanic trace")
 
     @property
     def ignored_ids(self) -> list[str]:
@@ -175,6 +189,7 @@ class OrphanicManager:
 
     async def _async_scan(self) -> None:
         """Only a completed query may replace the previous confirmed result."""
+        await self._async_trace("SCAN START")
         try:
             inventory = await self.hass.async_add_executor_job(
                 self._backend.list_physical_history
@@ -199,9 +214,14 @@ class OrphanicManager:
                 "Orphanic scan complete: %s physical IDs, %s orphaned, %s ignored",
                 len(inventory), len(new_orphans), self.ignored_count,
             )
+            await self._async_trace(
+                f"SCAN COMPLETE physical_ids={len(inventory)} "
+                f"orphans={len(new_orphans)} ignored={self.ignored_count}"
+            )
         except Exception as err:  # noqa: BLE001 - never destroy a valid scan on failure
             self._last_error = str(err)
             _LOGGER.exception("Orphanic scan failed; previous results preserved")
+            await self._async_trace(f"SCAN FAILED error={type(err).__name__}: {err}")
 
     async def async_ignore(self, entity_ids: list[str]) -> bool:
         """Add currently detected orphan IDs to the independent ignore list."""
@@ -216,6 +236,7 @@ class OrphanicManager:
             self._ignored = previous
             raise
         self.sync_issue()
+        await self._async_trace(f"IGNORE count={len(selected)} ids={','.join(sorted(selected))}")
         return True
 
     async def async_unignore(self, entity_ids: list[str]) -> bool:
@@ -232,6 +253,7 @@ class OrphanicManager:
             raise
         self.sync_issue()
         self.request_scan()
+        await self._async_trace(f"REMOVE IGNORE count={len(selected)} ids={','.join(sorted(selected))}")
         return True
 
     def remove_issue(self) -> None:

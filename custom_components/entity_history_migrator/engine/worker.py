@@ -135,13 +135,13 @@ class TraceLog:
         self._path = Path(hass.config.path(TRACE_LOG_FILENAME))
         self._lock = asyncio.Lock()
 
-    async def async_write(self, message: str) -> None:
+    async def async_write(self, message: str, *, module: str = "Migrator") -> None:
         """Emit one trace line to HA debug and optionally to the disk trace."""
-        _LOGGER.debug("%s", message)
+        _LOGGER.debug("[%s] %s", module, message)
         if not self._write_file:
             return
 
-        line = f"{datetime.now(UTC).isoformat()} {message}\n"
+        line = f"{datetime.now(UTC).isoformat()} [{module}] {message}\n"
         async with self._lock:
             await self._hass.async_add_executor_job(self._write, line)
 
@@ -1937,7 +1937,7 @@ async def _async_worker(
     if trace is None:
         trace = TraceLog(hass, write_file=trace_file_enabled)
 
-    await trace.async_write("_" * 78)
+    await trace.async_write("_" * 78, module="EHM")
     await trace.async_write(
         "*** WORKER START *** "
         f"version={VERSION} "
@@ -1948,7 +1948,8 @@ async def _async_worker(
         f"query_timeout={MIGRATION_TIMEOUT}s "
         f"write_enabled={backend.write_enabled} "
         f"trace_file={trace_file_enabled} "
-        "mode=entity-registry-timeline-restore-journal-ledger-repair-write"
+        "mode=entity-registry-timeline-restore-journal-ledger-repair-write",
+        module="EHM",
     )
 
     try:
@@ -2225,5 +2226,6 @@ async def _async_worker(
     finally:
         await trace.async_write(
             "*** WORKER STOP *** "
-            f"version={VERSION} backend={backend.backend_type} target={backend.target_name}"
+            f"version={VERSION} backend={backend.backend_type} target={backend.target_name}",
+            module="EHM",
         )

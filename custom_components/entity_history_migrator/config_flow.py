@@ -173,7 +173,7 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
         """Choose between existing migrator settings and Orphanic ignore-list management."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["migrator_settings", "orphanic_ignored"],
+            menu_options=["general_settings", "migrator_settings", "orphanic_ignored"],
         )
 
     def _manager(self) -> OrphanicManager | None:
@@ -456,11 +456,34 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
     ) -> FlowResult:
         return await self.async_step_init()
 
+    async def async_step_general_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Edit shared integration settings without changing Migrator options."""
+        if user_input is not None:
+            return self.async_create_entry(
+                data={**self.config_entry.options, **user_input}
+            )
+        options = self.config_entry.options
+        return self.async_show_form(
+            step_id="general_settings",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_TRACE_LOG_ENABLED,
+                        default=options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED),
+                    ): bool,
+                }
+            ),
+        )
+
     async def async_step_migrator_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            return self.async_create_entry(
+                data={**self.config_entry.options, **user_input}
+            )
 
         options = self.config_entry.options
         return self.async_show_form(
@@ -471,10 +494,6 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
                         CONF_MIGRATION_DELAY,
                         default=options.get(CONF_MIGRATION_DELAY, DEFAULT_MIGRATION_DELAY),
                     ): _settling_delay_schema(),
-                    vol.Required(
-                        CONF_TRACE_LOG_ENABLED,
-                        default=options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED),
-                    ): bool,
                     vol.Required(
                         CONF_CREATE_DELETION_REPAIR,
                         default=options.get(

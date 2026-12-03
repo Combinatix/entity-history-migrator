@@ -98,7 +98,7 @@ def main() -> int:
         "def list_physical_history(" in base_text
         and "def list_physical_history(" in flux_text
         and "self._backend.list_physical_history" in orphanic_text
-        and "OrphanicManager(hass, entry, backend)" in integration_text
+        and "OrphanicManager(hass, entry, backend, trace=trace)" in integration_text
         and "self._storage_identity = backend.storage_identity" in orphanic_text
         and "InfluxDBClient" not in orphanic_text
         and "query_api" not in orphanic_text
@@ -166,6 +166,41 @@ def main() -> int:
             and "options=entity_options(level.individuals, record_counts)" in source
             for source in (orphanic_text, config_flow_text)),
         "Both Orphanic flows support flat Select All and cached record-count labels",
+    )
+
+    sensor_text = (COMPONENT / "sensor.py").read_text(encoding="utf-8")
+    worker_text = (COMPONENT / "engine" / "worker.py").read_text(encoding="utf-8")
+    strings = load_json(strings_path)
+    check(
+        all(f'"Migrator {name}"' in sensor_text for name in (
+            "Queued migrations", "Ready migrations", "Conflicts",
+            "Approved migrations", "Ignored migrations", "No source data",
+            "Failed migrations",
+        ))
+        and '"Orphanic Orphaned entities"' in sensor_text
+        and '"Orphanic Ignored entities"' in sensor_text
+        and 'f"{entry.entry_id}_{key}"' in sensor_text
+        and 'f"{entry.entry_id}_orphanic_{key}"' in sensor_text,
+        "Diagnostic display names have module prefixes and retain unique ID templates",
+    )
+    check(
+        list(options_flow["step"]["init"]["menu_options"]) ==
+            ["general_settings", "migrator_settings", "orphanic_ignored"]
+        and "trace_log_enabled" in options_flow["step"]["general_settings"]["data"]
+        and "trace_log_enabled" not in options_flow["step"]["migrator_settings"]["data"]
+        and config_flow_text.count("data={**self.config_entry.options, **user_input}") == 2
+        and all(strings["issues"][key]["title"].startswith("Migrator: ")
+                for key in ("history_conflict", "entity_deleted")),
+        "General and Migrator settings preserve options and module-specific Repairs titles",
+    )
+    check(
+        'module: str = "Migrator"' in worker_text
+        and 'module="EHM"' in worker_text
+        and '[{module}] {message}' in worker_text
+        and 'self._trace.async_write(message, module="Orphanic")' in orphanic_text
+        and 'await self._async_trace("SCAN START")' in orphanic_text
+        and "SCAN COMPLETE" in orphanic_text and "SCAN FAILED" in orphanic_text,
+        "One shared trace instance supports Migrator, Orphanic and EHM prefixes",
     )
 
     import runpy

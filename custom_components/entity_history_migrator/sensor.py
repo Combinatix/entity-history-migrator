@@ -19,13 +19,13 @@ SCAN_INTERVAL = timedelta(seconds=5)
 
 
 _SENSOR_DEFINITIONS = (
-    ("queued", "Queued migrations", "mdi:timer-sand"),
-    ("ready", "Ready migrations", "mdi:check-circle-outline"),
-    ("conflicts", "Conflicts", "mdi:alert-circle-outline"),
-    ("approved", "Approved migrations", "mdi:clipboard-check-outline"),
-    ("ignored", "Ignored migrations", "mdi:minus-circle-outline"),
-    ("no_source", "No source data", "mdi:database-off-outline"),
-    ("failed", "Failed migrations", "mdi:alert-octagon-outline"),
+    ("queued", "Migrator Queued migrations", "mdi:timer-sand"),
+    ("ready", "Migrator Ready migrations", "mdi:check-circle-outline"),
+    ("conflicts", "Migrator Conflicts", "mdi:alert-circle-outline"),
+    ("approved", "Migrator Approved migrations", "mdi:clipboard-check-outline"),
+    ("ignored", "Migrator Ignored migrations", "mdi:minus-circle-outline"),
+    ("no_source", "Migrator No source data", "mdi:database-off-outline"),
+    ("failed", "Migrator Failed migrations", "mdi:alert-octagon-outline"),
 )
 
 
@@ -46,8 +46,8 @@ async def async_setup_entry(
     orphanic = data.get("orphanic")
     if isinstance(orphanic, OrphanicManager):
         sensors.extend([
-            OrphanicCountSensor(entry, orphanic, "orphaned", "Orphaned entities", "mdi:database-alert"),
-            OrphanicCountSensor(entry, orphanic, "ignored", "Orphanic ignored entities", "mdi:database-minus"),
+            OrphanicCountSensor(entry, orphanic, "orphaned", "Orphanic Orphaned entities", "mdi:database-alert"),
+            OrphanicCountSensor(entry, orphanic, "ignored", "Orphanic Ignored entities", "mdi:database-minus"),
             OrphanicLastScanSensor(entry, orphanic),
             OrphanicStatusSensor(entry, orphanic),
         ])
