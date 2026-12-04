@@ -308,3 +308,7 @@ User report, 2026-12-04: Existing restored-entity Repair disappeared after Core 
 - Existing 0.8.17 regression tests remain applicable.
 
 **Checkpoint verification, 2026-12-04:** [CI run 47330081970](https://github.com/Combinatix/entity-history-migrator/actions/runs/47330081970) — static validation and native-ha-compatibility both completed successfully. User installed 0.8.18 and confirmed the General settings work and appear as a locked text field. Specific option-persistence, unavailable-connection and destructive-operation runtime edge cases are not independently confirmed. See the [development checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md).
+
+### Ownership revision — Issue #2 (2026-12-04)
+
+**USER-REPORTED FAILURE (0.8.18):** Delete counter.aaaa3 → Keep history → create counter.aaa → rename to counter.aaaa3; no conflict Repair appeared. Expected distinct registry identities; exact IDs, counts, time boundaries and trace evidence remain to be verified. Source inspection confirms the current analysis can miss target history outside the analyzed ownership windows and that normal Create does not queue analysis. The 0.9.x revision is planned, not implemented or tested. See the [current checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) for the full planned acceptance matrix and [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2). Actual Orphanic Deletion is provisionally deferred to 0.10.x; it remains a prerequisite for 1.0.0.

@@ -15,7 +15,7 @@ A custom integration for [Home Assistant](https://www.home-assistant.io/) that t
 - Provides user-approved conflict actions such as Merge, Delete, Rename historical data (archive), and Ignore.
 - Can offer a separate deleted-entity history decision when that option is enabled.
 
-The integration does not attempt to infer ownership for history that it cannot prove. Such data is treated as unknown/conflicting history rather than silently overwritten.
+The integration uses lifecycle and Ledger evidence for ownership. In 0.8.18, conflict detection is limited to the analyzed migration windows; foreign or unknown target history outside these windows can escape detection. See [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) and the roadmap for the planned ownership revision.
 
 ## Requirements
 
@@ -97,12 +97,13 @@ This repository does **not** currently contain a full pytest or Home Assistant i
 
 ## Roadmap note
 
-- **0.9.x:** implement and validate actual Orphanic history deletion using a shared Worker with Migrator priority.
-- **1.0.0:** first stable public release after deletion is complete and verified.
+- **0.9.x:** revise history ownership and resolve [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2): database-only authoritative Ledger, Worker as the sole Ledger writer, conflict detection on Create/Rename/Restore, existing Repair flows, compatibility and regression testing.
+- **0.10.x (provisional):** implement and validate actual Orphanic history deletion using the shared Worker with Migrator priority, after the ownership revision.
+- **1.0.0:** first stable public release after both Migrator ownership and Orphanic Deletion are implemented and verified.
 - **1.x:** maintenance and incremental improvements.
-- **2.0.0:** Reference Inspector, a separate module and device for detecting and repairing broken Entity ID references after renames. No implementation is planned for 0.9.x.
+- **2.0.0:** Reference Inspector, a separate module and device for detecting and repairing broken Entity ID references after renames. Not required for 1.0.0.
 
-The [0.8.18 development checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md) records the verified baseline, design constraints, test evidence, open questions and next milestones.
+The [current ownership-revision checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) records the agreed direction, verified baseline and open design questions. The [previous 0.8.18 checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md) remains a historical reference; its former 0.9.x Orphanic Deletion plan is deferred to 0.10.x and must be reviewed against the revised Ledger. No 0.9.x implementation or new build has been approved.
 
 ## Orphanic (0.8.18 test build)
 
@@ -128,7 +129,7 @@ Copyright 2026 Jiri Kosar, Licensed under the Apache License, Version 2.0.
 
 ### 0.8.11 scope
 
-EHM is the integration, Migrator and Orphanic are functional modules, and Worker is the executor. The Worker, migration algorithms, persistent formats, file locations, and scan scheduling are unchanged in 0.8.11. Global scan blocking / failed-state handling remains undecided. Source reorganization remains deferred; Orphanic Delete and common execution are planned for 0.9.0, subject to approval.
+EHM is the integration, Migrator and Orphanic are functional modules, and Worker is the executor. The Worker, migration algorithms, persistent formats, file locations, and scan scheduling are unchanged in 0.8.11. Global scan blocking / failed-state handling remains undecided. Source reorganization remains deferred; Orphanic Delete and common execution were planned for 0.9.0 at that stage (superseded by the current roadmap: 0.10.x).
 
 ### 0.8.11 UI changes
 
