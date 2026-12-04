@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.8.20 (feature branch, test build; not released)  
+**Current source:** 0.8.21 (feature branch, test build; not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-04
 
@@ -8,7 +8,7 @@ This is the single authoritative plan of future versions. It is a living documen
 
 | Version | Scope | Status |
 |---|---|---|
-| 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | 0.8.20 test candidate; runtime lock-contention Action, validate before ownership revision |
+| 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | 0.8.21 test candidate; runtime synchronization regression suite, validate before ownership revision |
 | 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) | Agreed direction; design and implementation pending |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |

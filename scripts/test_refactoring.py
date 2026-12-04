@@ -228,7 +228,7 @@ async def test_diagnostics_service():
         entered.set()
         await asyncio.Event().wait()
     with patch.object(diagnostic, "async_register_admin_service", capture), \
-         patch.object(diagnostic, "async_test_lock_contention", synthetic):
+         patch.object(diagnostic, "async_run_diagnostics", synthetic):
         unregister = diagnostic.async_register_diagnostics(hass, None)
         handler = handlers["run_test"]
         call = SimpleNamespace(data=schema({"test": "lock_contention"}))
@@ -245,6 +245,33 @@ async def test_diagnostics_service():
         assert isinstance(outcome[0], asyncio.CancelledError)
         assert not handlers
     print("PASS  Diagnostics schema, native admin registration and unload lifecycle")
+
+    # Run the same suite as Developer Tools with the real helpers and a real
+    # executor thread, but no HA state, persistent stores or database.
+    loop = asyncio.get_running_loop()
+    hass.async_add_executor_job = lambda fn, *args: loop.run_in_executor(None, fn, *args)
+    messages = []
+    async def trace_write(message):
+        messages.append(message)
+    fake_trace = SimpleNamespace(async_write=trace_write)
+    assert schema({"test": "all"})["test"] == "all"
+    result = await diagnostic.async_run_diagnostics(hass, fake_trace, "all", 1, 5)
+    assert result["result"] == "PASS", result
+    assert result["passed"] == result["total"] == 6
+    assert result["tests"]["lock_stress"]["operations"] == 200
+    assert result["tests"]["executor_cancellation"]["follower_after_executor"]
+    assert not hass.data[f"{const.DOMAIN}.history_lock"].locked()
+    # Verify safe continuation after a reported assertion failure.
+    async def failing(*args):
+        raise diagnostic.DiagnosticFailure("intentional_test_failure")
+    with patch.object(diagnostic, "async_test_lock_exception", failing):
+        result = await diagnostic.async_run_diagnostics(hass, fake_trace, "all", 1, 2)
+    assert result["result"] == "FAIL" and result["failed"] == 1 and result["passed"] == 5
+    assert result["tests"]["lock_exception"]["reason"] == "intentional_test_failure"
+    async with helpers.async_history_operation(hass, None, "source=busy"):
+        skipped = await diagnostic.async_run_diagnostics(hass, fake_trace, "all", 1, 2)
+        assert skipped["result"] == "SKIP" and skipped["skipped"] == 6
+    print("PASS  Runtime diagnostic suite, failure continuation and busy-lock skip")
 
 
 if __name__ == "__main__":

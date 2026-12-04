@@ -1,13 +1,13 @@
 # Entity History Migrator — architektura a pravidla vlastnictví historie
 
 **Datum:** 2026-12-04  
-**Implementovaný stav:** 0.8.20  
+**Implementovaný stav:** 0.8.21  
 **Plánovaná revize:** 0.9.x  
 **Repository:** [Combinatix/entity-history-migrator](https://github.com/Combinatix/entity-history-migrator)  
 **Výchozí větev:** `feature/orphanic-0.8.0`  
 **Dokumentační checkpoint:** [`5dc056f`](https://github.com/Combinatix/entity-history-migrator/commit/5dc056feed1e19c7d6590458ee9b0e6ddb7703a5)
 
-Tento dokument popisuje odpovědnosti jednotlivých komponent EHM, implementovaná pravidla verze 0.8.20 a dohodnutý směr revize vlastnictví historie pro 0.9.x. Vychází z obou checkpointů uložených v repozitáři a zachovává přehled z navazující diskuse. Plánované chování není dosud implementováno. Otevřené otázky nejsou schválenou specifikací implementace.
+Tento dokument popisuje odpovědnosti jednotlivých komponent EHM, implementovaná pravidla verze 0.8.21 a dohodnutý směr revize vlastnictví historie pro 0.9.x. Vychází z obou checkpointů uložených v repozitáři a zachovává přehled z navazující diskuse. Plánované chování není dosud implementováno. Otevřené otázky nejsou schválenou specifikací implementace.
 
 ## 1. Architektura EHM
 
@@ -191,7 +191,7 @@ Scanner je samostatný background task. Nepoužívá Worker a nezkoumá vlastnic
 
 Zaznamenává události, analýzy, operace a výsledky jednotlivých modulů. Používá prefixy `[EHM]`, `[Migrator]` a `[Orphanic]`.
 
-Od 0.8.19 loguje také LOCK WAIT/ACQUIRED/RELEASED/CANCELLED a LEDGER APPEND/SKIP/ERROR s identifikátorem operace. Zápisy a rotace souboru jsou synchronizované napříč vlákny. Není zdrojem vlastnictví ani podkladem pro automatickou migraci.
+Od 0.8.19 loguje LOCK WAIT/ACQUIRED/RELEASED/CANCELLED a LEDGER APPEND/SKIP/ERROR s identifikátorem operace. Od 0.8.21 se běžné získání a úspěšné uvolnění produkčního zámku neloguje; WAIT, CANCELLED a nestandardní uvolnění zůstávají. Diagnostické testy mají explicitní podrobné logování, zátěžový test pouze souhrn. Zápisy a rotace souboru jsou synchronizované napříč vlákny. Není zdrojem vlastnictví ani podkladem pro automatickou migraci.
 
 ---
 
@@ -199,9 +199,9 @@ Od 0.8.19 loguje také LOCK WAIT/ACQUIRED/RELEASED/CANCELLED a LEDGER APPEND/SKI
 
 **Umístění:** `diagnostics_tests.py`, `services.yaml`
 
-Od 0.8.20 je při zapnutém Trace logging dostupná administrátorská Action `entity_history_migrator.run_test`. Přijímá pouze předem definovanou rutinu `lock_contention` a omezené parametry (1–10 sekund, 2–5 úloh včetně držitele). Syntetické úlohy používají skutečný sdílený history_lock, měří čekání a vzájemné vyloučení, vracejí PASS/FAIL a zapisují korelované události do TraceLog. Neprovádějí databázové zápisy ani změny Timeline, Journalu či Ledgeru. Souběžné diagnostické běhy jsou odmítnuty, při unload se běh zruší a úlohy se dokončí. Test spouštět při nečinném Migratoru; nezastupuje test skutečných souběžných databázových operací.
+Od 0.8.20 je při zapnutém Trace logging dostupná administrátorská Action `entity_history_migrator.run_test`. Od 0.8.21 přijímá `all` nebo šest předem definovaných synchronizačních testů: `lock_contention`, `lock_cancellation`, `lock_holder_cancellation`, `lock_exception`, `lock_stress`, `executor_cancellation`. Parametry contention zůstávají omezené (1–10 sekund, 2–5 úloh včetně držitele). Syntetické úlohy používají skutečný sdílený history_lock a executor, měří čekání a vzájemné vyloučení, vracejí PASS/FAIL/SKIP/ERROR, doby trvání a souhrn. Testy probíhají postupně; obsazený zámek vede k přeskočení testu. Zátěžový test provádí 200 operací, bez jednotlivých řádků v logu. Neprovádějí databázové zápisy ani změny Timeline, Journalu či Ledgeru. Souběžné diagnostické běhy jsou odmítnuty, při unload se běh zruší a úlohy se dokončí. Test spouštět při nečinném Migratoru; nezastupuje test skutečných souběžných databázových operací.
 
-## 2. Současná pravidla — 0.8.20
+## 2. Současná pravidla — 0.8.21
 
 ### 2.1 Identita entity
 

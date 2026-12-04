@@ -2,6 +2,12 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.21 — 2026-12-04 — Synchronization regression suite
+
+- Extend `run_test` with `all`, lock waiter cancellation, holder cancellation, exception, 200-operation stress and repeated executor cancellation. Run sequentially, report individual outcomes and timings plus aggregate PASS/FAIL/SKIP/ERROR. Keep existing individual contention result and parameters.
+- Suppress routine production LOCK ACQUIRED/RELEASED messages without changing locking, operation context or Ledger trace. Retain WAIT, CANCELLED and abnormal releases. Diagnostic tests retain verbose tracing except stress iterations, which are measured in memory and summarized.
+- Continue safely after an individual failure; skip tests when the real history lock is busy. No database or persistent-store mutation, new settings, entities or Doctor module. Live migration/recovery tests remain separate.
+
 ## 0.8.20 — 2026-12-04 — Runtime lock contention diagnostics
 
 - Add administrator-only Action `entity_history_migrator.run_test` when Trace logging is enabled, with native service description, validated test name and bounded parameters.

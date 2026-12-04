@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-04 (0.8.20 test candidate)  
+**Last updated:** 2026-12-04 (0.8.21 test candidate)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.8.20` (runtime validation pending)  
+**Feature-branch test build:** `0.8.21` (runtime validation pending)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
 **Last runtime-validated migration baseline:** `0.7.7`  
 **Integration:** `entity_history_migrator`  
@@ -327,3 +327,12 @@ User report, 2026-12-04: Existing restored-entity Repair disappeared after Core 
 - Isolated checks: real shared helper, three synthetic tasks, exclusion and wait measurement, cancellation drains all participants, intentionally unprotected helper produces FAIL. Native HA compatibility: admin-service registration API, schema bounds and service cleanup. CI outcome pending.
 - Runtime acceptance: enable Trace logging, reload, run `entity_history_migrator.run_test` in Developer Tools → Actions with `test: lock_contention`. Expect PASS, matching lock acquisition/release, WAIT for contenders and no overlap; repeat with five tasks. Confirm no history or persistent metadata mutation caused by test, normal migration resumes, duplicate calls and invalid parameters rejected, disabled trace removes Action, unload during test drains participants. Do not run alongside intentional production work.
 - This exercises the actual shared lock in HA Core, not concurrent real Registry Listener, Worker or Repairs database writes. Those runtime races and recovery cases remain separate tests.
+
+**0.8.20 verification, 2026-12-04:** [CI run 47418082144](https://github.com/Combinatix/entity-history-migrator/actions/runs/47418082144): both jobs succeeded. HA runtime contention test PASS: 5/5 completed, peak active 1, holder 10s, four waits 10.001–10.003s, total 10.005s. Trace confirms four WAIT, five matching ACQUIRED/RELEASED, no overlap, all outcomes ok. This verifies the actual shared synchronization helper, not contention between real database operations.
+
+### 0.8.21 — Runtime synchronization regression suite (test candidate)
+
+- `run_test` with `test: all` runs contention, waiter cancellation, holder cancellation, exception, stress (200 operations), and repeated executor cancellation; each test can also run individually. PASS requires successful assertions, fresh probe entry where applicable, no overlapping critical sections, and executor drain before follower entry. No database or persistent metadata writes.
+- CI: existing isolated regressions plus explicit quiet-mode check, native suite execution using a real executor, failure continuation and busy-lock SKIP. CI outcome pending.
+- Runtime acceptance: enable Trace logging, run `test: all` while Migrator is idle, verify 6/6 PASS, no leaked lock, and later ordinary migration. Verify normal acquisition/release no longer spam the log, WAIT/CANCELLED and abnormal releases remain, and diagnostics retain detailed traces except stress summary. Reload during tests and real write races remain separate runtime tests.
+- Future regression coverage: actual migrations (rename, rapid revisions, bulk, restore, conflict actions, recovery), Orphanic gate and scan, consistency/ownership checks and disposable-bucket integration scenarios. Doctor deferred; no new tests for ownership policy or real DB mutations in this build.

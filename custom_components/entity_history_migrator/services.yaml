@@ -9,11 +9,23 @@ run_test:
       selector:
         select:
           options:
+            - label: All synchronization tests
+              value: all
             - label: History lock contention
               value: lock_contention
+            - label: Cancel waiting task
+              value: lock_cancellation
+            - label: Cancel lock holder
+              value: lock_holder_cancellation
+            - label: Exception inside lock
+              value: lock_exception
+            - label: Lock stress
+              value: lock_stress
+            - label: Executor cancellation
+              value: executor_cancellation
     hold_seconds:
       name: Hold seconds
-      description: Time the first task deliberately holds the shared history lock.
+      description: Contention test only. Time the first task deliberately holds the shared history lock.
       default: 10
       selector:
         number:
@@ -24,7 +36,7 @@ run_test:
           unit_of_measurement: s
     concurrent_tasks:
       name: Concurrent tasks
-      description: Total synthetic tasks, including the first lock holder.
+      description: Contention test only. Total synthetic tasks, including the first lock holder.
       default: 2
       selector:
         number:

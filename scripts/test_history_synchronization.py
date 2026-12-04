@@ -54,7 +54,7 @@ def run_tests(component: Path):
         first, release = asyncio.Event(), asyncio.Event()
 
         async def caller(name):
-            async with operation(hass, trace, f"source={name}"):
+            async with operation(hass, trace, f"source={name}", verbose=True):
                 assert not active
                 active.append(name)
                 if name == "Worker":
@@ -83,7 +83,7 @@ def run_tests(component: Path):
         assert any("LOCK CANCELLED" in m and "phase=waiting" in m for m in messages)
 
         try:
-            async with operation(hass, trace, "source=error"):
+            async with operation(hass, trace, "source=error", verbose=True):
                 raise RuntimeError("test")
         except RuntimeError:
             pass
@@ -114,7 +114,7 @@ def run_tests(component: Path):
         backend = SimpleNamespace(list_ledger_entries=lambda _: [],
                                   settings={"bucket": "test", "organization": "test"},
                                   _new_client=lambda: client)
-        async with operation(hass, trace, "source=ledger_test"):
+        async with operation(hass, trace, "source=ledger_test", verbose=True):
             op = trace_context.get()[1]
             await run_write(hass, append, backend, entry)
             backend.list_ledger_entries = lambda _: [entry]
@@ -138,7 +138,7 @@ def run_tests(component: Path):
             raise OSError("trace unavailable")
         failures = []
         bad = SimpleNamespace(async_write=broken_trace, log_failure=lambda: failures.append(True))
-        async with operation(hass, bad, "source=bad_trace"):
+        async with operation(hass, bad, "source=bad_trace", verbose=True):
             assert hass.data["test.history_lock"].locked()
         assert len(failures) == 2 and not hass.data["test.history_lock"].locked()
 
@@ -155,11 +155,11 @@ def run_tests(component: Path):
                 exited.set()
 
         async def cancelled_writer():
-            async with operation(hass, trace, "source=old_worker"):
+            async with operation(hass, trace, "source=old_worker", verbose=True):
                 await run_write(hass, blocking_write)
 
         async def reload_writer():
-            async with operation(hass, trace, "source=new_worker"):
+            async with operation(hass, trace, "source=new_worker", verbose=True):
                 assert exited.is_set()
 
         old = asyncio.create_task(cancelled_writer())
@@ -209,12 +209,18 @@ def run_tests(component: Path):
 
         # Deliberately broken lock must not yield a false PASS.
         @asynccontextmanager
-        async def no_lock(*args):
+        async def no_lock(*args, **kwargs):
             yield
 
         diagnostic["async_history_operation"] = no_lock
         result = await test(hass, SimpleNamespace(async_write=diagnostic_trace), 1, 3)
         assert result["result"] == "FAIL" and result["peak_active"] > 1
+
+        # Production mode: normal acquire/release are quiet, context still exists.
+        before = len(messages)
+        async with operation(hass, trace, "source=quiet"):
+            assert trace_context.get() is not None
+        assert messages[before:] == []
 
         # Each acquired operation has exactly one release; no overlap.
         current = None

@@ -49,7 +49,7 @@ async def _async_lock_trace(trace, message: str) -> None:
 
 
 @asynccontextmanager
-async def async_history_operation(hass, trace, label: str):
+async def async_history_operation(hass, trace, label: str, *, verbose: bool = False):
     """Serialize a complete history operation, independently of worker lifetime.
 
     The lock is shared across entry reloads. Never acquire it while holding
@@ -72,9 +72,10 @@ async def async_history_operation(hass, trace, label: str):
     token = HISTORY_TRACE.set((trace, operation))
     outcome = "ok"
     try:
-        await _async_lock_trace(
-            trace, f"LOCK ACQUIRED {context} waited={acquired - started:.3f}s"
-        )
+        if verbose:
+            await _async_lock_trace(
+                trace, f"LOCK ACQUIRED {context} waited={acquired - started:.3f}s"
+            )
         yield
     except asyncio.CancelledError:
         outcome = "cancelled"
@@ -85,10 +86,11 @@ async def async_history_operation(hass, trace, label: str):
         raise
     finally:
         try:
-            await _async_lock_trace(
-                trace,
-                f"LOCK RELEASED {context} held={monotonic() - acquired:.3f}s outcome={outcome}",
-            )
+            if verbose or outcome != "ok":
+                await _async_lock_trace(
+                    trace,
+                    f"LOCK RELEASED {context} held={monotonic() - acquired:.3f}s outcome={outcome}",
+                )
         finally:
             HISTORY_TRACE.reset(token)
             lock.release()
