@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter
 import logging
-import re
 from typing import Any
 
 import voluptuous as vol
@@ -38,7 +36,7 @@ from .const import (
 )
 
 
-from .entity_navigation import EntityPrefixNavigator, PrefixLevel, entity_options
+from .entity_navigation import EntitySelectionFlow, PrefixLevel, entity_options
 from .orphanic.manager import OrphanicManager
 
 
@@ -164,7 +162,7 @@ class EntityHistoryMigratorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return EntityHistoryMigratorOptionsFlow()
 
 
-class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
+class EntityHistoryMigratorOptionsFlow(EntitySelectionFlow, config_entries.OptionsFlow):
     """Edit worker and logging preferences."""
 
     async def async_step_init(
@@ -227,67 +225,16 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
         manager = loaded.get("orphanic")
         return manager if isinstance(manager, OrphanicManager) else None
 
-    @staticmethod
-    def _domain_counts(manager: OrphanicManager) -> Counter[str]:
-        return Counter(entity_id.split(".", 1)[0] for entity_id in manager.ignored_ids)
+    _nav_missing = "orphanic_not_loaded"
+    _nav_stale = "orphanic_stale_selection"
+    _nav_group_step = "ignored_select_group"
+    _nav_actions = ("remove",)
 
-    def _available_ids(self, manager: OrphanicManager) -> list[str]:
-        domain = getattr(self, "_selected_domain", None)
-        return [
-            entity_id for entity_id in manager.ignored_ids
-            if domain is None or entity_id.split(".", 1)[0] == domain
-        ]
+    def _nav_ids(self, manager: OrphanicManager) -> list[str]:
+        return manager.ignored_ids
 
-    def _clear_selection(self) -> None:
-        self._selected_ids: list[str] | None = None
-        self._leaf_snapshot: tuple[str, ...] = ()
-        self._menu_level: PrefixLevel | None = None
-        self._root_snapshot: tuple[str, ...] = ()
-        self._group_options: dict[str, str] = {}
-
-    def __getattr__(self, name: str) -> Any:
-        """Route native dynamic menu steps without accepting unshown groups."""
-        domain_prefix = "async_step_domain_"
-        if name.startswith(domain_prefix):
-            domain = name.removeprefix(domain_prefix)
-            if not re.fullmatch(r"[a-z][a-z0-9_]*", domain):
-                raise AttributeError(name)
-
-            async def async_select_domain(
-                user_input: dict[str, Any] | None = None,
-            ) -> FlowResult:
-                manager = self._manager()
-                if manager is None:
-                    return self.async_abort(reason="orphanic_not_loaded")
-                if domain not in self._domain_counts(manager):
-                    return await self.async_step_orphanic_ignored()
-                self._selected_domain = domain
-                self._navigator = EntityPrefixNavigator(domain)
-                self._clear_selection()
-                return await self._show_current()
-
-            return async_select_domain
-
-        key = name.removeprefix("async_step_")
-        options = self.__dict__.get("_group_options", {})
-        if name.startswith("async_step_group_") and key in options:
-            prefix = options[key]
-
-            async def async_select_group(
-                user_input: dict[str, Any] | None = None,
-            ) -> FlowResult:
-                manager = self._manager()
-                if manager is None:
-                    return self.async_abort(reason="orphanic_not_loaded")
-                level = self._navigator.level(self._available_ids(manager))
-                if level != self._menu_level or prefix not in level.groups:
-                    return self.async_abort(reason="orphanic_stale_selection")
-                self._navigator.open_group(level, prefix)
-                self._clear_selection()
-                return await self._show_current()
-
-            return async_select_group
-        raise AttributeError(name)
+    async def _nav_root(self) -> FlowResult:
+        return await self.async_step_orphanic_ignored()
 
     async def async_step_orphanic_ignored(
         self, user_input: dict[str, Any] | None = None
@@ -295,20 +242,12 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
         manager = self._manager()
         if manager is None:
             return self.async_abort(reason="orphanic_not_loaded")
-        self._clear_selection()
-        counts = self._domain_counts(manager)
+        options, counts = self._root_options(manager)
         if not counts:
             return self.async_show_menu(
                 step_id="orphanic_empty",
                 menu_options=["init"],
             )
-        options = {
-            f"domain_{domain}": f"{domain} ({count})"
-            for domain, count in sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))
-        }
-        self._selected_domain = None
-        self._root_snapshot = tuple(sorted(set(manager.ignored_ids)))
-        options["select_all"] = f"Select All ({len(self._root_snapshot)})"
         options["init"] = "← Back"
         return self.async_show_menu(
             step_id="orphanic_ignored",
@@ -319,104 +258,16 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
             },
         )
 
-    async def _show_current(self) -> FlowResult:
-        manager = self._manager()
-        if manager is None:
-            return self.async_abort(reason="orphanic_not_loaded")
-        available = self._available_ids(manager)
-        level = self._navigator.level(available)
-        while not level.count:
-            self._clear_selection()
-            if not self._navigator.back():
-                return await self.async_step_orphanic_ignored()
-            level = self._navigator.level(available)
-
-        if not level.groups:
-            return self._render_form(level, manager.record_counts)
-
-        self._clear_selection()
-        self._menu_level = level
-        self._group_options = {
-            f"group_{index}": prefix
-            for index, prefix in enumerate(level.groups)
-        }
-        options = {
-            key: f"{prefix} ({len(level.groups[prefix])})"
-            for key, prefix in self._group_options.items()
-        }
-        if level.individuals:
-            options["individual_entities"] = f"Individual entities ({len(level.individuals)})"
-        options["select_all"] = f"Select All ({level.count})"
-        options["back_level"] = "← Back"
-        return self.async_show_menu(
-            step_id="ignored_select_group",
-            menu_options=options,
-            description_placeholders={
-                "scope": level.label,
-                "count": str(level.count),
-            },
-        )
-
     async def async_step_ignored_select_group(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        return await self._show_current()
-
-    async def async_step_individual_entities(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        manager = self._manager()
-        if manager is None:
-            return self.async_abort(reason="orphanic_not_loaded")
-        level = self._navigator.level(self._available_ids(manager))
-        if level != self._menu_level or not level.groups or not level.individuals:
-            return self.async_abort(reason="orphanic_stale_selection")
-        self._navigator.open_individuals(level)
-        self._clear_selection()
-        return await self._show_current()
-
-    async def async_step_select_all(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        manager = self._manager()
-        if manager is None:
-            return self.async_abort(reason="orphanic_not_loaded")
-        if self._menu_level is not None:
-            level = self._navigator.level(self._available_ids(manager))
-            if level != self._menu_level or not level.groups:
-                return self.async_abort(reason="orphanic_stale_selection")
-            self._navigator.open_all(level)
-        else:
-            current = tuple(sorted(set(manager.ignored_ids)))
-            if not self._root_snapshot or current != self._root_snapshot:
-                return self.async_abort(reason="orphanic_stale_selection")
-            self._selected_domain = None
-            self._navigator = EntityPrefixNavigator(None)
-        self._clear_selection()
-        return await self._show_current()
-
-    async def async_step_back_level(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        self._clear_selection()
-        if not self._navigator.back():
-            return await self.async_step_orphanic_ignored()
         return await self._show_current()
 
     def _render_form(
         self, level: PrefixLevel, record_counts: dict[str, int],
         errors: dict[str, str] | None = None,
     ) -> FlowResult:
-        self._menu_level = None
-        self._root_snapshot = ()
-        self._group_options = {}
-        self._leaf_snapshot = level.individuals
-        # A new leaf starts fully selected; an explicitly empty selection is
-        # distinct from a new leaf. Never select newly added IDs on Back.
-        self._selected_ids = (
-            list(level.individuals) if self._selected_ids is None else
-            [item for item in self._selected_ids if item in level.individuals]
-        )
+        self._prepare_leaf(level)
         return self.async_show_form(
             step_id="ignored_select_entities",
             data_schema=vol.Schema({
@@ -449,45 +300,9 @@ class EntityHistoryMigratorOptionsFlow(config_entries.OptionsFlow):
     async def async_step_ignored_select_entities(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        if user_input is None:
-            return await self._show_current()
-        # Back is navigation, not an operation; it accepts an empty selection.
-        action = user_input.get("action")
-        if action == "back":
-            return await self.async_step_back_level()
+        return await self._submit_selection(user_input)
 
-        manager = self._manager()
-        if manager is None:
-            return self.async_abort(reason="orphanic_not_loaded")
-        level = self._navigator.level(self._available_ids(manager))
-        if level.groups or not level.count:
-            return self.async_abort(reason="orphanic_stale_selection")
-
-        selected = user_input.get("entity_ids", [])
-        errors: dict[str, str] = {}
-        if (
-            not isinstance(selected, list)
-            or not selected
-            or not all(isinstance(item, str) for item in selected)
-        ):
-            errors["entity_ids"] = "invalid_selection"
-        elif (
-            not set(selected).issubset(self._leaf_snapshot)
-            or not set(selected).issubset(level.individuals)
-        ):
-            return self.async_abort(reason="orphanic_stale_selection")
-        if action != "remove":
-            errors["action"] = "invalid_action"
-
-        self._selected_ids = (
-            sorted({item for item in selected
-                    if isinstance(item, str) and item in self._leaf_snapshot
-                    and item in level.individuals})
-            if isinstance(selected, list) else []
-        )
-        if errors:
-            return self._render_form(level, manager.record_counts, errors)
-
+    async def _apply_selection(self, manager: OrphanicManager, action: str) -> FlowResult:
         # Submit is the sole approval for this reversible action.
         try:
             if await manager.async_unignore(self._selected_ids):

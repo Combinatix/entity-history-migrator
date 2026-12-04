@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-04 (0.8.16 test candidate)  
+**Last updated:** 2026-12-04 (0.8.17 test candidate)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.8.16` (runtime validation pending)  
+**Feature-branch test build:** `0.8.17` (runtime validation pending)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
 **Last runtime-validated migration baseline:** `0.7.7`  
 **Integration:** `entity_history_migrator`  
@@ -286,3 +286,14 @@ Check old Ignore List survives upgrade and restart; old Repair disappears; scan 
 - Preserve existing isolated tests and add a separate native HA 2026.11.0 compatibility job for units, timestamps, entity IDs, config entry filtering, imports and identifiers. Runtime validation against the user's HA and InfluxDB remains necessary.
 
 Manual upgrade: remove the previous integration directory before copying the new one; do not remove .storage files. Verify startup, persisted Journal/Timeline and Ignore List, all existing entity and device IDs, conflict/deletion Repairs, trace logging, Orphanic Scan/Clear Scan and Settings. Use a disposable history target for migration write tests.
+
+### 0.8.17 runtime tests (NOT TESTED)
+
+- Entity Restoration automatically resolves a previously unapproved Deletion Repair when the same stable registry identity is restored. The exact Delete–Restore pair remains in Timeline; no new persistent schema, deletion decision or history write is introduced by restoration.
+- Apply the same rule to startup reconciliation, live restores and late deletion Repair publication. A stale confirmation cannot admit a new approval after restoration; already admitted queued/review/failed decisions and interrupted Ledger decisions remain actionable. Completed decisions remain final. If the Ledger cannot be read, retain the Repair conservatively.
+- Trace successful restoration reconciliation. Preserve existing physical ownership boundaries and post-deletion history protection.
+- Share domain/prefix navigation, snapshots, Select All, Back, leaf preselection and submission validation in EntitySelectionFlow; keep concrete actions and HA form schemas in their original flows.
+- Standardize initial Repair headers: Migrator — Resolve history conflict; Migrator — Resolve deleted entity history; Orphanic — Resolve orphaned entity history. HA supplies the native subtitle.
+- Existing Worker, migration algorithms, history queries, persistent storage keys, devices, entity IDs, scan policy and five-second polling remain unchanged.
+
+Upgrade with the user's existing unresolved restored-entity Repair still open. Verify it disappears, Orphanic unblocks if no other work exists, and all history remains. Restart again; no recurrence. Test Delete → Restore before/after issue publication, rapid Delete → Restore → Rename, repeated delete/restore of same registry ID, distinct registry IDs sharing an alias, stale confirmation, and approved queued/active decisions on disposable data only. Test both shared navigation flows, stale selections, Select All, Back, warnings, Ignore List and unchanged Scope labels.

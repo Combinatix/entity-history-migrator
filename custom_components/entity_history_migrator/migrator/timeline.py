@@ -171,6 +171,19 @@ class EntityTimeline:
         events = self.grouped().get(registry_entry_id, ())
         return dict(events[-1]) if events else None
 
+    def restoration_for_deletion(self, deletion: TimelineEvent) -> TimelineEvent | None:
+        """Find the restore paired with this exact deletion, not a later deletion."""
+        if deletion["event_type"] != "delete":
+            return None
+        events = self.grouped().get(deletion["registry_entry_id"], ())
+        for index, event in enumerate(events[:-1]):
+            if event["id"] == deletion["id"] and event["event_type"] == "delete":
+                following = events[index + 1]
+                if following["event_type"] == "restore":
+                    return dict(following)
+                break
+        return None
+
     def rename_grouped(self) -> dict[str, tuple[TimelineEvent, ...]]:
         """Return only rename events; the processing journal is rename-specific."""
         result: dict[str, tuple[TimelineEvent, ...]] = {}

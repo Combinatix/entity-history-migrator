@@ -2,7 +2,7 @@
 
 A custom integration for [Home Assistant](https://www.home-assistant.io/) that tracks entity lifecycle changes and helps reconcile historical data stored in InfluxDB.
 
-**Current source version: 0.8.16 (feature branch; test build, not released)**  
+**Current source version: 0.8.17 (feature branch; test build, not released)**  
 **Status:** Active development. See [`TESTS.md`](TESTS.md) for the distinction between verified runtime behavior, static checks, and pending tests.
 
 ## What it does
@@ -97,7 +97,7 @@ This repository does **not** currently contain a full pytest or Home Assistant i
 
 ## Roadmap note
 
-## Orphanic (0.8.16 test build)
+## Orphanic (0.8.17 test build)
 
 Orphanic is an independent, read-only orphan detector. It compares physical Entity IDs returned by the configured database backend with the union of the current Home Assistant Entity Registry and live State Machine, dynamically on each scan. Its only database call is `HistoryBackend.list_physical_history()`; the Flux query lives exclusively in `backends/influxdb_flux.py`. The same Orphanic module can therefore work with future database/query-language backends implementing this method. Orphanic does **not** consult the migration Timeline, Journal, or Ledger.
 
@@ -108,7 +108,7 @@ Orphanic is an independent, read-only orphan detector. It compares physical Enti
 - **Settings → Devices & services → Entity History Migrator → Configure → Orphanic — Manage Ignore List** uses the same recursive domain/prefix menus, checked leaf IDs and direct Submit to remove selected IDs from the Ignore List and request a new scan, without a confirmation step.
 - Diagnostics expose **Orphanic Orphaned entities**, **Orphanic Ignored entities**, **Orphanic Last scan**, and **Orphanic Scan status**. Migrator diagnostic names use the `Migrator` prefix. Existing unique IDs and entity registry IDs are retained.
 - **Select All (n)** at the domain root and every grouped menu opens a flat, fully checked list of all IDs in that scope; Back returns to its originating menu. Both Repairs and Ignored entities show cached field-record counts in parentheses (unknown if unavailable), without querying the database during navigation.
-- **No InfluxDB history is modified by Orphanic in 0.8.16.** Bulk deletion is explicitly deferred.
+- **No InfluxDB history is modified by Orphanic in 0.8.17.** Bulk deletion is explicitly deferred.
 
 All results are scoped to the current InfluxDB URL, organization, and bucket. Scanning is manual, potentially expensive on large buckets, and does not run automatically at startup. Session-local findings reflect the last completed scan, not a live database subscription. Restart or reload discards findings and retains only the Ignore List.
 
@@ -166,3 +166,12 @@ Migrator and Orphanic are separate HA devices within one integration. Existing u
 - Share the per-flow history bounds cache helper without sharing data between flows, and reuse Journal.current_conflicts.
 - Retain all entity/device IDs, storage keys/versions, ledger measurement, issue IDs, existing navigation, five-second polling and manual scan policy. No migration algorithm, backend query, or history operation changes.
 - Preserve existing isolated tests and add a separate native HA 2026.11.0 compatibility job for units, timestamps, entity IDs, config entry filtering, imports and identifiers. Runtime validation against the user's HA and InfluxDB remains necessary.
+
+### 0.8.17
+
+- Entity Restoration automatically resolves a previously unapproved Deletion Repair when the same stable registry identity is restored. The exact Delete–Restore pair remains in Timeline; no new persistent schema, deletion decision or history write is introduced by restoration.
+- Apply the same rule to startup reconciliation, live restores and late deletion Repair publication. A stale confirmation cannot admit a new approval after restoration; already admitted queued/review/failed decisions and interrupted Ledger decisions remain actionable. Completed decisions remain final. If the Ledger cannot be read, retain the Repair conservatively.
+- Trace successful restoration reconciliation. Preserve existing physical ownership boundaries and post-deletion history protection.
+- Share domain/prefix navigation, snapshots, Select All, Back, leaf preselection and submission validation in EntitySelectionFlow; keep concrete actions and HA form schemas in their original flows.
+- Standardize initial Repair headers: Migrator — Resolve history conflict; Migrator — Resolve deleted entity history; Orphanic — Resolve orphaned entity history. HA supplies the native subtitle.
+- Existing Worker, migration algorithms, history queries, persistent storage keys, devices, entity IDs, scan policy and five-second polling remain unchanged.

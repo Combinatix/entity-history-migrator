@@ -35,6 +35,7 @@ from .worker import async_worker
 from .orphanic.manager import OrphanicManager
 from .migrator.status import blocking_reason
 from .migrator.repairs import (
+    async_close_restored_deletion,
     async_create_deletion_issue,
     async_remove_conflict_issues,
     async_remove_deletion_issue,
@@ -239,6 +240,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         for registry_entry in entity_registry.entities.values()
     }
 
+    async def _async_resolve_restoration(deletion: dict[str, Any]) -> bool:
+        """Apply the same restoration policy at startup and for live events."""
+        if not await async_close_restored_deletion(hass, journal, timeline, backend, deletion):
+            return False
+        restored = timeline.restoration_for_deletion(deletion)
+        try:
+            await trace.async_write(
+                f"ENTITY RESTORATION registry={deletion['registry_entry_id']} "
+                f"delete_event={deletion['id']} restore_event={restored['id']} "
+                "deletion_repair=closed"
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Could not write Entity Restoration trace")
+        return True
+
     # Deletion metadata is idempotent. Retry all previously recorded deletion
     # facts at startup in case the history backend was unavailable at event time.
     for deletion_event in timeline.deletion_events():
@@ -254,6 +270,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             continue
         if not create_deletion_repair:
             async_remove_deletion_issue(hass, deletion_event)
+        restored_closed = await _async_resolve_restoration(deletion_event)
         try:
             lifecycle_events = timeline.lifecycle_events_through(
                 str(deletion_event["registry_entry_id"]),
@@ -266,7 +283,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 lifecycle_events,
                 journal.entries(),
             )
-            if create_deletion_repair:
+            if create_deletion_repair and not restored_closed:
                 resolved = await hass.async_add_executor_job(
                     has_deletion_decision, backend, deletion_event
                 )
@@ -283,7 +300,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 deletion_event.get("entity_id", "unknown"),
                 exc_info=True,
             )
-            if create_deletion_repair:
+            if create_deletion_repair and not restored_closed:
                 async_create_deletion_issue(hass, entry, deletion_event)
 
     async def _async_record_registry_change(event: Event[dict[str, Any]]) -> None:
@@ -333,6 +350,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     f"created_at={registry_entry.created_at.isoformat()} "
                     f"ownership_start={ownership_start}"
                 )
+                if latest is not None and latest["event_type"] == "delete":
+                    await _async_resolve_restoration(latest)
             return
 
         if action == "remove":
@@ -397,7 +416,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     deletion_summary["segments"] if deletion_summary else 0,
                 )
 
-            if create_deletion_repair:
+            if create_deletion_repair and not await _async_resolve_restoration(timeline_event):
                 async_create_deletion_issue(
                     hass, entry, timeline_event, deletion_summary
                 )

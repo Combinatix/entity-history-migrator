@@ -16,6 +16,7 @@ from typing import Any
 def run_tests(component: Path) -> None:
     nav = runpy.run_path(str(component / "entity_navigation.py"))
     Navigator = nav["EntityPrefixNavigator"]
+    SelectionFlow = nav["EntitySelectionFlow"]
     ids = [
         "sensor.esp_001_temperature", "sensor.esp_001_humidity",
         "sensor.esp_002_temperature", "sensor.esp_002_humidity",
@@ -164,6 +165,7 @@ def run_tests(component: Path) -> None:
                  (key, default, visible["field"], visible["value"]))}
     exec(compile(module, "<orphanic flow>", "exec"), scope)
     RepairFlow = scope["OrphanicRepairFlow"]
+    assert issubclass(RepairFlow, SelectionFlow)
 
     async def exercise():
         manager = Manager(ids)
@@ -620,6 +622,10 @@ def run_tests(component: Path) -> None:
     exec(compile(ast.Module(body=[ast.parse("from __future__ import annotations").body[0], options_node],
                             type_ignores=[]), "<options flow>", "exec"), options_scope)
     OptionsFlow = options_scope["EntityHistoryMigratorOptionsFlow"]
+    assert issubclass(OptionsFlow, SelectionFlow)
+    assert OptionsFlow.async_step_select_all is RepairFlow.async_step_select_all
+    assert OptionsFlow._submit_selection is RepairFlow._submit_selection
+    assert OptionsFlow._prepare_leaf is RepairFlow._prepare_leaf
 
     async def exercise_settings():
         manager = Manager(ids)

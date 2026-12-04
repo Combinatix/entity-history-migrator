@@ -98,7 +98,7 @@
         },
         "step": {
           "init": {
-            "title": "Resolve entity history conflict",
+            "title": "Migrator — Resolve history conflict",
             "description": "**Existing history conflicts with the new entity ID**\n\n**Old Entity ID:** `{source_label}`  \n{source_measurements} measurements ({source_records} records) · {source_units}  \n{source_history}\n\n**New Entity ID:** `{target_label}`  \n{unknown_target_measurements} measurements ({unknown_target_records} records) · {target_units}  \n{target_history}\n\n**Physical quantity:** {physical_quantity}  \n**Units compatible:** {units_compatible}\n\n{merge_note}\n\n**Merge** — merge the existing New Entity History with the migrated Old Entity History.  \n**Delete** — delete the existing New Entity History and migrate the Old Entity History. **This is destructive!**  \n**Rename historical data** — preserve the New Entity History under a custom Archive Entity ID, then migrate the proven Old Entity History normally.  \n**Ignore** — leave this conflict unchanged and stop asking about it.",
             "menu_options": {
               "merge": "Merge",
@@ -168,11 +168,12 @@
           "history_operation_failed": "The history operation could not be completed or verified. The Repair issue remains available so you can retry.",
           "deletion_queued": "The decision is queued. This Repair closes after the worker completes it.",
           "deletion_target_changed": "The history database changed. Reopen this Repair to review the current history.",
-          "deletion_write_disabled": "This history database currently has deletion disabled."
+          "deletion_write_disabled": "This history database currently has deletion disabled.",
+          "entity_restored": "This entity has been restored. No new deletion decision is required."
         },
         "step": {
           "init": {
-            "title": "Resolve deleted entity history",
+            "title": "Migrator — Resolve deleted entity history",
             "description": "**Deleted Entity ID:** `{entity_id}`\n\nProven history: **{measurement_count} measurements ({record_count} records)** across **{segment_count} ownership intervals**.\n\n**Database history**  \n{history_details}\n\n**Proven ownership time range**  \n&nbsp;&nbsp;&nbsp;&nbsp;`{start}`  \nto  \n&nbsp;&nbsp;&nbsp;&nbsp;`{stop}`\n\nOnly history whose ownership is proven by Migrator is included. Unknown or archived history is left untouched.\n\nChoose whether to permanently delete this proven history or keep it and record that decision.",
             "menu_options": {
               "delete_history": "Delete historical data",
@@ -188,7 +189,7 @@
             }
           },
           "deletion_review": {
-            "title": "Resolve deleted entity history",
+            "title": "Migrator — Resolve deleted entity history",
             "description": "The history changed after approval. Review the current scope before submitting a new decision.\n\n**Deleted Entity ID:** `{entity_id}`\n\nProven history: **{measurement_count} measurements ({record_count} records)** across **{segment_count} ownership intervals**.\n\n**Database history**  \n{history_details}\n\n**Proven ownership time range**  \n&nbsp;&nbsp;&nbsp;&nbsp;`{start}`  \nto  \n&nbsp;&nbsp;&nbsp;&nbsp;`{stop}`\n\nOnly history whose ownership is proven by Migrator is included. Unknown or archived history is left untouched.\n\nChoose whether to permanently delete this proven history or keep it and record that decision.",
             "menu_options": {
               "delete_history": "Delete historical data",
@@ -196,7 +197,7 @@
             }
           },
           "deletion_failed": {
-            "title": "Resolve deleted entity history",
+            "title": "Migrator — Resolve deleted entity history",
             "description": "The worker could not complete the previous decision. Review the remaining history before retrying.\n\n**Deleted Entity ID:** `{entity_id}`\n\nProven history: **{measurement_count} measurements ({record_count} records)** across **{segment_count} ownership intervals**.\n\n**Database history**  \n{history_details}\n\n**Proven ownership time range**  \n&nbsp;&nbsp;&nbsp;&nbsp;`{start}`  \nto  \n&nbsp;&nbsp;&nbsp;&nbsp;`{stop}`\n\nOnly history whose ownership is proven by Migrator is included. Unknown or archived history is left untouched.\n\nChoose whether to permanently delete this proven history or keep it and record that decision.",
             "menu_options": {
               "delete_history": "Delete historical data",
@@ -239,7 +240,7 @@
         },
         "step": {
           "init": {
-            "title": "Orphanic — Orphan detection",
+            "title": "Orphanic — Resolve orphaned entity history",
             "description": "**{count} orphaned Entity IDs** in **{domain_count} domains**  \nLast scan: {last_scan}\n\nChoose a domain, Select All to browse every orphaned Entity ID, or **Recheck again** to refresh the results. No historical data will be modified."
           },
           "ignore_selected": {

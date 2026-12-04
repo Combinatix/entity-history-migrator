@@ -97,6 +97,7 @@ def main() -> int:
     manager_text = (COMPONENT / "orphanic" / "manager.py").read_text(encoding="utf-8")
     orphanic_repairs_text = (COMPONENT / "orphanic" / "repairs.py").read_text(encoding="utf-8")
     orphanic_text = manager_text + "\n" + orphanic_repairs_text
+    navigation_text = (COMPONENT / "entity_navigation.py").read_text(encoding="utf-8")
     base_text = (COMPONENT / "backends" / "base.py").read_text(encoding="utf-8")
     flux_text = (COMPONENT / "backends" / "influxdb_flux.py").read_text(encoding="utf-8")
     integration_text = (COMPONENT / "__init__.py").read_text(encoding="utf-8")
@@ -123,11 +124,11 @@ def main() -> int:
 
     orphanic_flow = load_json(strings_path)["issues"]["orphanic_detection"]["fix_flow"]
     check(
-        'f"domain_{domain}": f"{domain} ({count})"' in orphanic_text
-        and 'from ..entity_navigation import EntityPrefixNavigator, PrefixLevel' in orphanic_text
+        'f"domain_{domain}": f"{domain} ({count})"' in navigation_text
+        and 'from ..entity_navigation import EntitySelectionFlow, PrefixLevel' in orphanic_text
         and 'mode=selector.SelectSelectorMode.LIST' in orphanic_text
         and 'vol.Optional("entity_ids", default=self._selected_ids)' in orphanic_text
-        and 'if action == "back":' in orphanic_text
+        and 'if action == "back":' in navigation_text
         and orphanic_text.count("await manager.async_ignore(") == 1
         and "await manager.async_ignore(" in orphanic_text.split("def async_step_ignore_selected(", 1)[1]
         and "async_step_review_ignore" not in orphanic_text
@@ -154,7 +155,7 @@ def main() -> int:
         "Orphanic scans both Registry and live State Machine",
     )
     check(
-        "from .entity_navigation import EntityPrefixNavigator, PrefixLevel" in config_flow_text
+        "from .entity_navigation import EntitySelectionFlow, PrefixLevel" in config_flow_text
         and config_flow_text.count("await manager.async_unignore(") == 1
         and "await manager.async_unignore(" in config_flow_text.split("def async_step_ignored_select_entities(", 1)[1]
         and "async_step_review_remove" not in config_flow_text
@@ -169,10 +170,12 @@ def main() -> int:
     )
 
     check(
-        all('async def async_step_select_all(' in source
-            and 'options["select_all"] = f"Select All ({level.count})"' in source
-            and "options=entity_options(level.individuals, record_counts)" in source
-            for source in (orphanic_text, config_flow_text)),
+        'async def async_step_select_all(' in navigation_text
+        and 'options["select_all"] = f"Select All ({level.count})"' in navigation_text
+        and all("options=entity_options(level.individuals, record_counts)" in source
+                and "return await self._submit_selection(user_input)" in source
+                and "self._prepare_leaf(level)" in source
+                for source in (orphanic_repairs_text, config_flow_text)),
         "Both Orphanic flows support flat Select All and cached record-count labels",
     )
 
@@ -300,11 +303,33 @@ def main() -> int:
         "Native HA utilities, shared helpers, trace and Repairs dispatch",
     )
 
+    check(
+        "async_close_restored_deletion" in repairs_text
+        and "timeline.restoration_for_deletion(event)" in repairs_text
+        and "allow_new=lambda:" in repairs_text
+        and "restored_closed = await _async_resolve_restoration(deletion_event)" in integration_text
+        and "await _async_resolve_restoration(latest)" in integration_text
+        and "not await _async_resolve_restoration(timeline_event)" in integration_text
+        and "ENTITY RESTORATION" in integration_text,
+        "Restoration reconciles old, live and late deletion issues; stale approvals guarded",
+    )
+    for key, title in (
+        ("history_conflict", "Migrator — Resolve history conflict"),
+        ("entity_deleted", "Migrator — Resolve deleted entity history"),
+        ("orphanic_detection", "Orphanic — Resolve orphaned entity history"),
+    ):
+        check(strings["issues"][key]["fix_flow"]["step"]["init"]["title"] == title,
+              f"Consistent Repair dialog title: {key}")
+
     import runpy
 
     navigation_tests = runpy.run_path(str(ROOT / "scripts" / "test_entity_navigation.py"))
     navigation_tests["run_tests"](COMPONENT)
     check(True, "Recursive navigation and isolated Repairs flow tests passed")
+
+    restoration_tests = runpy.run_path(str(ROOT / "scripts" / "test_restoration.py"))
+    restoration_tests["run_tests"](COMPONENT)
+    check(True, "Restoration lifecycle, approval race, stale dialog and history scope tests passed")
 
     python_files = sorted(COMPONENT.rglob("*.py")) + [Path(__file__)]
     for path in python_files:

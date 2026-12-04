@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
@@ -822,11 +823,24 @@ class ProcessingJournal:
             None,
         )
 
-    async def async_enqueue_deletion_request(self, request: DeletionRequest) -> bool:
-        """Accept at most one outstanding decision per deletion and store."""
+    async def async_deletion_request_snapshot(
+        self, storage_identity: str, event_id: str,
+    ) -> DeletionRequest | None:
+        """Wait for any in-flight durable approval before deciding restoration."""
+        async with self._lock:
+            return self.deletion_request(storage_identity, event_id)
+
+    async def async_enqueue_deletion_request(
+        self, request: DeletionRequest, *, allow_new: Callable[[], bool] | None = None,
+    ) -> bool:
+        """Accept an approval atomically, rejecting stale unapproved restorations."""
         async with self._lock:
             previous = self.deletion_request(request["storage_identity"], request["event_id"])
             if previous is not None and previous["status"] == "queued":
+                return False
+            # A previously approved review/failed request remains actionable.
+            # New approvals must still be valid at the point of admission.
+            if previous is None and allow_new is not None and not allow_new():
                 return False
             await self._async_replace_deletion_request(previous, request)
             return True

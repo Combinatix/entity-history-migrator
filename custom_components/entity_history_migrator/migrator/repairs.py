@@ -356,6 +356,39 @@ def async_create_deletion_issue(
     )
 
 
+async def async_close_restored_deletion(
+    hass: HomeAssistant,
+    journal: ProcessingJournal,
+    timeline: EntityTimeline,
+    backend: HistoryBackend,
+    event: TimelineEvent,
+) -> bool:
+    """Close only an unapproved (or already completed) restored deletion.
+
+    Timeline is the durable proof. The Journal protects admitted approvals,
+    and the Ledger protects older or interrupted decisions. No history is
+    modified here. If the backend cannot be checked, fail conservatively.
+    """
+    if timeline.restoration_for_deletion(event) is None:
+        return False
+    event_id = str(event["id"])
+    if await journal.async_deletion_request_snapshot(backend.storage_identity, event_id) is not None:
+        return False
+    try:
+        decision = await hass.async_add_executor_job(deletion_decision_state, backend, event)
+    except Exception:  # noqa: BLE001
+        _LOGGER.warning("Could not verify restoration of deletion %s", event_id, exc_info=True)
+        return False
+    if decision not in (None, "keep_complete", "delete_complete"):
+        return False
+    # Recheck after the executor await. An approval admitted before the
+    # restore may have been saving; new approvals cannot pass the Journal guard.
+    if await journal.async_deletion_request_snapshot(backend.storage_identity, event_id) is not None:
+        return False
+    async_remove_deletion_issue(hass, event)
+    return True
+
+
 class HistoryConflictRepairFlow(RepairsFlow):
     """Resolve one entity history conflict."""
 
@@ -729,6 +762,8 @@ class EntityDeletionRepairFlow(RepairsFlow):
         _, journal, timeline, backend, event = loaded
         self._storage_identity = backend.storage_identity
         self._approved = None
+        if await async_close_restored_deletion(self.hass, journal, timeline, backend, event):
+            return self.async_abort(reason="entity_restored")
         request = journal.deletion_request(self._storage_identity, str(event["id"]))
         if request is not None and request["status"] == "queued":
             return self.async_abort(reason="deletion_queued")
@@ -846,7 +881,7 @@ class EntityDeletionRepairFlow(RepairsFlow):
         loaded = self._loaded_data()
         if loaded is None:
             return self.async_abort(reason="integration_not_loaded")
-        _, journal, _, backend, event = loaded
+        _, journal, timeline, backend, event = loaded
         if backend.storage_identity != self._storage_identity:
             return self.async_abort(reason="deletion_target_changed")
         approved = self._approved
@@ -855,6 +890,20 @@ class EntityDeletionRepairFlow(RepairsFlow):
                 return await self.async_step_delete_history()
             if not backend.write_enabled or not backend.capabilities.supports_delete:
                 return self.async_abort(reason="deletion_write_disabled")
+        # A stale open confirmation must not authorize a new deletion after
+        # restoration. Legacy interrupted decisions in the Ledger remain valid.
+        legacy_pending = False
+        if timeline.restoration_for_deletion(event) is not None:
+            if await async_close_restored_deletion(self.hass, journal, timeline, backend, event):
+                return self.async_abort(reason="entity_restored")
+            if journal.deletion_request(backend.storage_identity, str(event["id"])) is None:
+                try:
+                    state = await self.hass.async_add_executor_job(deletion_decision_state, backend, event)
+                except Exception:
+                    return self.async_abort(reason="history_backend_unavailable")
+                legacy_pending = state in ("delete_pending", "keep_pending")
+                if not legacy_pending:
+                    return self.async_abort(reason="entity_restored")
         try:
             accepted = await journal.async_enqueue_deletion_request(
                 {
@@ -864,7 +913,8 @@ class EntityDeletionRepairFlow(RepairsFlow):
                     "decision": decision,
                     "approved": (approved or []) if decision == "delete" else [],
                     "status": "queued",
-                }
+                },
+                allow_new=lambda: legacy_pending or timeline.restoration_for_deletion(event) is None,
             )
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Could not queue deletion decision for %s", event["entity_id"])
@@ -873,6 +923,10 @@ class EntityDeletionRepairFlow(RepairsFlow):
             # A successful fix flow removes its issue. The worker can recreate
             # it if this durable request needs more input.
             return self.async_create_entry(data={})
+        if timeline.restoration_for_deletion(event) is not None and journal.deletion_request(
+            backend.storage_identity, str(event["id"])
+        ) is None:
+            return self.async_abort(reason="entity_restored")
         return self.async_abort(reason="deletion_queued")
 
     async def async_step_confirm_delete_history(
