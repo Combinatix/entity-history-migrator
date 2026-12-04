@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-04 (0.8.13 test candidate)  
+**Last updated:** 2026-12-04 (0.8.14 test candidate)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.8.13` (runtime validation pending; user confirmed 0.8.12 registry cleanup and scan gate behavior)  
+**Feature-branch test build:** `0.8.14` (runtime validation pending; user reported 0.8.13 looks good)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
 **Last runtime-validated migration baseline:** `0.7.7`  
 **Integration:** `entity_history_migrator`  
@@ -254,3 +254,13 @@ HA runtime checks pending: native menu and ConstantSelector rendering, registry 
 - No changes to migration logic, scan gate criteria, database operations, Settings navigation, or persistent formats.
 
 Verify the blocked status after pressing Scan, retention after gate clears, successful retry, all ten descriptions in entity Details, reason retention, shortened dialogs and conditional warning. User confirmed 0.8.12 five deletion Repairs and working Orphanic scan blocking/unblocking; this does not establish full migration regression coverage.
+
+### 0.8.14 runtime checks (NOT TESTED)
+
+- Add Orphanic Clear Scan diagnostic button with an English description excluded from Recorder. It clears all cached records, Last scan, blocked/error status and the aggregated Repair; preserves the Ignore List and does not change database history.
+- Migrator invalidates the cache for Entity Registry create, remove and actual Entity ID rename events; ordinary metadata changes do not clear it. Also invalidate after detected startup reconciliation or existing Migrator blocking work. A transient gate prevents scans while a lifecycle event is being recorded.
+- Generation token and a shared state lock serialize cache changes and persistence. An in-flight query is allowed to finish; invalidated results and errors are discarded, then Scan status is not_scanned. Repeated scan requests cannot overlap. No automatic new scan is started by Clear Scan.
+- If clearing persistent storage fails, stale in-memory findings stay invalidated and the failure is logged/reported; a subsequent clear retries persistence. A restart before a successful save may recover the old persisted snapshot.
+- No changes to migration algorithms, persistent schemas, existing unique IDs, backend queries, or directory structure.
+
+Test manual Clear Scan with active and ignored findings; restart and confirm persisted empty cache and retained Ignore List. Trigger rename, create, remove and metadata-only update. Trigger Clear Scan during database query and scan persistence; verify no stale Repair returns. Verify a fresh manual scan works after Migrator unblocks.

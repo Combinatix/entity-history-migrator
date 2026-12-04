@@ -1,6 +1,6 @@
 # Orphanic — Recheck again and aggregated orphan management
 
-**Status:** 0.8.13 feature-branch test build. User confirmed 0.8.9 Select All and Ignore List actions; complete runtime validation remains pending. Scan gating is introduced in 0.8.12. Shared TraceLog uses the General settings option and `[Orphanic]` prefix.
+**Status:** 0.8.14 feature-branch test build. User confirmed 0.8.9 Select All and Ignore List actions; complete runtime validation remains pending. Scan gating is introduced in 0.8.12. Shared TraceLog uses the General settings option and `[Orphanic]` prefix.
 
 ## Definitions
 
@@ -66,3 +66,11 @@ Global blocking while Migrator has unresolved work has been proposed in place of
 - Rename Orphanic actions to Add to Ignore List and Delete history of selected entities from DB; shorten both selection dialog descriptions while retaining the field-record count explanation and conditional destructive warning. Delete remains informational only.
 - Add English description attributes to all ten entities; exclude description from HA Recorder while retaining the dynamic reason attribute on Blocked by Migrator.
 - No changes to migration logic, scan gate criteria, database operations, Settings navigation, or persistent formats.
+
+### 0.8.14
+
+- Add Orphanic Clear Scan diagnostic button with an English description excluded from Recorder. It clears all cached records, Last scan, blocked/error status and the aggregated Repair; preserves the Ignore List and does not change database history.
+- Migrator invalidates the cache for Entity Registry create, remove and actual Entity ID rename events; ordinary metadata changes do not clear it. Also invalidate after detected startup reconciliation or existing Migrator blocking work. A transient gate prevents scans while a lifecycle event is being recorded.
+- Generation token and a shared state lock serialize cache changes and persistence. An in-flight query is allowed to finish; invalidated results and errors are discarded, then Scan status is not_scanned. Repeated scan requests cannot overlap. No automatic new scan is started by Clear Scan.
+- If clearing persistent storage fails, stale in-memory findings stay invalidated and the failure is logged/reported; a subsequent clear retries persistence. A restart before a successful save may recover the old persisted snapshot.
+- No changes to migration algorithms, persistent schemas, existing unique IDs, backend queries, or directory structure.

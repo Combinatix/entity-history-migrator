@@ -79,7 +79,11 @@ class OrphanicManager:
         self._last_scan: str | None = None
         self._last_error: str | None = None
         self._last_request_blocked = False
-        self._store_lock = asyncio.Lock()
+        # All cache and Ignore List mutations share one lock through persistence.
+        self._state_lock = asyncio.Lock()
+        self._scan_generation = 0
+        self._clear_pending = 0
+        self._clear_dirty = False
         self._scan_task: asyncio.Task[None] | None = None
         # Reuse the backend's canonical storage identity; do not duplicate
         # connection configuration or fingerprint logic in Orphanic.
@@ -159,13 +163,13 @@ class OrphanicManager:
         self.sync_issue()
 
     async def _async_save(self) -> None:
-        async with self._store_lock:
-            await self._store.async_save({
+        """Persist a snapshot while the caller owns _state_lock."""
+        await self._store.async_save({
             "storage_identity": self._storage_identity,
             "ignored": sorted(self._ignored),
             "records": self._records,
-                "last_scan": self._last_scan,
-            })
+            "last_scan": self._last_scan,
+        })
 
     def sync_issue(self) -> None:
         """Maintain exactly one Repairs issue for all nonignored orphans."""
@@ -189,7 +193,7 @@ class OrphanicManager:
 
     def request_scan(self) -> bool:
         """Queue a background scan; repeated presses cannot overlap scans."""
-        if self._scan_task and not self._scan_task.done():
+        if self._clear_pending or (self._scan_task and not self._scan_task.done()):
             return False
         if reason := self.blocked_reason:
             self._last_request_blocked = True
@@ -198,14 +202,17 @@ class OrphanicManager:
         self._last_error = None
         self._last_request_blocked = False
         self._scan_task = self.entry.async_create_background_task(
-            self.hass, self._async_scan(), "Orphanic inventory scan"
+            self.hass, self._async_scan(self._scan_generation), "Orphanic inventory scan"
         )
         return True
 
-    async def _async_scan(self) -> None:
+    async def _async_scan(self, generation: int) -> None:
         """Only a completed query may replace the previous confirmed result."""
         await self._async_trace("SCAN START")
         try:
+            if generation != self._scan_generation:
+                await self._async_trace("SCAN DISCARDED reason=Clear Scan")
+                return
             if reason := self.blocked_reason:
                 self._last_request_blocked = True
                 await self._async_trace(f"SCAN BLOCKED reason={reason}")
@@ -213,90 +220,129 @@ class OrphanicManager:
             inventory = await self.hass.async_add_executor_job(
                 self._backend.list_physical_history
             )
-            if reason := self.blocked_reason:
-                self._last_request_blocked = True
-                await self._async_trace(f"SCAN DISCARDED reason={reason}")
-                return
-            # Read both live HA collections after the database query.
-            current_ids = _current_entity_ids(self.hass)
-            new_orphans = {
-                entity_id: record for entity_id, record in inventory.items()
-                if entity_id not in current_ids
-            }
-            # Persist atomically before publishing the new scan result.
-            previous, previous_scan = self._records, self._last_scan
-            self._records = new_orphans
-            self._last_scan = datetime.now(UTC).isoformat()
-            try:
-                await self._async_save()
-            except Exception:
-                self._records, self._last_scan = previous, previous_scan
-                raise
-            self.sync_issue()
+            async with self._state_lock:
+                # The query may have outlived Clear Scan or a registry change.
+                if generation != self._scan_generation:
+                    await self._async_trace("SCAN DISCARDED reason=Clear Scan")
+                    return
+                if reason := self.blocked_reason:
+                    self._last_request_blocked = True
+                    await self._async_trace(f"SCAN DISCARDED reason={reason}")
+                    return
+                current_ids = _current_entity_ids(self.hass)
+                new_orphans = {
+                    entity_id: record for entity_id, record in inventory.items()
+                    if entity_id not in current_ids
+                }
+                previous, previous_scan = self._records, self._last_scan
+                self._records = new_orphans
+                self._last_scan = datetime.now(UTC).isoformat()
+                try:
+                    await self._async_save()
+                except Exception:
+                    self._records, self._last_scan = previous, previous_scan
+                    raise
+                # Clear Scan can announce invalidation while the store is saving.
+                # It will acquire the same lock and persist the empty result next.
+                if generation != self._scan_generation:
+                    await self._async_trace("SCAN DISCARDED reason=Clear Scan during save")
+                    return
+                self._clear_dirty = False
+                self.sync_issue()
+                ignored_count = self.ignored_count
             _LOGGER.info(
                 "Orphanic scan complete: %s physical IDs, %s orphaned, %s ignored",
-                len(inventory), len(new_orphans), self.ignored_count,
+                len(inventory), len(new_orphans), ignored_count,
             )
             await self._async_trace(
                 f"SCAN COMPLETE physical_ids={len(inventory)} "
-                f"orphans={len(new_orphans)} ignored={self.ignored_count}"
+                f"orphans={len(new_orphans)} ignored={ignored_count}"
             )
         except Exception as err:  # noqa: BLE001 - never destroy a valid scan on failure
+            if generation != self._scan_generation:
+                await self._async_trace(f"SCAN DISCARDED reason=Clear Scan error={type(err).__name__}")
+                return
             self._last_error = str(err)
             _LOGGER.exception("Orphanic scan failed; previous results preserved")
             await self._async_trace(f"SCAN FAILED error={type(err).__name__}: {err}")
 
+    async def async_clear_scan(self, *, source: str = "manual") -> None:
+        """Invalidate all scan results without modifying history or Ignore List."""
+        # Announce invalidation before waiting for a scan commit to release the lock.
+        self._scan_generation += 1
+        self._clear_pending += 1
+        try:
+            async with self._state_lock:
+                count = len(self._records)
+                needs_save = bool(self._records or self._last_scan or self._clear_dirty)
+                self._records = {}
+                self._last_scan = None
+                self._last_error = None
+                self._last_request_blocked = False
+                self._clear_dirty = needs_save
+                # Invalidate the in-memory results even if persistence fails.
+                self.sync_issue()
+                if needs_save:
+                    await self._async_save()
+                    self._clear_dirty = False
+            await self._async_trace(f"CLEAR SCAN source={source} count={count}")
+        finally:
+            self._clear_pending -= 1
+
     async def async_ignore(self, entity_ids: list[str]) -> bool:
         """Add currently detected orphan IDs to the independent ignore list."""
-        selected = set(entity_ids)
-        if not selected or not selected.issubset(set(self._records) - self._ignored):
-            return False
-        previous = set(self._ignored)
-        self._ignored.update(selected)
-        try:
-            await self._async_save()
-        except Exception:
-            self._ignored = previous
-            raise
-        self.sync_issue()
+        async with self._state_lock:
+            selected = set(entity_ids)
+            if self._clear_pending or not selected or not selected.issubset(set(self._records) - self._ignored):
+                return False
+            previous = set(self._ignored)
+            self._ignored.update(selected)
+            try:
+                await self._async_save()
+            except Exception:
+                self._ignored = previous
+                raise
+            self.sync_issue()
         await self._async_trace(f"IGNORE count={len(selected)} ids={','.join(sorted(selected))}")
         return True
 
     async def async_unignore(self, entity_ids: list[str]) -> bool:
         """Remove selected ignored IDs; a new scan can expose them again."""
-        selected = set(entity_ids)
-        if not selected or not selected.issubset(self._ignored):
-            return False
-        previous = set(self._ignored)
-        self._ignored.difference_update(selected)
-        try:
-            await self._async_save()
-        except Exception:
-            self._ignored = previous
-            raise
-        self.sync_issue()
+        async with self._state_lock:
+            selected = set(entity_ids)
+            if not selected or not selected.issubset(self._ignored):
+                return False
+            previous = set(self._ignored)
+            self._ignored.difference_update(selected)
+            try:
+                await self._async_save()
+            except Exception:
+                self._ignored = previous
+                raise
+            self.sync_issue()
         self.request_scan()
         await self._async_trace(f"REMOVE IGNORE count={len(selected)} ids={','.join(sorted(selected))}")
         return True
 
     async def async_clear_records(self, entity_ids: list[str]) -> bool:
         """Discard only selected active cached IDs, not ignored IDs or history."""
-        if self._scan_task and not self._scan_task.done():
-            return False
-        selected = set(entity_ids)
-        if not selected or not selected.issubset(set(self._records) - self._ignored):
-            return False
-        previous = self._records
-        cleared = {key: value for key, value in previous.items() if key not in selected}
-        self._records = cleared
-        try:
-            await self._async_save()
-        except Exception:
-            # A scan started after this action may already own the new cache.
-            if self._records is cleared:
-                self._records = previous
-            raise
-        self.sync_issue()
+        async with self._state_lock:
+            if self._clear_pending or (self._scan_task and not self._scan_task.done()):
+                return False
+            selected = set(entity_ids)
+            if not selected or not selected.issubset(set(self._records) - self._ignored):
+                return False
+            previous = self._records
+            cleared = {key: value for key, value in previous.items() if key not in selected}
+            self._records = cleared
+            try:
+                await self._async_save()
+            except Exception:
+                # A scan started after this action may already own the new cache.
+                if self._records is cleared:
+                    self._records = previous
+                raise
+            self.sync_issue()
         await self._async_trace(f"CLEAR RECORDS count={len(selected)} ids={','.join(sorted(selected))}")
         return True
 

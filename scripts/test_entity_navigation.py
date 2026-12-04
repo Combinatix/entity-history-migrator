@@ -291,7 +291,7 @@ def run_tests(component: Path) -> None:
                        and node.name == "OrphanicManager")
     scan_nodes = [node for node in manager_ast.body
                   if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                  and node.name in {"blocked_reason", "scan_status", "request_scan", "_async_scan"}]
+                  and node.name in {"blocked_reason", "scan_status", "request_scan", "_async_scan", "async_clear_scan"}]
     test_class = ast.ClassDef(name="ScanManager", bases=[], keywords=[],
                               body=scan_nodes, decorator_list=[])
     scan_scope = {"_LOGGER": logging.getLogger(__name__), "datetime": __import__("datetime").datetime,
@@ -301,6 +301,10 @@ def run_tests(component: Path) -> None:
 
     async def exercise_scan_status():
         manager = scan_scope["ScanManager"]()
+        manager._state_lock = asyncio.Lock()
+        manager._scan_generation = 0
+        manager._clear_pending = 0
+        manager._clear_dirty = False
         manager._scan_task = None
         manager._last_scan = None
         manager._last_error = None
@@ -355,7 +359,125 @@ def run_tests(component: Path) -> None:
         await manager._scan_task
         assert manager.scan_status == "error" and manager._last_scan == previous
 
+        # A manual clear resets status, including error/blocked, and retains ignored IDs.
+        old = {"sensor.old": {"entity_id": "sensor.old", "record_count": 1}}
+        manager._records = old.copy()
+        manager._ignored = {"sensor.ignored"}
+        persisted = []
+        issues = []
+        async def persist():
+            persisted.append((dict(manager._records), manager._last_scan, set(manager._ignored)))
+        manager._async_save = persist
+        manager.sync_issue = lambda: issues.append(bool(manager._records))
+        await manager.async_clear_scan()
+        assert manager.scan_status == "not_scanned"
+        assert not manager._records and manager._last_scan is None
+        assert manager._ignored == {"sensor.ignored"}
+        assert persisted[-1] == ({}, None, {"sensor.ignored"}) and not issues[-1]
+        assert manager._last_error is None and not manager._last_request_blocked
+
+        # Clear during the database query: the old task may finish but cannot publish.
+        entered = asyncio.Event()
+        resume = asyncio.Event()
+        async def slow_query(fn):
+            entered.set()
+            await resume.wait()
+            return old
+        manager.hass.async_add_executor_job = slow_query
+        assert manager.request_scan()
+        await entered.wait()
+        await manager.async_clear_scan(source="Migrator")
+        assert manager.scan_status == "scanning"
+        assert not manager.request_scan()
+        before = len(persisted)
+        resume.set()
+        await manager._scan_task
+        assert manager.scan_status == "not_scanned"
+        assert not manager._records and manager._last_scan is None
+        assert len(persisted) == before
+
+        # Clear before a queued scan starts, and after the query fails.
+        manager.hass.async_add_executor_job = query
+        assert manager.request_scan()
+        await manager.async_clear_scan()
+        await manager._scan_task
+        assert manager.scan_status == "not_scanned"
+        entered.clear()
+        resume.clear()
+        async def slow_failure(fn):
+            entered.set()
+            await resume.wait()
+            raise OSError("old query failed")
+        manager.hass.async_add_executor_job = slow_failure
+        assert manager.request_scan()
+        await entered.wait()
+        await manager.async_clear_scan()
+        resume.set()
+        await manager._scan_task
+        assert manager.scan_status == "not_scanned" and manager._last_error is None
+
+        # Clear during an in-flight save must be the final persisted snapshot.
+        entered.clear()
+        resume.clear()
+        async def history_query(fn):
+            return old
+        async def slow_save():
+            snapshot = (dict(manager._records), manager._last_scan, set(manager._ignored))
+            if snapshot[0]:
+                entered.set()
+                await resume.wait()
+            persisted.append(snapshot)
+        manager.hass.async_add_executor_job = history_query
+        manager._async_save = slow_save
+        assert manager.request_scan()
+        await entered.wait()
+        clear_task = asyncio.create_task(manager.async_clear_scan(source="Migrator"))
+        await asyncio.sleep(0)
+        assert not clear_task.done() and not manager.request_scan()
+        resume.set()
+        await asyncio.gather(manager._scan_task, clear_task)
+        assert manager.scan_status == "not_scanned" and not manager._records
+        assert persisted[-1] == ({}, None, {"sensor.ignored"}) and not issues[-1]
+
+        # A fresh explicit scan after invalidation works normally.
+        manager._async_save = persist
+        assert manager.request_scan()
+        await manager._scan_task
+        assert manager.scan_status == "complete" and manager._records == old
+        # A failed clear never resurrects stale in-memory findings; a retry persists.
+        async def failed_save():
+            raise OSError("clear save failed")
+        manager._async_save = failed_save
+        try:
+            await manager.async_clear_scan()
+        except OSError:
+            pass
+        else:
+            raise AssertionError("Expected failed clear persistence")
+        assert manager.scan_status == "not_scanned" and not manager._records
+        assert manager._clear_dirty
+        manager._async_save = persist
+        await manager.async_clear_scan()
+        assert not manager._clear_dirty and persisted[-1][0] == {}
+
     asyncio.run(exercise_scan_status())
+
+    # Lifecycle filtering uses the real integration helper, not a mock.
+    integration_tree = ast.parse((component / "__init__.py").read_text(encoding="utf-8"))
+    lifecycle_node = next(node for node in integration_tree.body
+                          if isinstance(node, ast.FunctionDef)
+                          and node.name == "_registry_change_affects_orphanic")
+    lifecycle_scope = {}
+    exec(compile(ast.Module(body=[ast.parse("from __future__ import annotations").body[0],
+                                  lifecycle_node], type_ignores=[]),
+                 "<registry invalidation>", "exec"), lifecycle_scope)
+    affects = lifecycle_scope["_registry_change_affects_orphanic"]
+    for action in ("create", "remove"):
+        assert affects({"action": action, "entity_id": "sensor.test"})
+    assert affects({"action": "update", "entity_id": "sensor.new", "old_entity_id": "sensor.old"})
+    assert not affects({"action": "update", "entity_id": "sensor.test", "changes": {"icon": "mdi:test"}})
+    assert not affects({"action": "update", "entity_id": "sensor.test", "old_entity_id": "sensor.test"})
+    assert not affects({"action": "create", "entity_id": None})
 
     # Exercise the actual cache-clear method with an isolated persistence stub.
     manager_node = next(node for node in tree.body if isinstance(node, ast.ClassDef)
@@ -370,7 +492,8 @@ def run_tests(component: Path) -> None:
                     "sensor.keep": {"entity_id": "sensor.keep", "record_count": 9},
                     "sensor.other": {"entity_id": "sensor.other", "record_count": 3}}
         cache = SimpleNamespace(_records=original, _ignored={"sensor.keep"},
-                                _last_scan="timestamp", _scan_task=None)
+                                _last_scan="timestamp", _scan_task=None,
+                                _state_lock=asyncio.Lock(), _clear_pending=0)
         events = []
         async def save():
             events.append(("save", dict(cache._records)))

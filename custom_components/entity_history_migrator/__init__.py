@@ -48,6 +48,23 @@ async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+def _registry_change_affects_orphanic(data: dict[str, Any]) -> bool:
+    """Only Entity ID lifecycle changes invalidate the physical inventory."""
+    entity_id = data.get("entity_id")
+    if not isinstance(entity_id, str) or not entity_id:
+        return False
+    action = data.get("action")
+    if action in ("create", "remove"):
+        return True
+    previous = data.get("old_entity_id")
+    return (
+        action == "update"
+        and isinstance(previous, str)
+        and bool(previous)
+        and previous != entity_id
+    )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Entity History Migrator."""
     backend = create_backend(hass, entry)
@@ -89,6 +106,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     entity_registry = er.async_get(hass)
     setup_timestamp = datetime.now(UTC).isoformat()
+    orphanic_invalidation_pending = False
+    registry_changes_in_progress = 0
+    orphanic_manager: OrphanicManager | None = None
 
     # Reconcile lifecycle facts that may have changed while this integration was
     # unloaded. The registry remains authoritative for the current entry; the
@@ -112,6 +132,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 modified_timestamp,
             )
             if restored is not None and restored["event_type"] == "restore":
+                orphanic_invalidation_pending = True
                 _LOGGER.info(
                     "Reconciled restored entity %s [registry entry %s, timestamp %s]",
                     registry_entry.entity_id,
@@ -129,6 +150,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # while the integration was unloaded. modified_at is the safest
         # available boundary; intermediate renames cannot be reconstructed.
         if latest["entity_id"] != registry_entry.entity_id:
+            orphanic_invalidation_pending = True
             reconciled_rename = await timeline.async_append_rename(
                 registry_entry.id,
                 latest["entity_id"],
@@ -184,6 +206,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             deleted_entry.entity_id,
             deleted_entry.created_at.isoformat(),
         )
+        orphanic_invalidation_pending = True
         reconciled_delete = await timeline.async_append_delete(
             deleted_entry.id,
             deleted_entry.entity_id,
@@ -266,7 +289,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if create_deletion_repair:
                 async_create_deletion_issue(hass, entry, deletion_event)
 
-    async def async_entity_registry_updated(event: Event[dict[str, Any]]) -> None:
+    async def _async_record_registry_change(event: Event[dict[str, Any]]) -> None:
         """Record Entity Registry lifecycle changes relevant to ownership."""
         data = event.data
         action = data.get("action")
@@ -458,6 +481,42 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             timeline_event["id"],
         )
 
+    async def _async_clear_orphanic(manager: OrphanicManager) -> None:
+        """Cache persistence failures must not interrupt existing migration work."""
+        try:
+            await manager.async_clear_scan(source="Migrator")
+        except Exception:
+            _LOGGER.exception("Could not persist Orphanic scan invalidation")
+
+    def _orphanic_scan_gate() -> str | None:
+        if registry_changes_in_progress:
+            return "Migrator is processing Entity Registry changes"
+        return blocking_reason(hass, journal, timeline, backend.storage_identity)
+
+    async def async_entity_registry_updated(event: Event[dict[str, Any]]) -> None:
+        """Invalidate Orphanic on lifecycle changes, without delaying Migrator."""
+        nonlocal orphanic_invalidation_pending, registry_changes_in_progress
+        if not _registry_change_affects_orphanic(event.data):
+            await _async_record_registry_change(event)
+            return
+        registry_changes_in_progress += 1
+        clear_task = None
+        try:
+            if orphanic_manager is None:
+                orphanic_invalidation_pending = True
+            else:
+                clear_task = entry.async_create_background_task(
+                    hass, _async_clear_orphanic(orphanic_manager),
+                    "Invalidate Orphanic scan cache",
+                )
+            await _async_record_registry_change(event)
+        finally:
+            try:
+                if clear_task is not None:
+                    await clear_task
+            finally:
+                registry_changes_in_progress -= 1
+
     unsubscribe_registry = hass.bus.async_listen(
         er.EVENT_ENTITY_REGISTRY_UPDATED,
         async_entity_registry_updated,
@@ -482,14 +541,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     try:
         orphanic = OrphanicManager(
             hass, entry, backend, trace=trace,
-            scan_gate=lambda: blocking_reason(hass, journal, timeline, backend.storage_identity),
+            scan_gate=_orphanic_scan_gate,
         )
         await orphanic.async_load()
+        if orphanic_invalidation_pending or _orphanic_scan_gate() is not None:
+            await _async_clear_orphanic(orphanic)
     except Exception:  # noqa: BLE001
         _LOGGER.exception(
             "Orphanic initialization failed; existing migration features remain available"
         )
     else:
+        orphanic_manager = orphanic
         hass.data[DOMAIN][entry.entry_id]["orphanic"] = orphanic
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

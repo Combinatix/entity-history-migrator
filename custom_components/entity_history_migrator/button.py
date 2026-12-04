@@ -20,7 +20,10 @@ async def async_setup_entry(
     """Expose the manual scan in the standard Home Assistant device UI."""
     manager = hass.data[DOMAIN][entry.entry_id].get("orphanic")
     if isinstance(manager, OrphanicManager):
-        async_add_entities([OrphanicScanButton(entry, manager)])
+        async_add_entities([
+            OrphanicScanButton(entry, manager),
+            OrphanicClearScanButton(entry, manager),
+        ])
 
 
 class OrphanicScanButton(ButtonEntity):
@@ -47,3 +50,29 @@ class OrphanicScanButton(ButtonEntity):
     async def async_press(self) -> None:
         """Queue a scan; a second press during a scan is ignored."""
         self._manager.request_scan()
+
+
+class OrphanicClearScanButton(ButtonEntity):
+    """Clear all cached Orphanic scan results."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_name = "Clear Scan"
+    _attr_icon = "mdi:database-remove-outline"
+    _unrecorded_attributes = frozenset({"description"})
+    _attr_extra_state_attributes = {
+        "description": "Clears all cached scan results and resets Last scan and Scan status. Preserves the Ignore List and database history; does not start another scan.",
+    }
+
+    def __init__(self, entry: ConfigEntry, manager: OrphanicManager) -> None:
+        self._manager = manager
+        self._attr_unique_id = f"{entry.entry_id}_orphanic_clear_scan"
+        self._attr_device_info = {
+            "identifiers": {(DOMAIN, f"{entry.entry_id}_orphanic")},
+            "name": "Orphanic",
+            "manufacturer": "Combinatix",
+        }
+
+    async def async_press(self) -> None:
+        """Invalidate the scan cache, including any in-flight scan."""
+        await self._manager.async_clear_scan()

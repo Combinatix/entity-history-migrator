@@ -245,6 +245,19 @@ def main() -> int:
               "Entity descriptions are excluded from Recorder")
     check('"reason": reason' in binary_text, "Blocked sensor retains dynamic reason")
 
+    check(
+        '"Clear Scan"' in button_text
+        and 'f"{entry.entry_id}_orphanic_clear_scan"' in button_text
+        and "await self._manager.async_clear_scan()" in button_text
+        and 'await manager.async_clear_scan(source="Migrator")' in integration_text
+        and "self._scan_generation += 1" in orphanic_text
+        and "self._async_scan(self._scan_generation)" in orphanic_text
+        and "async with self._state_lock:" in orphanic_text
+        and "generation != self._scan_generation" in orphanic_text
+        and "_registry_change_affects_orphanic(event.data)" in integration_text,
+        "Manual and automatic Clear Scan share generation-safe cache invalidation",
+    )
+
     import runpy
 
     navigation_tests = runpy.run_path(str(ROOT / "scripts" / "test_entity_navigation.py"))
