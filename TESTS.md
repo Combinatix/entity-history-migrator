@@ -300,9 +300,11 @@ Upgrade with the user's existing unresolved restored-entity Repair still open. V
 
 User report, 2026-12-04: Existing restored-entity Repair disappeared after Core restart; live restoration also removed Deletion Repair. Orphanic scan results were invalidated on lifecycle changes. User subsequently reported all OK in the navigation/settings test discussion. Individual unreported edge cases and approved destructive-operation tests are not independently verified.
 
-### 0.8.18 runtime checks (NOT TESTED)
+### 0.8.18 runtime checks (PARTIAL — user confirmed display)
 
 - Open Settings → General: inherited notice first, compact multiline connection values in correct order, logging checkbox last. Check readability, no clipping and no editing in HA frontend.
 - Submit with changed/unchanged settings; preserve unrelated options, migration delay and deletion Repair setting; no connection details persisted.
 - Confirm absent linked connection is displayed honestly if applicable.
 - Existing 0.8.17 regression tests remain applicable.
+
+**Checkpoint verification, 2026-12-04:** [CI run 47330081970](https://github.com/Combinatix/entity-history-migrator/actions/runs/47330081970) — static validation and native-ha-compatibility both completed successfully. User installed 0.8.18 and confirmed the General settings work and appear as a locked text field. Specific option-persistence, unavailable-connection and destructive-operation runtime edge cases are not independently confirmed. See the [development checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md).

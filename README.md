@@ -97,6 +97,13 @@ This repository does **not** currently contain a full pytest or Home Assistant i
 
 ## Roadmap note
 
+- **0.9.x:** implement and validate actual Orphanic history deletion using a shared Worker with Migrator priority.
+- **1.0.0:** first stable public release after deletion is complete and verified.
+- **1.x:** maintenance and incremental improvements.
+- **2.0.0:** Reference Inspector, a separate module and device for detecting and repairing broken Entity ID references after renames. No implementation is planned for 0.9.x.
+
+The [0.8.18 development checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md) records the verified baseline, design constraints, test evidence, open questions and next milestones.
+
 ## Orphanic (0.8.18 test build)
 
 Orphanic is an independent, read-only orphan detector. It compares physical Entity IDs returned by the configured database backend with the union of the current Home Assistant Entity Registry and live State Machine, dynamically on each scan. Its only database call is `HistoryBackend.list_physical_history()`; the Flux query lives exclusively in `backends/influxdb_flux.py`. The same Orphanic module can therefore work with future database/query-language backends implementing this method. Orphanic does **not** consult the migration Timeline, Journal, or Ledger.
