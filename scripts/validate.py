@@ -98,7 +98,9 @@ def main() -> int:
         "def list_physical_history(" in base_text
         and "def list_physical_history(" in flux_text
         and "self._backend.list_physical_history" in orphanic_text
-        and "scan_gate=lambda: blocking_reason(" in integration_text
+        and "scan_gate=_orphanic_scan_gate" in integration_text
+        and "return blocking_reason(hass, journal, timeline, backend.storage_identity)" in integration_text
+        and "if registry_changes_in_progress:" in integration_text
         and "self._storage_identity = backend.storage_identity" in orphanic_text
         and "InfluxDBClient" not in orphanic_text
         and "query_api" not in orphanic_text
