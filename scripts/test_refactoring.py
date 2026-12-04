@@ -178,6 +178,75 @@ async def test_imports_and_identity():
     print("PASS  All component imports, Repair dispatch, per-flow caches, logger, entity/device and storage identities")
 
 
+async def test_diagnostics_service():
+    import voluptuous as vol
+    from homeassistant.core import SupportsResponse
+    from homeassistant.exceptions import HomeAssistantError
+    from unittest.mock import patch
+    from custom_components.entity_history_migrator import diagnostics_tests as diagnostic
+
+    schema = diagnostic.RUN_TEST_SCHEMA
+    assert schema({"test": "lock_contention"}) == {
+        "test": "lock_contention", "hold_seconds": 10, "concurrent_tasks": 2,
+    }
+    assert schema({"test": "lock_contention", "hold_seconds": 1.0,
+                   "concurrent_tasks": 5.0})["concurrent_tasks"] == 5
+    for invalid in ({"test": "exec"}, {"test": "lock_contention", "hold_seconds": 11},
+                    {"test": "lock_contention", "concurrent_tasks": 1},
+                    {"test": "lock_contention", "hold_seconds": 1.5},
+                    {"test": "lock_contention", "code": "anything"}):
+        try:
+            schema(invalid)
+        except vol.Invalid:
+            pass
+        else:
+            raise AssertionError("Invalid diagnostics parameters accepted")
+
+    # Real HA admin registration helper delegates to the service registry.
+    registered = {}
+    def register(domain, service, *args, **kwargs):
+        registered[(domain, service)] = (args, kwargs)
+    def remove(domain, service):
+        del registered[(domain, service)]
+    hass = SimpleNamespace(data={}, services=SimpleNamespace(
+        async_register=register, async_remove=remove))
+    with patch.object(diagnostic, "async_register_admin_service",
+                      wraps=diagnostic.async_register_admin_service) as wrapped:
+        unregister = diagnostic.async_register_diagnostics(hass, None)
+        assert wrapped.call_args.kwargs["supports_response"] is SupportsResponse.OPTIONAL
+    assert (const.DOMAIN, "run_test") in registered
+    await unregister()
+    assert not registered
+
+    # Exercise the handler lifecycle with deterministic stand-ins, not live HA.
+    handlers = {}
+    def capture(hass, domain, name, handler, **kwargs):
+        handlers[name] = handler
+    hass.services.async_remove = lambda _, name: handlers.pop(name)
+    entered = asyncio.Event()
+    async def synthetic(*args):
+        entered.set()
+        await asyncio.Event().wait()
+    with patch.object(diagnostic, "async_register_admin_service", capture), \
+         patch.object(diagnostic, "async_test_lock_contention", synthetic):
+        unregister = diagnostic.async_register_diagnostics(hass, None)
+        handler = handlers["run_test"]
+        call = SimpleNamespace(data=schema({"test": "lock_contention"}))
+        running = asyncio.create_task(handler(call))
+        await entered.wait()
+        try:
+            await handler(call)
+        except HomeAssistantError:
+            pass
+        else:
+            raise AssertionError("Parallel diagnostic accepted")
+        await unregister()
+        outcome = await asyncio.gather(running, return_exceptions=True)
+        assert isinstance(outcome[0], asyncio.CancelledError)
+        assert not handlers
+    print("PASS  Diagnostics schema, native admin registration and unload lifecycle")
+
+
 if __name__ == "__main__":
     test_units()
     test_timestamps()
@@ -194,3 +263,5 @@ if __name__ == "__main__":
     assert connection_selector.config["read_only"] is True
     print("PASS  Native read-only multiline connection selector")
     asyncio.run(test_imports_and_identity())
+
+    asyncio.run(test_diagnostics_service())

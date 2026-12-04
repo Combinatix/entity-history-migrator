@@ -179,6 +179,43 @@ def run_tests(component: Path):
         assert not hass.data["test.history_lock"].locked()
         assert any("LOCK CANCELLED" in m and "phase=active" in m for m in messages)
 
+        # Run the actual runtime diagnostic against the production lock helper.
+        async def diagnostic_trace(message):
+            messages.append(message)
+
+        diagnostic = extract(component / "diagnostics_tests.py", {"async_test_lock_contention"}, {
+            "asyncio": asyncio, "monotonic": monotonic, "uuid4": uuid4,
+            "HomeAssistant": object, "TraceLog": object, "ServiceResponse": dict,
+            "async_history_operation": operation,
+        })
+        test = diagnostic["async_test_lock_contention"]
+        result = await test(hass, trace, 1, 3)
+        assert result["result"] == "PASS" and result["peak_active"] == 1
+        assert result["completed_tasks"] == 3 and len(result["wait_seconds"]) == 2
+        assert all(wait >= 0.9 for wait in result["wait_seconds"].values())
+        assert not hass.data["test.history_lock"].locked()
+        assert sum("LOCK WAIT" in m and "source=Diagnostics" in m for m in messages) == 2
+
+        # Cancellation cannot leave participants or the shared lock behind.
+        before = len(messages)
+        running = asyncio.create_task(test(hass, trace, 10, 3))
+        async with asyncio.timeout(2):
+            while not any("LOCK WAIT" in m for m in messages[before:]):
+                await asyncio.sleep(0)
+        running.cancel()
+        outcomes = await asyncio.gather(running, return_exceptions=True)
+        assert isinstance(outcomes[0], asyncio.CancelledError)
+        assert not hass.data["test.history_lock"].locked()
+
+        # Deliberately broken lock must not yield a false PASS.
+        @asynccontextmanager
+        async def no_lock(*args):
+            yield
+
+        diagnostic["async_history_operation"] = no_lock
+        result = await test(hass, SimpleNamespace(async_write=diagnostic_trace), 1, 3)
+        assert result["result"] == "FAIL" and result["peak_active"] > 1
+
         # Each acquired operation has exactly one release; no overlap.
         current = None
         for line in messages:
@@ -191,7 +228,7 @@ def run_tests(component: Path):
                 current = None
         assert current is None
 
-    asyncio.run(asyncio.wait_for(exercise(), 15))
+    asyncio.run(asyncio.wait_for(exercise(), 20))
 
     worker = component / "worker.py"
     source = worker.read_text(encoding="utf-8")

@@ -25,6 +25,7 @@ from .const import (
     PLATFORMS,
 )
 from .helpers import async_history_operation, async_run_write
+from .diagnostics_tests import async_register_diagnostics
 from .migrator.journal import ProcessingJournal
 from .migrator.ledger import (
     ensure_deletion_history_ledger,
@@ -573,6 +574,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
+    if entry.options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED):
+        hass.data[DOMAIN][entry.entry_id]["unregister_diagnostics"] = (
+            async_register_diagnostics(hass, trace)
+        )
+
     entry.async_create_background_task(
         hass,
         async_worker(hass, entry, timeline, journal, backend, trace),
@@ -601,6 +607,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
 
     domain_data = hass.data.get(DOMAIN, {})
+    entry_data = domain_data.get(entry.entry_id)
+    if entry_data is not None and "unregister_diagnostics" in entry_data:
+        await entry_data["unregister_diagnostics"]()
     entry_data = domain_data.pop(entry.entry_id, None)
 
     if entry_data is not None:

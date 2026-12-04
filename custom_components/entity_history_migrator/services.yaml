@@ -1,0 +1,34 @@
+run_test:
+  name: Run diagnostic test
+  description: Run a predefined non-destructive diagnostic test. Enable Trace logging and run when Migrator is idle. Administrator only.
+  fields:
+    test:
+      name: Test
+      description: Diagnostic routine to execute.
+      required: true
+      selector:
+        select:
+          options:
+            - label: History lock contention
+              value: lock_contention
+    hold_seconds:
+      name: Hold seconds
+      description: Time the first task deliberately holds the shared history lock.
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+          mode: box
+          unit_of_measurement: s
+    concurrent_tasks:
+      name: Concurrent tasks
+      description: Total synthetic tasks, including the first lock holder.
+      default: 2
+      selector:
+        number:
+          min: 2
+          max: 5
+          step: 1
+          mode: box

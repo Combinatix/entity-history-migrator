@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-04 (0.8.19 test candidate)  
+**Last updated:** 2026-12-04 (0.8.20 test candidate)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.8.19` (runtime validation pending)  
+**Feature-branch test build:** `0.8.20` (runtime validation pending)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
 **Last runtime-validated migration baseline:** `0.7.7`  
 **Integration:** `entity_history_migrator`  
@@ -319,3 +319,11 @@ User report, 2026-12-04: Existing restored-entity Repair disappeared after Core 
 - Runtime **NOT TESTED**: rapid rename of a queued entity during a large queue; Delete/Restore and Repair preparation during active migration; reload during COPY/DELETE/metadata write; DB outage; startup reconciliation; Ready, Merge, conflict Delete, Archive, Ignore, deletion Keep/Delete and Orphanic regression. Use a disposable bucket and check exact source/target counts, owned intervals and persistent state.
 - Trace acceptance: match operation IDs for LOCK ACQUIRED/RELEASED and Ledger APPEND/SKIP/ERROR; protected intervals must not overlap. Check cancellation while waiting and during executor writes, file rotation and diagnostic failures. The lock does not provide external-writer atomicity or new crash-recovery semantics.
 - Issue #2 and the existing ownership behavior are unchanged; ownership revision remains deferred to 0.9.x.
+
+**0.8.19 verification, 2026-12-04:** [CI run 47398687742](https://github.com/Combinatix/entity-history-migrator/actions/runs/47398687742): validate and native-ha-compatibility succeeded. Runtime trace confirms restart reconciliation, ordinary rename (15 verified intervals) and rapid consecutive rename to a new name (17 verified intervals, including intermediate history), followed by successful Orphanic scan. User also reports rename-back and deletion/migration tests; actual concurrent lock waiting has not yet been observed. No general production-history or crash-recovery guarantee.
+
+### 0.8.20 — Runtime diagnostic Action (test candidate)
+
+- Isolated checks: real shared helper, three synthetic tasks, exclusion and wait measurement, cancellation drains all participants, intentionally unprotected helper produces FAIL. Native HA compatibility: admin-service registration API, schema bounds and service cleanup. CI outcome pending.
+- Runtime acceptance: enable Trace logging, reload, run `entity_history_migrator.run_test` in Developer Tools → Actions with `test: lock_contention`. Expect PASS, matching lock acquisition/release, WAIT for contenders and no overlap; repeat with five tasks. Confirm no history or persistent metadata mutation caused by test, normal migration resumes, duplicate calls and invalid parameters rejected, disabled trace removes Action, unload during test drains participants. Do not run alongside intentional production work.
+- This exercises the actual shared lock in HA Core, not concurrent real Registry Listener, Worker or Repairs database writes. Those runtime races and recovery cases remain separate tests.

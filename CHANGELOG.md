@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.20 — 2026-12-04 — Runtime lock contention diagnostics
+
+- Add administrator-only Action `entity_history_migrator.run_test` when Trace logging is enabled, with native service description, validated test name and bounded parameters.
+- Run synthetic participants against the existing shared history lock; synchronize their attempts, verify exclusion and waiting, return structured PASS/FAIL and emit correlated trace. No history data, storage schema, entity IDs or migration algorithms change.
+- Reject parallel diagnostic runs or an already-held history lock; cancel and drain the diagnostic on integration unload. The test does not simulate real COPY/DELETE or guarantee external-writer atomicity.
+- Extend isolated synchronization tests and native HA service compatibility checks. Runtime acceptance pending.
+
 ## 0.8.19 — 2026-12-04 — History operation synchronization and trace
 
 - Add a shared, reload-stable history lock around each Worker analysis/write/decision and deletion metadata preparation in startup, Registry Listener and Repairs. The existing Worker lifetime lock, Journal/Timeline locks, scheduling priorities and delays remain separate; lifecycle facts and rename revisions do not wait for the history lock.
