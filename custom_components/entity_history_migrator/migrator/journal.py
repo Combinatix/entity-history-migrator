@@ -143,6 +143,9 @@ class ProcessingJournal:
             changed = False
             existing_ids = {entry["timeline_event_id"] for entry in self._entries}
             grouped = timeline.rename_grouped()
+            by_registry: dict[str, list[JournalEntry]] = {}
+            for entry in self._entries:
+                by_registry.setdefault(entry["registry_entry_id"], []).append(entry)
 
             # 0.6.2 introduced a database-side physical-location ledger. A
             # current no_source result produced by older versions may be wrong
@@ -150,7 +153,7 @@ class ProcessingJournal:
             if self._ledger_model_version < 1:
                 for registry_entry_id, events in grouped.items():
                     latest_id = events[-1]["id"]
-                    for entry in self._entries:
+                    for entry in by_registry.get(registry_entry_id, ()):
                         if (
                             entry["registry_entry_id"] == registry_entry_id
                             and entry["timeline_event_id"] == latest_id
@@ -180,7 +183,7 @@ class ProcessingJournal:
             if self._measurement_count_model_version < 1:
                 for registry_entry_id, events in grouped.items():
                     latest_id = events[-1]["id"]
-                    for entry in self._entries:
+                    for entry in by_registry.get(registry_entry_id, ()):
                         if (
                             entry["registry_entry_id"] == registry_entry_id
                             and entry["timeline_event_id"] == latest_id
@@ -205,7 +208,9 @@ class ProcessingJournal:
                     status = (
                         STATUS_PENDING if event["id"] == latest_id else STATUS_SUPERSEDED
                     )
-                    self._entries.append(self._new_entry(event, status=status))
+                    new_entry = self._new_entry(event, status=status)
+                    self._entries.append(new_entry)
+                    by_registry.setdefault(registry_entry_id, []).append(new_entry)
                     existing_ids.add(event["id"])
                     changed = True
 
@@ -213,9 +218,7 @@ class ProcessingJournal:
             # revisions may remain active.
             for registry_entry_id, events in grouped.items():
                 latest_id = events[-1]["id"]
-                for entry in self._entries:
-                    if entry["registry_entry_id"] != registry_entry_id:
-                        continue
+                for entry in by_registry.get(registry_entry_id, ()):
 
                     if entry["status"] == "approved_replace":
                         entry["status"] = STATUS_APPROVED_DELETE

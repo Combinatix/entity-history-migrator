@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-04 (0.8.21 test candidate)  
+**Last updated:** 2026-12-04 (0.8.22 test candidate)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.8.21` (runtime validation pending)  
+**Feature-branch test build:** `0.8.22` (runtime validation pending)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
 **Last runtime-validated migration baseline:** `0.7.7`  
 **Integration:** `entity_history_migrator`  
@@ -336,3 +336,10 @@ User report, 2026-12-04: Existing restored-entity Repair disappeared after Core 
 - CI: existing isolated regressions plus explicit quiet-mode check, native suite execution using a real executor, failure continuation and busy-lock SKIP. CI outcome pending.
 - Runtime acceptance: enable Trace logging, run `test: all` while Migrator is idle, verify 6/6 PASS, no leaked lock, and later ordinary migration. Verify normal acquisition/release no longer spam the log, WAIT/CANCELLED and abnormal releases remain, and diagnostics retain detailed traces except stress summary. Reload during tests and real write races remain separate runtime tests.
 - Future regression coverage: actual migrations (rename, rapid revisions, bulk, restore, conflict actions, recovery), Orphanic gate and scan, consistency/ownership checks and disposable-bucket integration scenarios. Doctor deferred; no new tests for ownership policy or real DB mutations in this build.
+
+**0.8.21 verification:** CI [47423284892](https://github.com/Combinatix/entity-history-migrator/actions/runs/47423284892): both jobs PASS. User-provided runtime response: all 6 PASS, 0 FAIL/ERROR/SKIP, 10.011 s, stress 20 tasks / 200 operations / peak active 1, repeated executor cancellation drained before follower. Not a real database concurrency test.
+
+### 0.8.22 — Pre-ownership cleanup (test candidate)
+
+- Isolated tests: positive completion marker selection requires recorded deletion and complete decision; missing/pending evidence is not sufficient. Archive guard rejects Registry and State Machine claims. Native diagnostic suite checks fail-stop and busy-lock skip.
+- Runtime acceptance pending: restart with completed Keep/Delete, unresolved and restored deletion events; check issues, recovery and no unnecessary history queries. Repeat `test: all`, ordinary rename and Orphanic scan. Measure startup duration before/after; CPU not measured. Check archived-ID race in disposable bucket. Journal indexing preserves persisted format; verify legacy and crash recovery. No complete DB write/recovery suite or proof of tag preservation.

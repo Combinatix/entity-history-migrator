@@ -1203,6 +1203,13 @@ async def _async_process_delete_write(
         )
 
 
+def _require_archive_target_unused(hass, archive_entity_id: str) -> None:
+    """Reject an archive alias newly claimed by a live or registered entity."""
+    if (er.async_get(hass).async_get(archive_entity_id) is not None
+            or hass.states.get(archive_entity_id) is not None):
+        raise WriteVerificationError("archive target is now used by a Home Assistant entity")
+
+
 async def _async_process_custom_target_write(
     hass: HomeAssistant,
     timeline: EntityTimeline,
@@ -1257,6 +1264,7 @@ async def _async_process_custom_target_write(
         return
 
     try:
+        _require_archive_target_unused(hass, archive_entity_id)
         plan = await _async_build_write_plan(
             hass, backend, job, current_entity_id, intervals
         )
@@ -1287,6 +1295,7 @@ async def _async_process_custom_target_write(
         )
 
         for window in plan:
+            _require_archive_target_unused(hass, archive_entity_id)
             source_entity_id = str(window["entity_id"])
             logical_entity_id = str(
                 window.get("logical_entity_id", source_entity_id)
@@ -1405,6 +1414,7 @@ async def _async_process_custom_target_write(
                         f"archive={archive_entity_id} start={start} stop={stop} "
                         f"records={expected_conflict}"
                     )
+                    _require_archive_target_unused(hass, archive_entity_id)
                     await _async_run_write(
                         hass,
                         lambda st=start, sp=stop: backend.copy_records(
@@ -1462,6 +1472,7 @@ async def _async_process_custom_target_write(
                     f"registry={registry_entry_id} target={current_entity_id} "
                     f"start={start} stop={stop} records={target_now}"
                 )
+                _require_archive_target_unused(hass, archive_entity_id)
                 await _async_run_write(
                     hass,
                     lambda st=start, sp=stop: backend.delete_records(

@@ -28,6 +28,7 @@ from .helpers import async_history_operation, async_run_write
 from .diagnostics_tests import async_register_diagnostics
 from .migrator.journal import ProcessingJournal
 from .migrator.ledger import (
+    completed_deletion_ids,
     ensure_deletion_history_ledger,
     has_deletion_decision,
 )
@@ -257,8 +258,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             _LOGGER.exception("Could not write Entity Restoration trace")
         return True
 
-    # Deletion metadata is idempotent. Retry all previously recorded deletion
-    # facts at startup in case the history backend was unavailable at event time.
+    # Read positive completion evidence once per registry identity at startup.
+    # Incomplete decisions, missing metadata and failed reads retain recovery.
+    completed_by_registry: dict[str, set[str]] = {}
     for deletion_event in timeline.deletion_events():
         request = journal.deletion_request(
             backend.storage_identity, str(deletion_event["id"])
@@ -272,13 +274,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             continue
         if not create_deletion_repair:
             async_remove_deletion_issue(hass, deletion_event)
-        restored_closed = await _async_resolve_restoration(deletion_event)
+        restored_closed = False
         try:
             async with async_history_operation(
                 hass, trace, f"source=Startup action=deletion_metadata event={deletion_event['id']}"
             ):
+                registry_id = str(deletion_event["registry_entry_id"])
+                event_id = str(deletion_event["id"])
+                if request is None:
+                    if registry_id not in completed_by_registry:
+                        try:
+                            entries = await hass.async_add_executor_job(
+                                backend.list_ledger_entries, registry_id
+                            )
+                        except Exception:  # noqa: BLE001
+                            # No positive proof: use the original recovery path.
+                            _LOGGER.debug("Could not read startup completion evidence", exc_info=True)
+                            completed_by_registry[registry_id] = set()
+                        else:
+                            completed_by_registry[registry_id] = completed_deletion_ids(entries)
+                    if event_id in completed_by_registry[registry_id]:
+                        async_remove_deletion_issue(hass, deletion_event)
+                        continue
+                restored_closed = await _async_resolve_restoration(deletion_event)
                 lifecycle_events = timeline.lifecycle_events_through(
-                    str(deletion_event["registry_entry_id"]),
+                    registry_id,
                     str(deletion_event["id"]),
                 )
                 summary = await async_run_write(

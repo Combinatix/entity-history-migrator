@@ -261,17 +261,17 @@ async def test_diagnostics_service():
     assert result["tests"]["lock_stress"]["operations"] == 200
     assert result["tests"]["executor_cancellation"]["follower_after_executor"]
     assert not hass.data[f"{const.DOMAIN}.history_lock"].locked()
-    # Verify safe continuation after a reported assertion failure.
+    # Stop the suite after a failed synchronization invariant.
     async def failing(*args):
         raise diagnostic.DiagnosticFailure("intentional_test_failure")
     with patch.object(diagnostic, "async_test_lock_exception", failing):
         result = await diagnostic.async_run_diagnostics(hass, fake_trace, "all", 1, 2)
-    assert result["result"] == "FAIL" and result["failed"] == 1 and result["passed"] == 5
+    assert result["result"] == "FAIL" and result["failed"] == 1 and result["passed"] == 3 and result["skipped"] == 2
     assert result["tests"]["lock_exception"]["reason"] == "intentional_test_failure"
     async with helpers.async_history_operation(hass, None, "source=busy"):
         skipped = await diagnostic.async_run_diagnostics(hass, fake_trace, "all", 1, 2)
         assert skipped["result"] == "SKIP" and skipped["skipped"] == 6
-    print("PASS  Runtime diagnostic suite, failure continuation and busy-lock skip")
+    print("PASS  Runtime diagnostic suite, fail-stop and busy-lock skip")
 
 
 if __name__ == "__main__":

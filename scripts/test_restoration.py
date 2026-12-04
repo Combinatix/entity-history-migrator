@@ -28,6 +28,18 @@ def extract(path, names, scope, class_name=None):
 
 def run_tests(component: Path):
     logger = logging.getLogger(__name__)
+    completed = extract(component / "migrator" / "ledger.py", {"completed_deletion_ids"}, {
+        "_DELETION_DECISION_KINDS": {"deleted_keep_complete": "keep_complete",
+                                     "deleted_delete_complete": "delete_complete"},
+    })["completed_deletion_ids"]
+    rows = [{"timeline_event_id": event, "kind": kind} for event, kind in (
+        ("keep", "deleted"), ("keep", "deleted_keep_complete"),
+        ("delete", "deleted"), ("delete", "deleted_delete_complete"),
+        ("pending", "deleted"), ("pending", "deleted_delete_pending"),
+        ("missing", "deleted_keep_complete"), ("unresolved", "deleted"),
+    )]
+    assert completed(rows) == {"keep", "delete"}
+    assert completed([]) == set()
     life = extract(component / "migrator" / "timeline.py", {"grouped", "restoration_for_deletion"}, {},
                    "EntityTimeline")
     Timeline = type("Timeline", (), {name: life[name] for name in ("grouped", "restoration_for_deletion")})

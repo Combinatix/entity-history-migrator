@@ -247,6 +247,27 @@ def run_tests(component: Path):
     repairs = (component / "migrator" / "repairs.py").read_text(encoding="utf-8")
     assert repairs.count("async with async_history_operation(") == 1
     assert "await async_run_write(" in repairs
+    # Archive target must remain unused by Registry and State Machine.
+    class VerificationError(Exception):
+        pass
+    registry = {}
+    states = {}
+    guard = extract(worker, {"_require_archive_target_unused"}, {
+        "er": SimpleNamespace(async_get=lambda hass: SimpleNamespace(async_get=registry.get)),
+        "WriteVerificationError": VerificationError,
+    })["_require_archive_target_unused"]
+    fake_hass = SimpleNamespace(states=states)
+    guard(fake_hass, "sensor.archive")
+    for occupied in (registry, states):
+        occupied["sensor.archive"] = object()
+        try:
+            guard(fake_hass, "sensor.archive")
+        except VerificationError:
+            pass
+        else:
+            raise AssertionError("claimed archive target accepted")
+        occupied.clear()
+
     scope = extract(worker, {"_claimed_job_current"}, {
         "_registry_target_is_current": lambda hass, reg, alias: alias == "sensor.current"
     })

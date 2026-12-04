@@ -2,7 +2,7 @@
 
 A custom integration for [Home Assistant](https://www.home-assistant.io/) that tracks entity lifecycle changes and helps reconcile historical data stored in InfluxDB.
 
-**Current source version: 0.8.21 (feature branch; test build, not released)**  
+**Current source version: 0.8.22 (feature branch; test build, not released)**  
 **Status:** Active development. See [`TESTS.md`](TESTS.md) for the distinction between verified runtime behavior, static checks, and pending tests.
 
 ## What it does
@@ -15,7 +15,7 @@ A custom integration for [Home Assistant](https://www.home-assistant.io/) that t
 - Provides user-approved conflict actions such as Merge, Delete, Rename historical data (archive), and Ignore.
 - Can offer a separate deleted-entity history decision when that option is enabled.
 
-The integration uses lifecycle and Ledger evidence for ownership. In 0.8.21, conflict detection is limited to the analyzed migration windows; foreign or unknown target history outside these windows can escape detection. See [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) and the roadmap for the planned ownership revision.
+The integration uses lifecycle and Ledger evidence for ownership. In 0.8.22, conflict detection is limited to the analyzed migration windows; foreign or unknown target history outside these windows can escape detection. See [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) and the roadmap for the planned ownership revision.
 
 ## Requirements
 
@@ -49,7 +49,7 @@ The initial setup asks for a settling delay after a rename (0–3600 seconds; de
 The integration options also include:
 
 - **Configure → General → Trace logging** — writes a shared trace log to `/config/entity_history_migrator.log`, with `[EHM]`, `[Migrator]` and `[Orphanic]` prefixes. Existing logging settings are retained.
-- With Trace logging enabled, administrators can run the diagnostic Action `entity_history_migrator.run_test` in Developer Tools → Actions. Use `test: all` for the six synchronization tests or select an individual routine. Optional `hold_seconds: 10`, `concurrent_tasks: 2` apply to lock contention. Run while Migrator is idle. Results include PASS/FAIL/SKIP/ERROR, timings and individual details. The suite uses the real shared lock and a synthetic executor operation, not database writes. No history, Ledger, Timeline or Journal changes are made. Routine production lock acquisition/release lines are suppressed; waits, cancellation and abnormal releases remain visible. Synthetic tests retain detailed traces except the 200-operation stress test, which reports a summary. Disable Trace logging to remove the Action.
+- With Trace logging enabled, administrators can run the diagnostic Action `entity_history_migrator.run_test` in Developer Tools → Actions. Use `test: all` for the six synchronization tests or select an individual routine. Optional `hold_seconds: 10`, `concurrent_tasks: 2` apply to lock contention. Run while Migrator is idle. Results include PASS/FAIL/SKIP/ERROR, timings and individual details. The suite uses the real shared lock and a synthetic executor operation, not database writes. No history, Ledger, Timeline or Journal changes are made. Routine production lock acquisition/release lines are suppressed; waits, cancellation and abnormal releases remain visible. Synthetic tests retain detailed traces except the 200-operation stress test, which reports a summary. After FAIL/ERROR, remaining tests are SKIP. Disable Trace logging to remove the Action.
 - **Configure → Migrator** — settling delay and **Create a Repair issue when an entity is deleted**.
 - **Configure → Orphanic — Manage Ignore List** — opens the independent Ignore List without saving other settings edits.
 
@@ -109,7 +109,7 @@ This repository does **not** currently contain a full pytest or Home Assistant i
 - [Development checkpoints](docs/checkpoints/) — historical handover snapshots; the current applicable checkpoint is linked from ROADMAP.
 - [GitHub Issues](https://github.com/Combinatix/entity-history-migrator/issues) — bugs, ideas and open design questions.
 
-## Orphanic (0.8.18 test build)
+## Orphanic (read-only scanner)
 
 Orphanic is an independent, read-only orphan detector. It compares physical Entity IDs returned by the configured database backend with the union of the current Home Assistant Entity Registry and live State Machine, dynamically on each scan. Its only database call is `HistoryBackend.list_physical_history()`; the Flux query lives exclusively in `backends/influxdb_flux.py`. The same Orphanic module can therefore work with future database/query-language backends implementing this method. Orphanic does **not** consult the migration Timeline, Journal, or Ledger.
 

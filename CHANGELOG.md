@@ -2,6 +2,14 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.22 — 2026-12-04 — Pre-ownership cleanup
+
+- Index Journal startup reconciliation by registry identity in RAM; preserve persisted rows and recovery behavior.
+- Read completion evidence once per registry identity during startup. Skip expensive deletion metadata reconstruction only with recorded deletion and completed decision, and no admitted request; retain recovery otherwise.
+- Recheck custom archive ID against live Registry and State Machine before archive writes and target deletion. No atomic guarantee against changes during database requests.
+- Stop synthetic suite after FAIL/ERROR and mark remaining tests SKIP. Keep current Settings and log behavior.
+- Update CI actions to Node 24 versions, add focused isolated/native checks and record 0.8.21 runtime evidence. No ownership revision or Orphanic Delete yet.
+
 ## 0.8.21 — 2026-12-04 — Synchronization regression suite
 
 - Extend `run_test` with `all`, lock waiter cancellation, holder cancellation, exception, 200-operation stress and repeated executor cancellation. Run sequentially, report individual outcomes and timings plus aggregate PASS/FAIL/SKIP/ERROR. Keep existing individual contention result and parameters.

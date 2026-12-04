@@ -342,12 +342,15 @@ async def async_run_diagnostics(hass, trace, test: str, hold_seconds: int, concu
     started = monotonic()
     results = {}
     names = TEST_NAMES if test == "all" else (test,)
+    stop_reason = None
     for name in names:
         begin = monotonic()
         prefix = f"TEST {name} run={run_id}"
         label = f"source=Diagnostics action={name} run={run_id}"
         lock = hass.data.get(f"{DOMAIN}.history_lock")
-        if lock is not None and lock.locked():
+        if stop_reason is not None:
+            result = {"test": name, "result": "SKIP", "reason": stop_reason}
+        elif lock is not None and lock.locked():
             result = {"test": name, "result": "SKIP", "reason": "history_lock_busy"}
         else:
             await trace.async_write(f"{prefix} RUNNER START")
@@ -376,6 +379,8 @@ async def async_run_diagnostics(hass, trace, test: str, hold_seconds: int, concu
         result.setdefault("run_id", run_id)
         result.setdefault("elapsed_seconds", round(monotonic() - begin, 3))
         results[name] = result
+        if result["result"] in {"FAIL", "ERROR"}:
+            stop_reason = "previous_synchronization_failure"
         await trace.async_write(
             f"{prefix} RUNNER {result['result']} elapsed={result['elapsed_seconds']}s "
             f"reason={result.get('reason', '-')}"

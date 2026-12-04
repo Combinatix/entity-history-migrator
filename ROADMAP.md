@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.8.21 (feature branch, test build; not released)  
+**Current source:** 0.8.22 (feature branch, test build; not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-04
 
@@ -8,7 +8,7 @@ This is the single authoritative plan of future versions. It is a living documen
 
 | Version | Scope | Status |
 |---|---|---|
-| 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | 0.8.21 test candidate; runtime synchronization regression suite, validate before ownership revision |
+| 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | 0.8.22 final cleanup candidate; validate before ownership revision |
 | 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) | Agreed direction; design and implementation pending |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
@@ -35,6 +35,8 @@ This is the single authoritative plan of future versions. It is a living documen
 Release only after 0.9.x and 0.10.x are complete and verified. Complete installation/upgrade/safety documentation, supported HA version and packaging checks, test register and known limitations. Main merge, tag and release require explicit approval; HACS submission/publication is a separate action.
 
 ## 1.x — Maintenance
+
+Doctor (failure diagnostics and health checks) and additional Developer Action tests are deferred until needed; they are not prerequisites for Orphanic Deletion. No new Settings or logger levels are planned for this milestone.
 
 Bug fixes, optimizations and incremental improvements. Track concrete candidates in GitHub Issues; schedule only when agreed.
 
