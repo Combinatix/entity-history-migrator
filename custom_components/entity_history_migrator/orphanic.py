@@ -79,11 +79,10 @@ class OrphanicManager:
         self._last_scan: str | None = None
         self._last_error: str | None = None
         self._last_request_blocked = False
-        # All cache and Ignore List mutations share one lock through persistence.
+        # Serialize cache changes with Ignore List edits and their persistence.
         self._state_lock = asyncio.Lock()
         self._scan_generation = 0
         self._clear_pending = 0
-        self._clear_dirty = False
         self._scan_task: asyncio.Task[None] | None = None
         # Reuse the backend's canonical storage identity; do not duplicate
         # connection configuration or fingerprint logic in Orphanic.
@@ -144,31 +143,30 @@ class OrphanicManager:
         return "error" if self._last_error else ("complete" if self._last_scan else "not_scanned")
 
     async def async_load(self) -> None:
-        """Load Orphanic state; never import migration state."""
+        """Load only the persistent Ignore List; every session starts unscanned."""
+        # Remove a leftover persistent Repair even if the store is absent or
+        # belongs to another database. No cached scan survives a reload.
+        self.sync_issue()
         data = await self._store.async_load()
         if not isinstance(data, dict) or data.get("storage_identity") != self._storage_identity:
             return
         ids = data.get("ignored", [])
         if isinstance(ids, list):
-            self._ignored = {i for i in ids if isinstance(i, str)}
-        raw_records = data.get("records", {})
-        if isinstance(raw_records, dict):
-            self._records = {
-                key: value for key, value in raw_records.items()
-                if isinstance(key, str) and isinstance(value, dict)
-                and value.get("entity_id") == key
-            }
-        scanned = data.get("last_scan")
-        self._last_scan = scanned if isinstance(scanned, str) else None
-        self.sync_issue()
+            self._ignored = {item for item in ids if isinstance(item, str)}
+        # One-time cleanup of the 0.8.14 store format. Keep the same key and
+        # storage version; never load the old records or timestamp into RAM.
+        if "records" in data or "last_scan" in data:
+            try:
+                async with self._state_lock:
+                    await self._async_save()
+            except Exception:
+                _LOGGER.exception("Could not remove legacy Orphanic scan cache from storage")
 
     async def _async_save(self) -> None:
-        """Persist a snapshot while the caller owns _state_lock."""
+        """Persist only Ignore List and database identity under _state_lock."""
         await self._store.async_save({
             "storage_identity": self._storage_identity,
             "ignored": sorted(self._ignored),
-            "records": self._records,
-            "last_scan": self._last_scan,
         })
 
     def sync_issue(self) -> None:
@@ -234,20 +232,10 @@ class OrphanicManager:
                     entity_id: record for entity_id, record in inventory.items()
                     if entity_id not in current_ids
                 }
-                previous, previous_scan = self._records, self._last_scan
+                # Scan results are session-local; no disk write or await
+                # between generation validation and publication.
                 self._records = new_orphans
                 self._last_scan = datetime.now(UTC).isoformat()
-                try:
-                    await self._async_save()
-                except Exception:
-                    self._records, self._last_scan = previous, previous_scan
-                    raise
-                # Clear Scan can announce invalidation while the store is saving.
-                # It will acquire the same lock and persist the empty result next.
-                if generation != self._scan_generation:
-                    await self._async_trace("SCAN DISCARDED reason=Clear Scan during save")
-                    return
-                self._clear_dirty = False
                 self.sync_issue()
                 ignored_count = self.ignored_count
             _LOGGER.info(
@@ -268,23 +256,17 @@ class OrphanicManager:
 
     async def async_clear_scan(self, *, source: str = "manual") -> None:
         """Invalidate all scan results without modifying history or Ignore List."""
-        # Announce invalidation before waiting for a scan commit to release the lock.
+        # Invalidate an in-flight query before waiting for any Ignore List edit.
         self._scan_generation += 1
         self._clear_pending += 1
         try:
             async with self._state_lock:
                 count = len(self._records)
-                needs_save = bool(self._records or self._last_scan or self._clear_dirty)
                 self._records = {}
                 self._last_scan = None
                 self._last_error = None
                 self._last_request_blocked = False
-                self._clear_dirty = needs_save
-                # Invalidate the in-memory results even if persistence fails.
                 self.sync_issue()
-                if needs_save:
-                    await self._async_save()
-                    self._clear_dirty = False
             await self._async_trace(f"CLEAR SCAN source={source} count={count}")
         finally:
             self._clear_pending -= 1
@@ -332,16 +314,10 @@ class OrphanicManager:
             selected = set(entity_ids)
             if not selected or not selected.issubset(set(self._records) - self._ignored):
                 return False
-            previous = self._records
-            cleared = {key: value for key, value in previous.items() if key not in selected}
-            self._records = cleared
-            try:
-                await self._async_save()
-            except Exception:
-                # A scan started after this action may already own the new cache.
-                if self._records is cleared:
-                    self._records = previous
-                raise
+            self._records = {
+                key: value for key, value in self._records.items()
+                if key not in selected
+            }
             self.sync_issue()
         await self._async_trace(f"CLEAR RECORDS count={len(selected)} ids={','.join(sorted(selected))}")
         return True

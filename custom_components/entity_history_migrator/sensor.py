@@ -35,7 +35,7 @@ _MIGRATOR_DESCRIPTIONS = {
 }
 
 _ORPHANIC_DESCRIPTIONS = {
-    "orphaned": "Number of currently reported nonignored orphaned Entity IDs in the scan cache. Use to monitor remaining findings; Clear removes findings until the next scan.",
+    "orphaned": "Number of currently reported nonignored orphaned Entity IDs in the session scan cache. Unknown until a successful scan; Clear removes findings until the next scan.",
     "ignored": "Number of Entity IDs in the persistent Ignore List. Manage the list in Configure > Orphanic — Manage Ignore List.",
 }
 
@@ -122,7 +122,12 @@ class OrphanicCountSensor(SensorEntity):
         self._attr_device_info = {"identifiers": {(DOMAIN, f"{entry.entry_id}_orphanic")}, "name": "Orphanic", "manufacturer": "Combinatix"}
 
     async def async_update(self) -> None:
-        self._attr_native_value = self._manager.active_count if self._key == "orphaned" else self._manager.ignored_count
+        if self._key == "orphaned":
+            self._attr_native_value = (
+                self._manager.active_count if self._manager.last_scan is not None else None
+            )
+        else:
+            self._attr_native_value = self._manager.ignored_count
 
 
 class OrphanicLastScanSensor(SensorEntity):
@@ -136,7 +141,7 @@ class OrphanicLastScanSensor(SensorEntity):
     _attr_name = "Last scan"
     _attr_icon = "mdi:clock-check-outline"
     _attr_extra_state_attributes = {
-        "description": "Time of the last successful scan. Use to check how recent the inventory is or to schedule a new scan.",
+        "description": "Time of the last successful scan in this integration session. Unknown after restart, reload or Clear Scan.",
     }
 
     def __init__(self, entry: ConfigEntry, manager: OrphanicManager) -> None:

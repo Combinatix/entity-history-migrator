@@ -2,6 +2,15 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.15 — 2026-12-04 — Session-local Orphanic inventory and Scope labels
+
+- Keep Orphanic scan records and last successful scan only in RAM. Every HA restart or integration reload starts with an empty inventory, not_scanned status and no Orphanic Repair; only Ignore List and database identity are persisted.
+- Ignore legacy stored scan results and remove the legacy cache fields from the matching store on load. The existing Ignore List and storage key/version are preserved; a failed legacy cleanup is logged but does not restore stale results.
+- Clear Scan and partial Clear selected no longer write the scan cache to storage. Preserve generation invalidation, shared lock, manual scan policy and existing Migrator scan gate.
+- Orphaned entities returns unknown until a valid scan exists, then the actual cached count including zero. Last scan remains unknown when no successful scan exists in this session.
+- Use wildcard Scope labels (sensor.*, sensor.esp_*, *) in both Orphanic Repairs and Ignore List; selection logic is unchanged.
+- No changes to migration algorithms, history operations, existing unique IDs or source directory layout.
+
 ## 0.8.14 — 2026-12-04 — Clear Scan and registry invalidation
 
 - Add Orphanic Clear Scan diagnostic button with an English description excluded from Recorder. It clears all cached records, Last scan, blocked/error status and the aggregated Repair; preserves the Ignore List and does not change database history.

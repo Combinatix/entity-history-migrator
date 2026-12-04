@@ -21,10 +21,8 @@ class PrefixLevel(NamedTuple):
 
     @property
     def label(self) -> str:
-        scope = self.prefix.removesuffix(".") or "All domains"
-        if self.all_only:
-            return f"{scope} — Select All"
-        return f"{scope} — Individual entities" if self.individual_only else scope
+        # Display only; a wildcard never participates in actual ID selection.
+        return f"{self.prefix}*"
 
 
 def _partition(

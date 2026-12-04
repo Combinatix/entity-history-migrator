@@ -260,6 +260,14 @@ def main() -> int:
         "Manual and automatic Clear Scan share generation-safe cache invalidation",
     )
 
+    check(
+        '"records": self._records' not in orphanic_text
+        and '"last_scan": self._last_scan' not in orphanic_text
+        and 'self._clear_dirty' not in orphanic_text
+        and 'self._manager.active_count if self._manager.last_scan is not None else None' in sensor_text,
+        "Session-only scan results, persistent Ignore List and unknown count before scan",
+    )
+
     import runpy
 
     navigation_tests = runpy.run_path(str(ROOT / "scripts" / "test_entity_navigation.py"))

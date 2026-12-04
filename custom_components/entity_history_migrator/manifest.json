@@ -1,7 +1,7 @@
 {
   "domain": "entity_history_migrator",
   "name": "Entity History Migrator",
-  "version": "0.8.14",
+  "version": "0.8.15",
   "config_flow": true,
   "single_config_entry": true,
   "integration_type": "service",

@@ -52,7 +52,9 @@ def run_tests(component: Path) -> None:
     assert navigator.back() and navigator.level(ids) == level
     all_domains = Navigator(None)
     assert all_domains.level(ids).individuals == tuple(sorted(set(ids)))
-    assert all_domains.level(ids).label == "All domains — Select All"
+    assert all_domains.level(ids).label == "*"
+    assert level.label == "sensor.*" and flat.label == "sensor.*"
+    assert esp.label == "sensor.esp_*" and leaf.label == "sensor.esp_001_*"
     assert not all_domains.back()
     assert nav["entity_options"](["sensor.a", "sensor.b", "sensor.c"],
                                 {"sensor.a": 125430, "sensor.b": 0}) == [
@@ -304,7 +306,6 @@ def run_tests(component: Path) -> None:
         manager._state_lock = asyncio.Lock()
         manager._scan_generation = 0
         manager._clear_pending = 0
-        manager._clear_dirty = False
         manager._scan_task = None
         manager._last_scan = None
         manager._last_error = None
@@ -315,7 +316,7 @@ def run_tests(component: Path) -> None:
         async def trace(message):
             events.append(message)
         async def save():
-            pass
+            raise AssertionError("Scan and Clear Scan must not write the Ignore List store")
         manager._async_trace = trace
         manager._async_save = save
         manager.sync_issue = lambda: None
@@ -363,17 +364,13 @@ def run_tests(component: Path) -> None:
         old = {"sensor.old": {"entity_id": "sensor.old", "record_count": 1}}
         manager._records = old.copy()
         manager._ignored = {"sensor.ignored"}
-        persisted = []
         issues = []
-        async def persist():
-            persisted.append((dict(manager._records), manager._last_scan, set(manager._ignored)))
-        manager._async_save = persist
         manager.sync_issue = lambda: issues.append(bool(manager._records))
         await manager.async_clear_scan()
         assert manager.scan_status == "not_scanned"
         assert not manager._records and manager._last_scan is None
         assert manager._ignored == {"sensor.ignored"}
-        assert persisted[-1] == ({}, None, {"sensor.ignored"}) and not issues[-1]
+        assert not issues[-1]
         assert manager._last_error is None and not manager._last_request_blocked
 
         # Clear during the database query: the old task may finish but cannot publish.
@@ -389,12 +386,10 @@ def run_tests(component: Path) -> None:
         await manager.async_clear_scan(source="Migrator")
         assert manager.scan_status == "scanning"
         assert not manager.request_scan()
-        before = len(persisted)
         resume.set()
         await manager._scan_task
         assert manager.scan_status == "not_scanned"
         assert not manager._records and manager._last_scan is None
-        assert len(persisted) == before
 
         # Clear before a queued scan starts, and after the query fails.
         manager.hass.async_add_executor_job = query
@@ -416,49 +411,28 @@ def run_tests(component: Path) -> None:
         await manager._scan_task
         assert manager.scan_status == "not_scanned" and manager._last_error is None
 
-        # Clear during an in-flight save must be the final persisted snapshot.
+        # Clear while a scan waits for a concurrent Ignore List edit to finish.
         entered.clear()
-        resume.clear()
         async def history_query(fn):
+            entered.set()
             return old
-        async def slow_save():
-            snapshot = (dict(manager._records), manager._last_scan, set(manager._ignored))
-            if snapshot[0]:
-                entered.set()
-                await resume.wait()
-            persisted.append(snapshot)
         manager.hass.async_add_executor_job = history_query
-        manager._async_save = slow_save
-        assert manager.request_scan()
-        await entered.wait()
-        clear_task = asyncio.create_task(manager.async_clear_scan(source="Migrator"))
-        await asyncio.sleep(0)
-        assert not clear_task.done() and not manager.request_scan()
-        resume.set()
+        async with manager._state_lock:
+            assert manager.request_scan()
+            await entered.wait()
+            clear_task = asyncio.create_task(manager.async_clear_scan(source="Migrator"))
+            await asyncio.sleep(0)
+            assert not clear_task.done() and not manager.request_scan()
         await asyncio.gather(manager._scan_task, clear_task)
         assert manager.scan_status == "not_scanned" and not manager._records
-        assert persisted[-1] == ({}, None, {"sensor.ignored"}) and not issues[-1]
+        assert manager._ignored == {"sensor.ignored"} and not issues[-1]
 
         # A fresh explicit scan after invalidation works normally.
-        manager._async_save = persist
         assert manager.request_scan()
         await manager._scan_task
         assert manager.scan_status == "complete" and manager._records == old
-        # A failed clear never resurrects stale in-memory findings; a retry persists.
-        async def failed_save():
-            raise OSError("clear save failed")
-        manager._async_save = failed_save
-        try:
-            await manager.async_clear_scan()
-        except OSError:
-            pass
-        else:
-            raise AssertionError("Expected failed clear persistence")
-        assert manager.scan_status == "not_scanned" and not manager._records
-        assert manager._clear_dirty
-        manager._async_save = persist
         await manager.async_clear_scan()
-        assert not manager._clear_dirty and persisted[-1][0] == {}
+        assert manager.scan_status == "not_scanned" and not manager._records
 
     asyncio.run(exercise_scan_status())
 
@@ -479,7 +453,7 @@ def run_tests(component: Path) -> None:
     assert not affects({"action": "update", "entity_id": "sensor.test", "old_entity_id": "sensor.test"})
     assert not affects({"action": "create", "entity_id": None})
 
-    # Exercise the actual cache-clear method with an isolated persistence stub.
+    # Exercise the actual cache-clear method; no persistence is allowed.
     manager_node = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                         and node.name == "OrphanicManager")
     clear_node = next(node for node in manager_node.body if isinstance(node, ast.AsyncFunctionDef)
@@ -496,7 +470,7 @@ def run_tests(component: Path) -> None:
                                 _state_lock=asyncio.Lock(), _clear_pending=0)
         events = []
         async def save():
-            events.append(("save", dict(cache._records)))
+            raise AssertionError("Partial clear must not persist scan results")
         async def trace(message):
             events.append(("trace", message))
         cache._async_save = save
@@ -509,23 +483,109 @@ def run_tests(component: Path) -> None:
         remaining = {key: value for key, value in original.items() if key != "sensor.old"}
         assert cache._records == remaining and cache._ignored == {"sensor.keep"}
         assert cache._last_scan == "timestamp"
-        assert events == [("save", remaining), ("sync", 2), ("trace", "CLEAR RECORDS count=1 ids=sensor.old")]
+        assert events == [("sync", 2), ("trace", "CLEAR RECORDS count=1 ids=sensor.old")]
         cache._records = original
         cache._scan_task = SimpleNamespace(done=lambda: False)
         assert not await clear(cache, ["sensor.old"]) and cache._records is original
         cache._scan_task = None
-        async def fail():
-            raise OSError("test")
-        cache._async_save = fail
+        assert await clear(cache, ["sensor.other"])
+        assert "sensor.other" not in cache._records
+
+    asyncio.run(exercise_clear())
+
+    # Load and save the actual manager storage methods with isolated HA stubs.
+    storage_nodes = [node for node in manager_ast.body
+                     if isinstance(node, ast.AsyncFunctionDef)
+                     and node.name in {"async_load", "_async_save", "async_ignore", "async_unignore"}]
+    storage_scope = {"_LOGGER": logging.getLogger(__name__)}
+    exec(compile(ast.Module(body=storage_nodes, type_ignores=[]), "<Ignore List store>", "exec"),
+         storage_scope)
+
+    async def exercise_storage():
+        legacy = {"storage_identity": "target", "ignored": ["sensor.keep"],
+                  "records": {"sensor.old": {"entity_id": "sensor.old"}},
+                  "last_scan": "2026-12-03T10:00:00+00:00"}
+        saved = []
+        issues = []
+        async def load():
+            return legacy
+        async def save(data):
+            saved.append(data)
+        cache = SimpleNamespace(_records={}, _ignored=set(), _last_scan=None,
+                                _storage_identity="target", _state_lock=asyncio.Lock(),
+                                _clear_pending=0,
+                                _store=SimpleNamespace(async_load=load, async_save=save))
+        cache.sync_issue = lambda: issues.append(bool(cache._records))
+        cache._async_save = lambda: storage_scope["_async_save"](cache)
+        await storage_scope["async_load"](cache)
+        assert cache._records == {} and cache._last_scan is None
+        assert cache._ignored == {"sensor.keep"} and issues == [False]
+        assert saved == [{"storage_identity": "target", "ignored": ["sensor.keep"]}]
+        # A clean store is not rewritten at startup.
+        legacy = saved[-1].copy()
+        await storage_scope["async_load"](cache)
+        assert len(saved) == 1
+        # Ignore List changes remain durable, without persisting scan metadata.
+        cache._records = {"sensor.old": {"entity_id": "sensor.old"}}
+        cache._last_scan = "timestamp"
+        async def trace(message):
+            pass
+        cache._async_trace = trace
+        cache.request_scan = lambda: None
+        assert await storage_scope["async_ignore"](cache, ["sensor.old"])
+        assert saved[-1] == {"storage_identity": "target", "ignored": ["sensor.keep", "sensor.old"]}
+        assert await storage_scope["async_unignore"](cache, ["sensor.old"])
+        assert saved[-1] == {"storage_identity": "target", "ignored": ["sensor.keep"]}
+        # Failed persistence rolls back the Ignore List edit, not scan results.
+        async def fail(data):
+            raise OSError("store unavailable")
+        cache._store.async_save = fail
         try:
-            await clear(cache, ["sensor.old"])
+            await storage_scope["async_ignore"](cache, ["sensor.old"])
         except OSError:
             pass
         else:
-            raise AssertionError("Expected failed save")
-        assert cache._records is original
+            raise AssertionError("Expected failed Ignore List persistence")
+        assert cache._ignored == {"sensor.keep"} and cache._last_scan == "timestamp"
+        # Another database's data is not loaded, even if an old Repair exists.
+        cache._ignored = set()
+        cache._records = {}
+        cache._last_scan = None
+        cache._storage_identity = "other"
+        before = len(saved)
+        await storage_scope["async_load"](cache)
+        assert not cache._ignored and len(saved) == before and not issues[-1]
 
-    asyncio.run(exercise_clear())
+    asyncio.run(exercise_storage())
+
+    # Count sensor distinguishes unknown from a successful zero result.
+    sensor_tree = ast.parse((component / "sensor.py").read_text(encoding="utf-8"))
+    count_class = next(node for node in sensor_tree.body if isinstance(node, ast.ClassDef)
+                       and node.name == "OrphanicCountSensor")
+    update_node = next(node for node in count_class.body if isinstance(node, ast.AsyncFunctionDef)
+                       and node.name == "async_update")
+    count_scope = {}
+    exec(compile(ast.Module(body=[update_node], type_ignores=[]), "<Orphanic count>", "exec"),
+         count_scope)
+    async def exercise_count():
+        manager = SimpleNamespace(last_scan=None, active_count=0, ignored_count=3)
+        sensor = SimpleNamespace(_manager=manager, _key="orphaned")
+        await count_scope["async_update"](sensor)
+        assert sensor._attr_native_value is None
+        manager.last_scan = "timestamp"
+        await count_scope["async_update"](sensor)
+        assert sensor._attr_native_value == 0
+        manager.active_count = 8
+        await count_scope["async_update"](sensor)
+        assert sensor._attr_native_value == 8
+        manager.last_scan = None
+        await count_scope["async_update"](sensor)
+        assert sensor._attr_native_value is None
+        sensor._key = "ignored"
+        await count_scope["async_update"](sensor)
+        assert sensor._attr_native_value == 3
+
+    asyncio.run(exercise_count())
 
     # Verify the real helper dynamically reads both sets on every invocation.
     current_node = next(node for node in tree.body
