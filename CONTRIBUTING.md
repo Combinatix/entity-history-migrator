@@ -4,6 +4,10 @@ Thank you for helping improve Entity History Migrator (EHM).
 
 This is the authoritative document for development, documentation, versioning and project-management conventions. It applies to human and AI-assisted development, including a new chat. Update this document in place when a convention changes.
 
+## Repository language policy
+
+English is mandatory for all GitHub content across the owner's projects: documentation (including checkpoints and diagrams), source comments and docstrings, user-facing UI strings and log messages, commit messages, Issues and Pull Requests. Private development conversations may use Czech or another language. Preserve exact identifiers, proper names and literal evidence where required; explain any non-English evidence in English. A translation-only update to a historical checkpoint is permitted if its original facts, dates, status, references and decisions remain unchanged. Do not silently revise historical conclusions.
+
 ## 1. Document responsibilities
 
 | File / location | Purpose | Maintenance |

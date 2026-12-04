@@ -1,23 +1,23 @@
-# Entity History Migrator — architektura a pravidla vlastnictví historie
+# Entity History Migrator — architecture and history ownership rules
 
-**Datum:** 2026-12-04  
-**Implementovaný stav:** 0.8.23  
-**Plánovaná revize:** 0.9.x  
+**Date:** 2026-12-04  
+**Implemented state:** 0.8.23  
+**Planned revision:** 0.9.x  
 **Repository:** [Combinatix/entity-history-migrator](https://github.com/Combinatix/entity-history-migrator)  
-**Výchozí větev:** `feature/orphanic-0.8.0`  
-**Dokumentační checkpoint:** [`5dc056f`](https://github.com/Combinatix/entity-history-migrator/commit/5dc056feed1e19c7d6590458ee9b0e6ddb7703a5)
+**Baseline branch:** `feature/orphanic-0.8.0`  
+**Documentation checkpoint:** [`5dc056f`](https://github.com/Combinatix/entity-history-migrator/commit/5dc056feed1e19c7d6590458ee9b0e6ddb7703a5)
 
-Tento dokument popisuje odpovědnosti jednotlivých komponent EHM, implementovaná pravidla verze 0.8.23 a dohodnutý směr revize vlastnictví historie pro 0.9.x. Vychází z checkpointů uložených v repozitáři a zachovává přehled z navazující diskuse. Plánované chování není dosud implementováno. Otevřené otázky nejsou schválenou specifikací implementace.
+This document describes the responsibilities of the EHM components, the implemented rules of version 0.8.23 and the agreed direction of the history ownership revision for 0.9.x. It builds on the checkpoints stored in the repository and summarizes the subsequent discussion. Planned behavior is not yet implemented. Open questions are not an approved implementation specification.
 
-## 1. Architektura EHM
+## 1. EHM architecture
 
-Entity History Migrator (EHM) je nadřazená Home Assistant custom integration, která obsahuje dva funkční moduly — **Migrator** a **Orphanic** — a společnou technickou infrastrukturu.
+Entity History Migrator (EHM) is the overarching Home Assistant custom integration containing two functional modules — **Migrator** and **Orphanic** — and shared technical infrastructure.
 
 ```mermaid
 flowchart TD
     EHM[Entity History Migrator]
-    EHM --> M[Migrator: správa vlastnictví historie]
-    EHM --> O[Orphanic: detekce opuštěné historie]
+    EHM --> M[Migrator: history ownership management]
+    EHM --> O[Orphanic: orphaned history detection]
     M --- T[Timeline]
     M --- J[Journal]
     M --- L[Ledger logic]
@@ -27,398 +27,398 @@ flowchart TD
     O --- C[Scan cache]
     O --- I[Ignore List]
     O --- OR[Orphanic Repairs]
-    M --> W[Worker: vykonávání historických operací]
+    M --> W[Worker: history operation execution]
     W --> B[History Backend]
     S --> B
     B --> DB[(InfluxDB)]
-    DB --- H[Historie entit]
+    DB --- H[Entity history]
     DB --- LM[Ledger metadata]
 ```
 
-Schéma znázorňuje logické uspořádání. Orphanic Scanner přistupuje k backendu samostatně, mimo Worker. Ve verzi 0.8.23 Orphanic nepoužívá Worker a nemůže mazat historii. Společný Worker pro historické operace obou modulů je plánován s Orphanic Deletion v 0.10.x.
+The diagram shows the logical structure. Orphanic Scanner accesses the backend independently, outside Worker. In 0.8.23 Orphanic does not use Worker and cannot delete history. A shared Worker for both modules' history operations is planned with Orphanic Deletion in 0.10.x.
 
 ### 1.1 Registry Listener
 
-**Umístění:** `__init__.py`
+**Location:** `__init__.py`
 
-Naslouchá událostem Home Assistant Entity Registry:
+Listens to Home Assistant Entity Registry events:
 
-- Create — vytvoření entity.
-- Rename — přejmenování entity.
-- Delete — odstranění entity.
-- Restore — obnovení entity se stejnou registry identitou.
+- Create — entity creation.
+- Rename — entity renaming.
+- Delete — entity removal.
+- Restore — restoration of an entity with the same registry identity.
 
-Udržuje pomocnou evidenci registry identit v RAM. Při odstranění entity tak ví, jaké Registry Entry ID měla, přestože již v registru není.
+Maintains an auxiliary registry identity cache in RAM. When an entity is removed, it therefore knows its Registry Entry ID even though the entity is no longer in the registry.
 
-Předává relevantní lifecycle události do Timeline a zakládá příslušné požadavky na zpracování. Ve verzi 0.8.23 běžný Create aktualizuje cache; nezakládá samostatnou událost Create v Timeline ani požadavek na analýzu historie nové entity. Při rozpoznaném návratu stejné identity zaznamenává Restore a řeší původní Deletion Repair.
+Passes relevant lifecycle events to Timeline and creates the corresponding processing requests. In 0.8.23 an ordinary Create updates the cache; it does not create a separate Create event in Timeline or a request to analyze the new entity's history. On detecting the return of the same identity, it records Restore and resolves the original Deletion Repair.
 
 ### 1.2 Timeline
 
-**Umístění:** `migrator/timeline.py`  
-**Úložiště:** `.storage/entity_history_migrator.timeline`
+**Location:** `migrator/timeline.py`  
+**Storage:** `.storage/entity_history_migrator.timeline`
 
-**Odpovídá na otázku: Co se s entitou stalo a kdy?**
+**Answers the question: What happened to the entity, and when?**
 
-Je to chronologická evidence skutečných lifecycle událostí. Nezaznamenává průběh migrací ani fyzické přesouvání dat. V 0.8.23 obsahuje Rename, Delete a Restore.
+A chronological record of actual lifecycle events. It does not record migration progress or physical data movement. In 0.8.23 it contains Rename, Delete and Restore.
 
-Příklad:
+Example:
 
-| Čas | Registry ID | Událost | Entity ID |
+| Time | Registry ID | Event | Entity ID |
 |---|---|---|---|
 | 10:00 | A | Rename | `sensor.aaa` → `sensor.bbb` |
 | 11:00 | A | Delete | `sensor.bbb` |
 | 12:00 | A | Restore | `sensor.bbb` |
 | 13:00 | A | Rename | `sensor.bbb` → `sensor.ccc` |
 
-Z Timeline lze odvodit, kdy entita používala konkrétní Entity ID. Timeline je neměnná evidence minulosti. Dokončení migrace její historické události nemění.
+Timeline allows us to derive when an entity used a particular Entity ID. Timeline is an immutable record of the past. Completing a migration does not change its historical events.
 
 ### 1.3 Journal
 
-**Umístění:** `migrator/journal.py`  
-**Úložiště:** `.storage/entity_history_migrator.journal`
+**Location:** `migrator/journal.py`  
+**Storage:** `.storage/entity_history_migrator.journal`
 
-**Odpovídá na otázku: Co máme udělat a v jakém stavu je zpracování?**
+**Answers the question: What must be done and what is the processing state?**
 
-Eviduje požadavky, výsledky analýzy, rozhodnutí uživatele, schválené operace a jejich průběh.
+Records requests, analysis results, user decisions, approved operations and their progress.
 
-| Stav | Význam |
+| Status | Meaning |
 |---|---|
-| `pending` | Čeká na analýzu |
-| `analyzing` | Probíhá analýza |
-| `ready` | Připraveno k automatické migraci |
-| `conflict` | Čeká na rozhodnutí uživatele |
-| `approved_merge` | Schválený Merge |
-| `approved_delete` | Schválený Delete |
-| `approved_custom_target` | Schválená archivace |
-| `migrating` | Probíhá databázová operace |
-| `completed` | Operace dokončena |
-| `no_source` | Není co migrovat (v rozsahu aktuální analýzy) |
-| `ignored` | Konflikt ignorován |
-| `superseded` | Nahrazeno novější revizí |
-| `retry` | Čeká na opakování analýzy |
-| `failed` | Zpracování selhalo |
+| `pending` | Awaiting analysis |
+| `analyzing` | Analysis in progress |
+| `ready` | Ready for automatic migration |
+| `conflict` | Awaiting a user decision |
+| `approved_merge` | Approved Merge |
+| `approved_delete` | Approved Delete |
+| `approved_custom_target` | Approved archival |
+| `migrating` | Database operation in progress |
+| `completed` | Operation completed |
+| `no_source` | Nothing to migrate (within the current analysis scope) |
+| `ignored` | Conflict ignored |
+| `superseded` | Superseded by a newer revision |
+| `retry` | Awaiting another analysis attempt |
+| `failed` | Processing failed |
 
-Journal poskytuje trvalý stav potřebný k obnově rozpracovaných operací po restartu HA; neznamená to automatické opakování každé operace ve stavu `failed`. Samostatně eviduje také schválené požadavky na řešení historie smazaných entit (`queued`, `review`, `failed`).
+Journal provides the persistent state necessary to recover unfinished operations after an HA restart; this does not imply automatic retry of every operation in the `failed` state. It separately records approved requests to resolve deleted entity history (`queued`, `review`, `failed`).
 
 ### 1.4 Ledger
 
-**Umístění:** `migrator/ledger.py`  
-**Úložiště:** InfluxDB, measurement `_entity_history_migrator_meta`
+**Location:** `migrator/ledger.py`  
+**Storage:** InfluxDB, measurement `_entity_history_migrator_meta`
 
-**Odpovídá na otázku: Komu historie patří a kde se fyzicky nachází?**
+**Answers the question: Who owns the history and where is it physically stored?**
 
-Ledger eviduje jednotlivé historické segmenty, jejich vlastníka, časový rozsah, fyzické umístění a operace, které nad nimi proběhly.
+Ledger records individual history segments, their owner, time range, physical location and the operations performed on them.
 
-Příklad aktuálního pohledu na segmenty:
+Example of the current view of segments:
 
-| Registry ID | Logické ID | Fyzické ID | Od | Do |
+| Registry ID | Logical ID | Physical ID | From | To |
 |---|---|---|---|---|
 | A | `sensor.aaa` | `sensor.ccc` | 08:00 | 10:00 |
 | A | `sensor.bbb` | `sensor.ccc` | 10:00 | 11:00 |
 | A | `sensor.bbb` | `sensor.ccc` | 12:00 | 13:00 |
 
-V tomto příkladu již Migrator přesunul všechny uvedené segmenty pod `sensor.ccc`.
+In this example, Migrator has already moved all the listed segments under `sensor.ccc`.
 
-Ledger je append-only evidence. Nová operace přidává další metadata záznam, který popisuje změnu stavu příslušného segmentu. Staré záznamy zůstávají pro audit.
+Ledger is an append-only record. A new operation adds another metadata record describing the change in the corresponding segment's state. Old records remain for audit.
 
-Ledger není samostatně běžící proces.
+Ledger is not an independently running process.
 
 ### 1.5 Ownership
 
-**Umístění:** `migrator/ownership.py`
+**Location:** `migrator/ownership.py`
 
-**Odpovídá na otázku: Jaké časové intervaly patřily konkrétní entitě?**
+**Answers the question: Which time intervals belonged to a particular entity?**
 
-Z lifecycle událostí odvozuje časová okna vlastnictví jednotlivých aliasů. Nejde o samostatné úložiště ani background task, ale o výpočetní logiku používanou Migratorem.
+Derives ownership windows for individual aliases from lifecycle events. It is not a separate store or background task, but computational logic used by Migrator.
 
-V 0.9.x zde budeme řešit rozšířený model vyhodnocování vlastnictví.
+The extended ownership evaluation model will be addressed here in 0.9.x.
 
 ### 1.6 Worker
 
-**Umístění:** `worker.py`
+**Location:** `worker.py`
 
-**Odpovídá za skutečné vykonávání práce.**
+**Responsible for actual execution of the work.**
 
-Worker pravidelně kontroluje Journal, vyhledává požadavky ke zpracování, analyzuje historii, provádí migrace a ověřuje výsledky.
+Worker regularly checks Journal, finds processing requests, analyzes history, executes migrations and verifies results.
 
-Současné pořadí priorit:
+Current priority order:
 
-1. Schválená archivace.
-2. Schválené odstranění konfliktní historie.
-3. Schválený Merge.
-4. Automatická migrace ve stavu Ready.
-5. Schválené řešení historie smazané entity.
-6. Analýza nových požadavků.
+1. Approved archival.
+2. Approved removal of conflicting history.
+3. Approved Merge.
+4. Automatic migration in Ready state.
+5. Approved resolution of deleted entity history.
+6. Analysis of new requests.
 
-Worker používá interval kontroly fronty 5 sekund. Mezi jednotlivými jobs má prodlevu 10 sekund. Výchozí settling delay po přejmenování je 60 sekund.
+Worker polls the queue every 5 seconds. There is a 10-second delay between jobs. The default settling delay after renaming is 60 seconds.
 
-Worker není jediným zapisovatelem do Ledgeru. Od 0.8.19 používá s Registry Listenerem, startup reconciliation a Repairs společný `history_lock` pro celé databázové operace. Zámek se nedrží během čekání na další úlohu. Stávající `worker_lock` nadále chrání životní cyklus Workeru.
+Worker is not the sole Ledger writer. Since 0.8.19 it shares a common `history_lock` with Registry Listener, startup reconciliation and Repairs for entire database operations. The lock is not held while waiting for the next job. The existing `worker_lock` continues to protect the Worker lifecycle.
 
 ### 1.7 Repairs
 
-**Umístění:** `migrator/repairs.py`, `orphanic/repairs.py`
+**Location:** `migrator/repairs.py`, `orphanic/repairs.py`
 
-Zajišťují komunikaci s uživatelem prostřednictvím nativního HA rozhraní Repairs.
+Handle communication with the user through the native HA Repairs interface.
 
-Zobrazují informace o historii, počtech záznamů, jednotkách a možnostech řešení. Schválená rozhodnutí Migratoru předávají do Journalu.
+Display information about history, record counts, units and resolution options. Pass approved Migrator decisions to Journal.
 
-Samotné historické operace provádí Worker. Některé současné Migrator Repair flows však mohou při přípravě podkladů aktualizovat Ledger metadata.
+Worker performs the actual history operations. However, some current Migrator Repair flows may update Ledger metadata when preparing their supporting information.
 
 ### 1.8 History Backend
 
-**Umístění:** `backends/`
+**Location:** `backends/`
 
-Odděluje Migrator a Orphanic od konkrétní databázové technologie.
+Separates Migrator and Orphanic from the specific database technology.
 
-Poskytuje funkce pro čtení historie, počítání záznamů, kopírování, mazání a přístup k Ledgeru.
+Provides functions for reading history, counting records, copying, deleting and accessing Ledger.
 
-Veškeré Flux dotazy jsou soustředěny v `influxdb_flux.py`. Díky tomu můžeme později podporovat jiné databáze bez kompletního přepisování Migratoru.
+All Flux queries are concentrated in `influxdb_flux.py`. This allows future support for other databases without completely rewriting Migrator.
 
 ### 1.9 Orphanic
 
-**Umístění:** `orphanic/`
+**Location:** `orphanic/`
 
-Nezávislý detektor historických dat, jejichž Entity ID již v HA neexistuje.
+An independent detector of historical data whose Entity ID no longer exists in HA.
 
-Má vlastní Scanner, Ignore List, RAM cache a Repairs.
+Has its own Scanner, Ignore List, RAM cache and Repairs.
 
-Scanner je samostatný background task. Nepoužívá Worker a nezkoumá vlastnictví historie.
+Scanner is a separate background task. It does not use Worker or examine history ownership.
 
 ### 1.10 TraceLog
 
-Od 0.8.23 oddělené SETUP START/DONE a UNLOAD START/DONE (FAILED při false návratu unload platformy), s monotonic duration v sekundách; oddělovací čára je na začátku setup. WORKER START/STOP zůstávají nezávislé. Měří callbacky integrace, ne celý restart HA ani případné ukončení background tasků mimo unload callback. Nastavení loggeru beze změny.
+Since 0.8.23, separate SETUP START/DONE and UNLOAD START/DONE (FAILED on a false platform unload result), with monotonic duration in seconds; the separator is at setup start. WORKER START/STOP remain independent. These measure integration callbacks, not the entire HA restart or any background-task shutdown outside the unload callback. Logger settings unchanged.
 
-**Umístění:** `trace.py`  
-**Společný diagnostický log:** `/config/entity_history_migrator.log`
+**Location:** `trace.py`  
+**Shared diagnostic log:** `/config/entity_history_migrator.log`
 
-Zaznamenává události, analýzy, operace a výsledky jednotlivých modulů. Používá prefixy `[EHM]`, `[Migrator]` a `[Orphanic]`.
+Records events, analyses, operations and results of individual modules. Uses the prefixes `[EHM]`, `[Migrator]` and `[Orphanic]`.
 
-Od 0.8.19 loguje LOCK WAIT/ACQUIRED/RELEASED/CANCELLED a LEDGER APPEND/SKIP/ERROR s identifikátorem operace. Od 0.8.21 se běžné získání a úspěšné uvolnění produkčního zámku neloguje; WAIT, CANCELLED a nestandardní uvolnění zůstávají. Diagnostické testy mají explicitní podrobné logování, zátěžový test pouze souhrn. Zápisy a rotace souboru jsou synchronizované napříč vlákny. Není zdrojem vlastnictví ani podkladem pro automatickou migraci.
+Since 0.8.19, logs LOCK WAIT/ACQUIRED/RELEASED/CANCELLED and LEDGER APPEND/SKIP/ERROR with an operation identifier. Since 0.8.21, routine acquisition and successful release of the production lock are not logged; WAIT, CANCELLED and abnormal releases remain. Diagnostic tests explicitly enable detailed logging, while the stress test reports only a summary. File writes and rotation are synchronized across threads. The trace is not a source of ownership or a basis for automatic migration.
 
 ---
 
-### 1.11 Diagnostické testy
+### 1.11 Diagnostic tests
 
-**Umístění:** `diagnostics_tests.py`, `services.yaml`
+**Location:** `diagnostics_tests.py`, `services.yaml`
 
-Od 0.8.20 je při zapnutém Trace logging dostupná administrátorská Action `entity_history_migrator.run_test`. Od 0.8.21 přijímá `all` nebo šest předem definovaných synchronizačních testů: `lock_contention`, `lock_cancellation`, `lock_holder_cancellation`, `lock_exception`, `lock_stress`, `executor_cancellation`. Parametry contention zůstávají omezené (1–10 sekund, 2–5 úloh včetně držitele). Syntetické úlohy používají skutečný sdílený history_lock a executor, měří čekání a vzájemné vyloučení, vracejí PASS/FAIL/SKIP/ERROR, doby trvání a souhrn. Testy probíhají postupně; obsazený zámek vede k přeskočení testu. Od 0.8.22 po FAIL/ERROR zbývající testy dostanou SKIP. Zátěžový test provádí 200 operací, bez jednotlivých řádků v logu. Neprovádějí databázové zápisy ani změny Timeline, Journalu či Ledgeru. Souběžné diagnostické běhy jsou odmítnuty, při unload se běh zruší a úlohy se dokončí. Test spouštět při nečinném Migratoru; nezastupuje test skutečných souběžných databázových operací.
+Since 0.8.20, the administrative Action `entity_history_migrator.run_test` is available when Trace logging is enabled. Since 0.8.21, it accepts `all` or six predefined synchronization tests: `lock_contention`, `lock_cancellation`, `lock_holder_cancellation`, `lock_exception`, `lock_stress`, `executor_cancellation`. Contention parameters remain bounded (1–10 seconds, 2–5 tasks including the holder). Synthetic tasks use the actual shared history_lock and executor, measure waiting and mutual exclusion, and return PASS/FAIL/SKIP/ERROR, durations and a summary. Tests run sequentially; a busy lock causes a test to be skipped. Since 0.8.22, after FAIL/ERROR the remaining tests receive SKIP. The stress test performs 200 operations without individual log lines. Tests perform no database writes or Timeline, Journal or Ledger changes. Concurrent diagnostic runs are rejected; on unload the run is cancelled and tasks are drained. Run tests while Migrator is idle; they do not replace testing actual concurrent database operations.
 
-## 2. Současná pravidla — 0.8.23
+## 2. Current rules — 0.8.23
 
-### 2.1 Identita entity
+### 2.1 Entity identity
 
-Základní pravidlo je, že Entity ID není skutečnou identitou entity. Je pouze jejím názvem neboli aliasem.
+The fundamental rule is that Entity ID is not the entity's actual identity. It is only its name or alias.
 
-Skutečnou identitou je stabilní `registry_entry_id`.
+The actual identity is the stable `registry_entry_id`.
 
-Přejmenováním se tedy mění Entity ID, ale registry identita zůstává stejná.
+Renaming therefore changes Entity ID while the registry identity stays the same.
 
-### 2.2 Časové vlastnictví
+### 2.2 Temporal ownership
 
-Entita vlastní určitý alias během konkrétního časového intervalu.
+An entity owns a particular alias during a specific time interval.
 
 ```text
 Registry Entry ID A
 
 08:00         10:00         11:00         12:00         13:00
-  |-------------|-------------|-------------|-------------|------> čas
-  | sensor.aaa  | sensor.bbb  |   mezera    | sensor.bbb  | sensor.ccc
+  |-------------|-------------|-------------|-------------|------> time
+  | sensor.aaa  | sensor.bbb  |     gap     | sensor.bbb  | sensor.ccc
   |             |             |             |             |
              Rename        Delete        Restore        Rename
 ```
 
-| Interval | Alias identity A |
+| Interval | Alias of identity A |
 |---|---|
 | [08:00, 10:00) | `sensor.aaa` |
 | [10:00, 11:00) | `sensor.bbb` |
-| [11:00, 12:00) | Žádné vlastnictví identity A |
+| [11:00, 12:00) | No ownership by identity A |
 | [12:00, 13:00) | `sensor.bbb` |
-| Od 13:00 | `sensor.ccc` |
+| From 13:00 | `sensor.ccc` |
 
-Intervaly jsou polootevřené `[start, stop)`, takže hraniční timestamp nepatří současně do dvou sousedních intervalů.
+Intervals are half-open `[start, stop)`, so a boundary timestamp does not belong to two adjacent intervals simultaneously.
 
-Mezera mezi Delete a Restore není automaticky považována za vlastnictví obnovené entity.
+The gap between Delete and Restore is not automatically considered owned by the restored entity.
 
-### 2.3 Automatická migrace
+### 2.3 Automatic migration
 
-Při přejmenování Worker odvodí historické intervaly entity a pomocí Ledgeru zjistí, kde se příslušná data nacházejí.
+On rename, Worker derives the entity's history intervals and uses Ledger to determine where the corresponding data is stored.
 
-V jednotlivých intervalech zkontroluje zdrojovou a cílovou historii.
+Checks source and target history within each interval.
 
-| Výsledek analýzy | Rozhodnutí |
+| Analysis result | Decision |
 |---|---|
-| Existuje zdrojová historie, cílové okno je prázdné | Ready |
-| Existuje neznámá cílová historie v kontrolovaném okně | Conflict |
-| Historie již byla prokazatelně přesunuta | Nepřesouvá se znovu |
-| Není zdrojová historie ani detekovaný konflikt | No source |
+| Source history exists, target window is empty | Ready |
+| Unknown target history exists in the checked window | Conflict |
+| History has already been demonstrably moved | Do not move again |
+| No source history or detected conflict | No source |
 
-Při automatické migraci se historie nejprve zkopíruje, následně ověří a teprve potom se odstraní zdrojové záznamy. Ledger zaznamená nové fyzické umístění.
+During automatic migration, history is first copied, then verified, and only then are source records removed. Ledger records the new physical location.
 
-### 2.4 Konflikty
+### 2.4 Conflicts
 
-Současné akce:
+Current actions:
 
-| Akce | Chování |
+| Action | Behavior |
 |---|---|
-| Merge | Sloučit zdrojovou a konfliktní historii |
-| Delete | Odstranit konfliktní cílovou historii a migrovat zdrojovou |
-| Rename historical data | Archivovat konfliktní historii a migrovat zdrojovou |
-| Ignore | Ponechat obě historie beze změny a uzavřít aktuální konflikt |
+| Merge | Combine source and conflicting history |
+| Delete | Remove conflicting target history and migrate source history |
+| Rename historical data | Archive conflicting history and migrate source history |
+| Ignore | Leave both histories unchanged and close the current conflict |
 
-Merge se nabízí podle vyhodnocené kompatibility jednotek a fyzikálních veličin.
+Merge is offered based on evaluated compatibility of units and physical quantities.
 
-**Zásadní nedostatek:** konflikty hledáme pouze v analyzovaných časových oknech. Cizí historie mimo ně může zůstat nepovšimnuta.
+**Fundamental limitation:** conflicts are sought only in the analyzed time windows. Foreign history outside them may go unnoticed.
 
-To je předmětem [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2).
+This is the subject of [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2).
 
 ### 2.5 Entity Deletion
 
-Při odstranění entity se ukončí aktuální interval vlastnictví.
+When an entity is removed, its current ownership interval ends.
 
-Pokud je zapnutá příslušná volba, vznikne Deletion Repair a uživatel rozhodne mezi:
+If the corresponding option is enabled, a Deletion Repair is created and the user chooses between:
 
-- **Keep historical data** — zachovat historii.
-- **Delete historical data** — odstranit historii v prokazatelně vlastněných intervalech.
+- **Keep historical data** — retain history.
+- **Delete historical data** — remove history in proven ownership intervals.
 
-Neznámá historie se v rámci běžné Entity Deletion nemá mazat. Jde o pravidlo současného modelu vlastnictví, jehož úplnost bude v 0.9.x revidována.
+Unknown history must not be deleted during ordinary Entity Deletion. This is a rule of the current ownership model, whose completeness will be reviewed in 0.9.x.
 
 ### 2.6 Entity Restoration
 
-Pokud se vrátí entita se stejným Registry Entry ID:
+If an entity returns with the same Registry Entry ID:
 
-| Stav původní Deletion Repair | Chování |
+| Status of original Deletion Repair | Behavior |
 |---|---|
-| Čeká na rozhodnutí | Automaticky uzavřít Repair |
-| Schváleno | Respektovat rozhodnutí |
-| Probíhá | Nechat dokončit |
-| Dokončeno | Bez změny |
-| Failed / Review | Ponechat k vyřešení |
+| Awaiting decision | Automatically close Repair |
+| Approved | Respect the decision |
+| In progress | Allow completion |
+| Completed | No change |
+| Failed / Review | Retain for resolution |
 
-Schválené mazání se smí vztahovat pouze na příslušnou historii před původním odstraněním entity, nikoliv na nová data po Restore.
+Approved deletion may apply only to the relevant history before the original entity removal, not to new data after Restore.
 
 ### 2.7 Orphanic
 
-Výpočet orphaned entities:
+Calculation of orphaned entities:
 
 ```text
-  Všechna fyzická Entity IDs v databázi
-− Entity Registry (včetně disabled)
+  All physical Entity IDs in the database
+− Entity Registry (including disabled)
 − State Machine
 − Ignore List
 ──────────────────────────────────────
-= Orphaned entities (aktivní nálezy)
+= Orphaned entities (active findings)
 ```
 
-Scan probíhá ručně (Scan, Recheck again nebo vyvolání scanu po odebrání z Ignore Listu). Výsledek je uložen pouze v RAM, Ignore List je persistentní.
+Scan runs manually (Scan, Recheck again or a scan requested after removal from Ignore List). Results are held only in RAM; Ignore List is persistent.
 
-Orphanic je globálně blokován při nevyřešených konfliktech, nedokončených migracích, relevantních chybách a otevřených Migrator Repairs.
+Orphanic is globally blocked by unresolved conflicts, unfinished migrations, relevant failures and open Migrator Repairs.
 
-Orphanic zatím nemůže fyzicky mazat historická data.
+Orphanic cannot yet physically delete historical data.
 
 ---
 
-### Optimalizace a bezpečnost před revizí vlastnictví (0.8.22)
+### Optimization and safety before the ownership revision (0.8.22)
 
-Journal při startup reconciliation používá lokální RAM index podle Registry ID. Persistentní formát se nemění. Pro startup Delete kontrolu se pozitivní důkaz dokončení načte jednou pro každou Registry identitu; jen existující `deleted` a dokončené Keep/Delete bez požadavku v Journalu umožní přeskočení rekonstrukce. Chybějící či nedokončené důkazy a chyby čtení zachovávají recovery. Cache není persistentní ani autoritativní pro další operace. Archive před zápisem znovu ověřuje Registry a State Machine; externí zápisy nejsou atomicky blokovány.
+During startup reconciliation, Journal uses a local RAM index by Registry ID. Persistent format is unchanged. For startup Delete checks, positive completion evidence is loaded once per Registry identity; only an existing `deleted` marker and completed Keep/Delete without a Journal request permit skipping reconstruction. Missing or incomplete evidence and read errors retain recovery. The cache is neither persistent nor authoritative for later operations. Archive rechecks Registry and State Machine before writes; external writes are not atomically blocked.
 
-Doctor a další rozšiřování diagnostiky odloženo; prioritou je revize vlastnictví a Orphanic Deletion. Neměníme Settings ani model loggeru.
+Doctor and further diagnostic expansion are deferred; the priority is the ownership revision and Orphanic Deletion. Settings and logger model are unchanged.
 
-## 3. Dohodnutá pravidla pro 0.9.x
+## 3. Agreed rules for 0.9.x
 
-Tato část představuje nový směr vývoje, nikoliv již implementované chování.
+This section represents the new development direction, not already implemented behavior.
 
-### 3.1 Nové základní pravidlo konfliktů
+### 3.1 New fundamental conflict rule
 
-| Existující historie | Rozhodnutí |
+| Existing history | Decision |
 |---|---|
-| Žádná | Automatická migrace, pokud je potřebná |
-| Prokazatelně stejné Registry Entry ID | Bezpečné automatické sloučení |
-| Jiné Registry Entry ID | Conflict Repair |
-| Neznámé vlastnictví | Conflict Repair |
+| None | Automatic migration, if needed |
+| Demonstrably same Registry Entry ID | Safe automatic merge |
+| Different Registry Entry ID | Conflict Repair |
+| Unknown ownership | Conflict Repair |
 
-**Na časovém překryvu již nezávisí samotný vznik konfliktu.**
+**The existence of a conflict no longer depends on temporal overlap.**
 
 ```text
-Existující historie      Aktuální identita      Rozhodnutí
+Existing history         Current identity       Decision
 ──────────────────────────────────────────────────────────────
-[ Registry A ]          [ Registry A ]         Automaticky*
+[ Registry A ]          [ Registry A ]         Automatic*
 [ Registry B ]          [ Registry A ]         Conflict Repair
 [ Unknown    ]          [ Registry A ]         Conflict Repair
 
-* Pouze pokud nehrozí přepsání nebo ztráta dat.
+* Only if there is no risk of overwriting or losing data.
 ```
 
-V každém řádku jde o historii pod stejným cílovým Entity ID. I časově oddělené segmenty cizího či neznámého vlastníka představují konflikt.
+Each row concerns history under the same target Entity ID. Even temporally separated segments of a foreign or unknown owner constitute a conflict.
 
-Kontrola se bude provádět při Create, Rename i Restore, a to i tehdy, když není žádná zdrojová historie k migraci.
+The check will run on Create, Rename and Restore, including when there is no source history to migrate.
 
-### 3.2 Ledger jako autorita vlastnictví
+### 3.2 Ledger as the ownership authority
 
-Ledger ponecháme ve stávajícím samostatném measurement v InfluxDB.
+Keep Ledger in the existing separate InfluxDB measurement.
 
-Nebudeme přidávat metadata ke každému měření ani vytvářet druhou persistentní kopii Ledgeru.
+Do not add metadata to each measurement or create a second persistent copy of Ledger.
 
-Rozšíříme zejména schopnost vyhledávat vlastníky historie podle fyzického Entity ID napříč všemi registry identitami.
+In particular, extend the ability to look up history owners by physical Entity ID across all registry identities.
 
-Nová pravidla:
+New rules:
 
-- Jeden historický záznam nesmí mít dva vlastníky.
-- Neprokázané vlastnictví znamená Unknown.
-- Keep history neznamená souhlas s převodem vlastnictví.
-- Restore nesmí obnovit již zaniklé vlastnictví.
-- Nedostupný nebo nekonzistentní Ledger nesmí vést k nebezpečné databázové operaci.
+- A historical record must not have two owners.
+- Unproven ownership means Unknown.
+- Keep history does not constitute consent to transfer ownership.
+- Restore must not revive ownership that has already ended.
+- Unavailable or inconsistent Ledger must not lead to an unsafe database operation.
 
-### 3.3 Serializace databázových operací
+### 3.3 Serialization of database operations
 
-Namísto výhradního zapisovatele zachováváme zavedenou architekturu s více volajícími a společným `history_lock` (0.8.19). Worker, Registry Listener, startup reconciliation a Migrator Repairs získávají zámek před přípravou nebo změnou Ledgeru a související historie. Celá logická operace včetně verifikace a zápisu metadat probíhá pod zámkem. Zámek přetrvává reload; executor zápis musí doběhnout před jeho uvolněním. Timeline a Journal mají vlastní zámky; lifecycle události a registrace rename revizí nejsou blokovány databázovou operací. Zámek nechrání před externím zapisovatelem ani nenahrazuje obnovu po pádu. Orphanic scan zůstává samostatný a read-only.
+Rather than an exclusive writer, retain the established architecture with multiple callers and a shared `history_lock` (0.8.19). Worker, Registry Listener, startup reconciliation and Migrator Repairs acquire the lock before preparing or changing Ledger and related history. The entire logical operation, including verification and metadata writes, runs under the lock. The lock survives reload; executor writes must finish before release. Timeline and Journal have their own locks; lifecycle events and rename revision registration are not blocked by a database operation. The lock does not protect against external writers or replace crash recovery. Orphanic scan remains independent and read-only.
 
-V 0.9.x zachováme tuto serializaci při rozšíření pravidel vlastnictví. Nezavádíme novou frontu požadavků na metadata.
+Preserve this serialization in 0.9.x while extending ownership rules. Do not introduce a new metadata request queue.
 
-### 3.4 Řešení konfliktů
+### 3.4 Conflict resolution
 
-Zachováme existující History Conflict Repair a jeho dialogy. Nebudeme vytvářet paralelní mechanismus.
+Retain the existing History Conflict Repair and its dialogs. Do not create a parallel mechanism.
 
-Ještě musíme definitivně rozhodnout o následujících pravidlech:
+The following rules still require final decisions:
 
-| Otázka | Navrhovaný směr |
+| Question | Proposed direction |
 |---|---|
-| Merge při časovém překryvu | Nepovolit |
-| Merge cizí historie | Explicitní převod vlastnictví |
-| Merge neznámé historie | Explicitní přijetí vlastnictví |
-| Ignore | Platnost pouze pro konkrétní posouzený konflikt |
-| Archivace | Zachovat audit původu historie |
-| Starý Ledger | Bezpečný upgrade bez ztráty evidence |
+| Merge with temporal overlap | Disallow |
+| Merge foreign history | Explicit ownership transfer |
+| Merge unknown history | Explicit acceptance of ownership |
+| Ignore | Valid only for the specific evaluated conflict |
+| Archival | Preserve audit of history origin |
+| Old Ledger | Safe upgrade without loss of evidence |
 
-Tady je potřeba být důslední především při převodu vlastnictví. Pokud historie přejde z entity A na entitu B, entita A si ji nesmí později znovu nárokovat.
+Ownership transfer requires particular care. If history passes from entity A to entity B, entity A must not later reclaim it.
 
-Musíme také počítat s tím, že EHM nemůže zabránit samotné HA InfluxDB integraci v zápisu nových hodnot pod již použitým Entity ID. Může ale detekovat konflikt a zabránit nebezpečné automatické migraci.
+EHM also cannot prevent the HA InfluxDB integration itself from writing new values under an already used Entity ID. It can detect a conflict and prevent unsafe automatic migration.
 
 ---
 
-## 4. Shrnutí architektury
+## 4. Architecture summary
 
-| Komponenta | Hlavní odpovědnost | Úložiště / forma |
+| Component | Main responsibility | Storage / form |
 |---|---|---|
-| Registry Listener | Detekce lifecycle událostí | RAM (identity cache) |
-| Timeline | Co se stalo | HA `.storage` |
-| Journal | Co se má udělat | HA `.storage` |
-| Ledger | Komu data patří a kde jsou | InfluxDB |
-| Ownership | Vyhodnocení vlastnických intervalů | Výpočetní logika |
-| Worker | Vykonávání práce | Background task |
-| Repairs | Rozhodování uživatele | HA UI |
-| Backend | Přístup k databázi | Databázové rozhraní |
-| Orphanic | Detekce opuštěné historie | RAM + persistentní Ignore List |
-| TraceLog | Diagnostika | Log soubor |
+| Registry Listener | Lifecycle event detection | RAM (identity cache) |
+| Timeline | What happened | HA `.storage` |
+| Journal | What needs to be done | HA `.storage` |
+| Ledger | Who owns the data and where it resides | InfluxDB |
+| Ownership | Ownership interval evaluation | Computational logic |
+| Worker | Work execution | Background task |
+| Repairs | User decisions | HA UI |
+| Backend | Database access | Database interface |
+| Orphanic | Orphaned history detection | RAM + persistent Ignore List |
+| TraceLog | Diagnostics | Log file |
 
-Není potřeba zásadně předělávat architekturu EHM. Potřebujeme především sjednotit pravidla vlastnictví, rozšířit vyhodnocování Ledgeru a zachovat serializaci jeho databázových operací.
+There is no need to fundamentally redesign EHM architecture. The primary requirements are to unify ownership rules, extend Ledger evaluation and preserve serialization of its database operations.
 
-Přesná implementace nového modelu a pravidla Merge a Ignore ještě nejsou definitivně uzavřena.
+The exact implementation of the new model and the Merge and Ignore rules are not yet finalized.
 
-### Související dokumentace
+### Related documentation
 
-- [Aktuální předávací checkpoint 0.8.23](checkpoints/Entity_History_Migrator_checkpoint_v0.8.23_handover_2026-12-04.md) — ověřený vývojový základ, výsledky a otevřené testy.
-- [History Ownership Revision](https://github.com/Combinatix/entity-history-migrator/blob/5dc056feed1e19c7d6590458ee9b0e6ddb7703a5/docs/checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) — podrobný návrh 0.9.x, otevřené otázky a testovací matice.
-- [Předchozí checkpoint verze 0.8.18](https://github.com/Combinatix/entity-history-migrator/blob/8809036e4dc8cda8b92b024619ff202c98f88c2c/docs/checkpoints/Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md) — implementovaný základ, historické testy; původní roadmapa byla nahrazena.
-- [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) — konflikty vlastnictví při opětovném použití Entity ID.
+- [Current 0.8.23 handover checkpoint](checkpoints/Entity_History_Migrator_checkpoint_v0.8.23_handover_2026-12-04.md) — verified development baseline, results and open tests.
+- [History Ownership Revision](https://github.com/Combinatix/entity-history-migrator/blob/5dc056feed1e19c7d6590458ee9b0e6ddb7703a5/docs/checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) — detailed 0.9.x design, open questions and test matrix.
+- [Previous 0.8.18 checkpoint](https://github.com/Combinatix/entity-history-migrator/blob/8809036e4dc8cda8b92b024619ff202c98f88c2c/docs/checkpoints/Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md) — implemented baseline, historical tests; the original roadmap has been superseded.
+- [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) — ownership conflicts on Entity ID reuse.
 
-**Správa dokumentu:** Tento dokument je živá architektonická dokumentace. Při schválených změnách aktualizovat příslušné kapitoly a odstranit zastaralé informace, nikoli přidávat dodatky na konec. Pravidla správy projektu: [CONTRIBUTING.md](../CONTRIBUTING.md). Platný plán verzí: [ROADMAP.md](../ROADMAP.md). Uložení tohoto dokumentu není schválením nového buildu ani změny zdrojového kódu.
+**Document maintenance:** This is the living architecture documentation. For approved changes, update the relevant sections and remove obsolete information rather than appending addenda. Project management rules: [CONTRIBUTING.md](../CONTRIBUTING.md). Current version plan: [ROADMAP.md](../ROADMAP.md). Saving this document does not approve a new build or source code change.

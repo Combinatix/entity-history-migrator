@@ -102,7 +102,7 @@ This repository does **not** currently contain a full pytest or Home Assistant i
 ## Project documentation
 
 - [ROADMAP.md](ROADMAP.md) — current milestones and planned features.
-- [Architecture and ownership rules](docs/EHM_Architecture_and_Ownership_Rules.md) — component responsibilities, implemented behavior and agreed planned rules (maintained in Czech).
+- [Architecture and ownership rules](docs/EHM_Architecture_and_Ownership_Rules.md) — component responsibilities, implemented behavior and agreed planned rules.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development, versioning, documentation and new-session handover conventions.
 - [CHANGELOG.md](CHANGELOG.md) — version-by-version history.
 - [TESTS.md](TESTS.md) — test evidence, failures and limitations.

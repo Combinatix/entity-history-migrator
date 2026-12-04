@@ -1,52 +1,52 @@
-# Entity History Migrator — checkpoint před v0.9.0
+# Entity History Migrator — checkpoint before v0.9.0
 
-**Datum:** 2026-12-04  
-**Výchozí build:** 0.8.18 (závěrečný stabilizační build řady 0.8.x, uživatelsky ověřený)  
-**Stabilní main:** 0.7.13  
-**Další milníky:** 0.9.x — Orphanic Deletion; 1.0.0 — první stabilní public release; 2.0.0 — Reference Inspector.
+**Date:** 2026-12-04  
+**Baseline build:** 0.8.18 (final stabilization build of the 0.8.x series, user-verified)  
+**Stable main:** 0.7.13  
+**Next milestones:** 0.9.x — Orphanic Deletion; 1.0.0 — first stable public release; 2.0.0 — Reference Inspector.
 
-> Výchozí dokument pro další chat a vývoj. Nahrazuje plánovací části checkpointu před 0.8.10; starý dokument zůstává historickým záznamem. Žádný nový build, změna kódu, commit, push, merge ani release bez výslovného souhlasu uživatele. Uložení tohoto checkpointu není souhlas s implementací 0.9.0. Před dalším buildem ověřit HEAD a schválit konkrétní rozsah změn.
+> Starting document for the next chat and development. Supersedes the planning sections of the checkpoint before 0.8.10; the old document remains a historical record. No new build, code change, commit, push, merge or release without explicit user approval. Saving this checkpoint is not approval to implement 0.9.0. Verify HEAD and approve the specific scope before the next build.
 
-## 1. Ověřený výchozí stav repozitáře
+## 1. Verified repository baseline
 
-| Položka | Hodnota |
+| Item | Value |
 |---|---|
 | Repository | `Combinatix/entity-history-migrator` |
 | Feature branch | `feature/orphanic-0.8.0` |
-| Poslední zdrojový commit 0.8.18 | `e90ef856864a67016b0f51d89583c319cff709e9` |
-| Tree zdrojového buildu | `c18af9e4af5c4007328bde0eb5ea23eb63142a09` |
+| Latest 0.8.18 source commit | `e90ef856864a67016b0f51d89583c319cff709e9` |
+| Source build tree | `c18af9e4af5c4007328bde0eb5ea23eb63142a09` |
 | CI 0.8.18 | `47330081970`: validate PASS, native-ha-compatibility PASS |
-| Main manifest | 0.7.13, znovu ověřeno 2026-12-04 |
-| HA runtime | Uživatel potvrdil 0.8.17 a funkční Settings v 0.8.18; podrobnosti níže |
+| Main manifest | 0.7.13, reverified 2026-12-04 |
+| HA runtime | User confirmed 0.8.17 and working Settings in 0.8.18; details below |
 
-- [Zdrojový commit 0.8.18](https://github.com/Combinatix/entity-history-migrator/commit/e90ef856864a67016b0f51d89583c319cff709e9)
+- [0.8.18 source commit](https://github.com/Combinatix/entity-history-migrator/commit/e90ef856864a67016b0f51d89583c319cff709e9)
 - [ZIP 0.8.18](https://github.com/Combinatix/entity-history-migrator/archive/e90ef856864a67016b0f51d89583c319cff709e9.zip)
 - [CI 0.8.18](https://github.com/Combinatix/entity-history-migrator/actions/runs/47330081970)
 - [CI 0.8.17](https://github.com/Combinatix/entity-history-migrator/actions/runs/47326421842)
 - [Test Register](../../TESTS.md)
 - [Changelog](../../CHANGELOG.md)
-- [Předchozí checkpoint](Entity_History_Migrator_checkpoint_before_v0.8.10_2026-12-03.md)
+- [Previous checkpoint](Entity_History_Migrator_checkpoint_before_v0.8.10_2026-12-03.md)
 
-Commit ukládající tento dokument je dokumentační nadstavba nad přesně uvedeným zdrojovým commitem. Nemění verzi, zdrojový kód ani persistentní data. Nebyl proveden merge, tag ani release.
+The commit saving this document is a documentation-only addition to the exact source commit stated above. It changes neither the version, source code nor persistent data. No merge, tag or release was performed.
 
-## 2. Filozofie, moduly a hranice odpovědnosti
+## 2. Philosophy, modules and responsibility boundaries
 
-Entity History Migrator (EHM) je nadřazená Home Assistant custom integration. Každý funkční modul má vlastní business logiku, diagnostiku a Repairs, ale společnou technickou infrastrukturu.
+Entity History Migrator (EHM) is the overarching Home Assistant custom integration. Each functional module has its own business logic, diagnostics and Repairs, but shared technical infrastructure.
 
-- **Migrator:** kontinuita historie při změnách Entity ID, prokazování vlastnictví pomocí Timeline, Journal a Ledger, řešení konfliktů, deletion a restoration.
-- **Orphanic:** inventář fyzických Entity IDs, která již nejsou v HA; vlastní Ignore List, scan, Repairs a v 0.9.x schválené mazání celé historie vybraných orphan IDs.
-- **Reference Inspector:** plánovaný třetí modul a Device pro 2.0.0; kontrola referencí na Entity IDs v konfiguraci HA. Není součástí 0.9.x ani podmínkou 1.0.0.
+- **Migrator:** history continuity through Entity ID changes, proving ownership using Timeline, Journal and Ledger, resolving conflicts, deletion and restoration.
+- **Orphanic:** inventory of physical Entity IDs no longer present in HA; its own Ignore List, scan, Repairs and, in 0.9.x, approved deletion of the entire history of selected orphan IDs.
+- **Reference Inspector:** planned third module and Device for 2.0.0; checks Entity ID references in HA configuration. Not part of 0.9.x or a prerequisite for 1.0.0.
 
-Pravidla:
-- Neměnit existující chování Migratoru bez explicitního schválení. Refactoring musí zachovat význam stavů, priorit, vlastnictví a časových hranic.
-- Moduly nemají přímo přistupovat k interním datovým strukturám druhého modulu. Orphanic dostává read-only scan gate, ne Journal/Timeline/Ledger. Budoucí Inspector může využít explicitní read-only rozhraní k lifecycle faktům.
-- Zachovat existující unique IDs, zařízení, storage keys, formáty a konfiguraci. Neměnit main před dohodnutým public release.
-- Nativní HA UI, anglické názvy a dialogy; žádný vlastní frontend. Komunikace česky.
-- Nevytvářet složky ani abstrakce bez skutečného důvodu. Společný kód do root modulu, tematické složky pro skutečně související více souborů.
-- Verzovat manifest/const/dokumentaci při schválených buildech. `strings.json` a `translations/en.json` musí zůstat shodné.
-- CI, izolované testy a reálné HA/InfluxDB runtime testy evidovat odděleně. Nepublikovat soukromé logy, .storage, tokeny ani exporty produkčních dat.
+Rules:
+- Do not change existing Migrator behavior without explicit approval. Refactoring must preserve the meaning of states, priorities, ownership and time boundaries.
+- Modules must not directly access one another's internal data structures. Orphanic receives a read-only scan gate, not Journal/Timeline/Ledger. Future Inspector may use an explicit read-only interface to lifecycle facts.
+- Preserve existing unique IDs, devices, storage keys, formats and configuration. Do not change main before the agreed public release.
+- Native HA UI, English names and dialogs; no custom frontend. Communication in Czech.
+- Do not create folders or abstractions without a real reason. Shared code in the root module, thematic directories for multiple genuinely related files.
+- Version manifest/const/documentation for approved builds. `strings.json` and `translations/en.json` must remain identical.
+- Record CI, isolated tests and actual HA/InfluxDB runtime tests separately. Do not publish private logs, .storage, tokens or production data exports.
 
-## 3. Architektura 0.8.18 — implementováno
+## 3. Architecture 0.8.18 — implemented
 
 ```text
 custom_components/entity_history_migrator/
@@ -84,43 +84,43 @@ scripts/
 .github/workflows/validate.yml
 ```
 
-Dva HA Devices: **Migrator** (identifikátor config entry ID) a **Orphanic** (config entry ID + `_orphanic`). Celkem 11 entit, bez změny existujících unique IDs.
+Two HA Devices: **Migrator** (config entry ID identifier) and **Orphanic** (config entry ID + `_orphanic`). Eleven entities in total, without changes to existing unique IDs.
 
-| Device | Entity / účel |
+| Device | Entity / purpose |
 |---|---|
 | Migrator | Queued, Completed, Skipped, Failed |
 | Orphanic | Orphaned entities, Ignored entities, Last scan, Scan status |
 | Orphanic | Scan, Clear Scan (buttons); Blocked by Migrator (binary sensor + reason) |
 
-Queued = aktuální nedokončené rename revize (pending/analyzing/retry/ready/migrating/approved*); Completed a Skipped = počty uchovaných terminálních revizí, Skipped = ignored + no_source; Failed = aktuální failed revize. Nejde o počty časových oken ani deletion requests. Diagnostické senzory používají stávající 5s polling. Anglické atributy description jsou vyloučeny z HA Recorderu, dynamický reason zůstává.
+Queued = current unfinished rename revisions (pending/analyzing/retry/ready/migrating/approved*); Completed and Skipped = counts of retained terminal revisions, Skipped = ignored + no_source; Failed = current failed revisions. These are not counts of time windows or deletion requests. Diagnostic sensors use existing 5s polling. English description attributes are excluded from HA Recorder; dynamic reason remains.
 
-### Persistence a backend
+### Persistence and backend
 
-- `.storage/entity_history_migrator.timeline` v1: rename/delete/restore podle stabilního Registry ID.
-- `.storage/entity_history_migrator.journal` v1, schema `timeline-processing-v1`: rename revize a oddělené deletion requests.
-- InfluxDB Ledger `_entity_history_migrator_meta`: vlastnictví segmentů, archive a deletion audit.
-- `.storage/entity_history_migrator.orphanic` v1: storage identity + Ignore List. Inventář a Last scan jsou od 0.8.15 pouze v RAM, staré uložené scan údaje se při loadu odstraňují. Po restartu není automatický scan a orphan count / Last scan jsou unknown.
-- Storage identity váže data na URL/org/bucket; nelze přesměrovat existující schválené požadavky na jinou databázi.
-- Aktuální backend InfluxDB v2, Flux, `influxdb-client==1.50.0`, dědí připojení z HA InfluxDB integration. Token se nezobrazuje ani neduplikuje v Settings.
-- Jeden TraceLog, `/config/entity_history_migrator.log`, 2 MiB rotace, prefixy [EHM], [Migrator], [Orphanic]. Volba logging je společná; standardní HA log není závislý na souborovém trace.
+- `.storage/entity_history_migrator.timeline` v1: rename/delete/restore by stable Registry ID.
+- `.storage/entity_history_migrator.journal` v1, schema `timeline-processing-v1`: rename revisions and separate deletion requests.
+- InfluxDB Ledger `_entity_history_migrator_meta`: segment ownership, archive and deletion audit.
+- `.storage/entity_history_migrator.orphanic` v1: storage identity + Ignore List. Inventory and Last scan are RAM-only since 0.8.15; old stored scan data are removed on load. No automatic scan after restart; orphan count / Last scan are unknown.
+- Storage identity ties data to URL/org/bucket; existing approved requests cannot be redirected to another database.
+- Current backend InfluxDB v2, Flux, `influxdb-client==1.50.0`, inherits connection from HA InfluxDB integration. Token is neither displayed nor duplicated in Settings.
+- One TraceLog, `/config/entity_history_migrator.log`, 2 MiB rotation, prefixes [EHM], [Migrator], [Orphanic]. Logging option is shared; standard HA log is independent of file trace.
 
-### Migrator a Entity Restoration
+### Migrator and Entity Restoration
 
-Registry listener zaznamenává lifecycle fakta; při startupu se rekoncilují prokazatelné chybějící přechody. History migration používá vlastnictví intervalů, ne pouhou shodu názvu. Při neprokazatelném vlastnictví vzniká konflikt a rozhoduje uživatel. Nezměněná logika konfliktů Merge/Delete/Ignore/Rename historical data (archive).
+Registry listener records lifecycle facts; provable missing transitions are reconciled on startup. History migration uses interval ownership, not mere name equality. When ownership cannot be proven, a conflict arises and the user decides. Unchanged Merge/Delete/Ignore/Rename historical data (archive) conflict logic.
 
-0.8.17 doplnila Entity Restoration. Restore je prokazatelný pouze podle téhož stabilního Registry ID a konkrétní párované Delete–Restore události (i když potom následoval Rename či další Delete).
+0.8.17 added Entity Restoration. Restore is provable only by the same stable Registry ID and a specific paired Delete–Restore event (even if Rename or another Delete followed).
 
-| Stav původní Entity Deletion při restore | Výsledek |
+| Original Entity Deletion state on restore | Result |
 |---|---|
-| Čeká na rozhodnutí | Automaticky uzavřít Repair, žádné mazání historie |
-| Schváleno, čeká | Respektovat schválené rozhodnutí |
-| Probíhá | Nechat doběhnout |
-| Dokončeno | Bez změny dokončeného rozhodnutí |
-| Review/failed | Ponechat k vyřešení |
+| Awaiting decision | Automatically close Repair, no history deletion |
+| Approved, waiting | Respect approved decision |
+| In progress | Allow completion |
+| Completed | No change to completed decision |
+| Review/failed | Retain for resolution |
 
-Kontrola při live restore, opožděném vytváření issue i startupu. Timeline je trvalý důkaz, Journal chrání přijaté approvals (včetně souběhu se save), Ledger chrání starší nebo přerušená schválená rozhodnutí. Zastaralý otevřený dialog nesmí schválit novou deletion po restore. Pokud nelze ověřit Ledger, Repair se bezpečně ponechá. Evidence se nemaže, neukládá se falešné uživatelské Keep. Případná schválená deletion se týká pouze vlastněné historie před Delete, ne dat vzniklých po restore; interval nepřítomnosti se nepřivlastňuje. Již fyzicky smazaná data nelze obnovit.
+Check on live restore, delayed issue creation and startup. Timeline is durable proof, Journal protects admitted approvals (including a concurrent save), Ledger protects older or interrupted approved decisions. A stale open dialog must not approve a new deletion after restore. If Ledger cannot be verified, safely retain Repair. Do not erase evidence or store a false user Keep. Any approved deletion concerns only owned history before Delete, not data created after restore; the absence interval is not appropriated. Physically deleted data cannot be recovered.
 
-### Orphanic a scan gate
+### Orphanic and scan gate
 
 ```text
 Physical history inventory (backend)
@@ -130,108 +130,108 @@ Physical history inventory (backend)
     = active findings
 ```
 
-Scan je samostatný read-only background task přes request_scan(), **nikoli Worker job**. Ruční Scan, Recheck again, odebrání z Ignore Listu. Žádný periodický ani startup scan. Jen jeden scan najednou. Backend vrací record_count/first_seen/last_seen; počty jsou field records, ne distinct state updates. Scan cache slouží navigaci, nikoli jako budoucí autorita k mazání.
+Scan is a separate read-only background task through request_scan(), **not a Worker job**. Manual Scan, Recheck again, removal from Ignore List. No periodic or startup scan. Only one scan at a time. Backend returns record_count/first_seen/last_seen; counts are field records, not distinct state updates. Scan cache serves navigation, not future deletion authority.
 
-**Aktuální schválená ochrana: globální blokování Orphanicu Migratorem.** Nahrazuje starší návrhy Protected Entity IDs a začlenění scanů do Workeru. Gate je společná read-only funkce pro Scan a binary sensor; blokuje při zpracování lifecycle změny, unfinished/conflict/failed aktuální migraci, otevřené Migrator Repair a queued/review/failed deletion requestu pro daný storage. Kontrola před/po dotazu. Orphanic issues samy nesmějí blokovat Migrator. Žádné per-ID Protected Entity IDs pro 0.9.x bez nové dohody.
+**Current approved protection: global blocking of Orphanic by Migrator.** Replaces older Protected Entity IDs proposals and incorporation of scans into Worker. Gate is a shared read-only function for Scan and binary sensor; blocks during lifecycle change processing, unfinished/conflict/failed current migration, open Migrator Repair and queued/review/failed deletion request for the relevant storage. Check before/after query. Orphanic issues themselves must not block Migrator. No per-ID Protected Entity IDs for 0.9.x without a new agreement.
 
-Clear Scan zruší cache, last scan/error/blocked stav a agregovanou Repair, nikoli Ignore List. Automatická invalidace při Registry create/remove/actual rename, ne běžné změně metadat. Generační token + state lock brání publikaci starého scanu po clear. Již běžící dotaz může fyzicky doběhnout, ale jeho zastaralý výsledek se nepoužije. Chybný scan zachová předchozí platný cache, pokud nebyla mezitím invalidována. Ignore/unignore má rollback při chybě persistování; clear selected odstraní pouze vybrané cache records, nemění last scan ani DB.
+Clear Scan clears cache, last scan/error/blocked state and aggregated Repair, not Ignore List. Automatic invalidation on Registry create/remove/actual rename, not ordinary metadata changes. Generation token + state lock prevent publication of an old scan after clear. An already running query can physically finish, but its stale result is not used. A failed scan retains previous valid cache unless invalidated in the meantime. Ignore/unignore rolls back on persistence failure; clear selected removes only selected cache records, without changing last scan or DB.
 
-Jediná agregovaná Repair `orphanic_detection`. Root domény dle count; skupiny po underscore tokenech, redundantní úrovně přeskočit. Select All na root i skupinách otevře flat checked leaf. Back o jednu viditelnou úroveň, i bez checked položek. Stale snapshot validace, žádné neviditelné nově přidané IDs. Od 0.8.17 sdílený EntitySelectionFlow (navigation, snapshots, selection validation) pro Repairs a Ignore List; konkrétní actions a form schema zůstávají v příslušném flow.
+Single aggregated Repair `orphanic_detection`. Root domains by count; groups by underscore tokens, skipping redundant levels. Select All at root and groups opens a flat checked leaf. Back by one visible level, even without checked items. Stale snapshot validation, no invisible newly added IDs. Since 0.8.17 shared EntitySelectionFlow (navigation, snapshots, selection validation) for Repairs and Ignore List; specific actions and form schema remain in the corresponding flow.
 
-Actions v Repairs: Clear selected until next scan (default), Add to Ignore List, Delete history of selected entities from DB, ← Back. Ignore List: Remove from Ignore List, ← Back. Reversible actions po Submit bez dalšího potvrzení. Delete má conditional destructive warning na HA 2026.11+ (fallback warning v dropdownu); v 0.8.18 stále pouze informational Close — **Orphanic nemůže mazat historii**.
+Actions in Repairs: Clear selected until next scan (default), Add to Ignore List, Delete history of selected entities from DB, ← Back. Ignore List: Remove from Ignore List, ← Back. Reversible actions on Submit without further confirmation. Delete has a conditional destructive warning on HA 2026.11+ (fallback dropdown warning); in 0.8.18 still informational Close only — **Orphanic cannot delete history**.
 
-Settings: General obsahuje děděné connection info v nativním read-only multiline textovém poli, v pořadí database type/URL/organization/bucket/Verify SSL, pak checkbox logging. Migrator settings obsahuje settling delay a Create a Repair issue when an entity is deleted. Connection info se neukládá do options. Nativní HA subtitle Repair je odvozený od názvu integrace, nemění se. Úvodní titles: Migrator — Resolve history conflict; Migrator — Resolve deleted entity history; Orphanic — Resolve orphaned entity history.
+Settings: General contains inherited connection info in a native read-only multiline text field, in order database type/URL/organization/bucket/Verify SSL, then logging checkbox. Migrator settings contains settling delay and Create a Repair issue when an entity is deleted. Connection info is not saved in options. Native HA Repair subtitle derives from integration name and is unchanged. Initial titles: Migrator — Resolve history conflict; Migrator — Resolve deleted entity history; Orphanic — Resolve orphaned entity history.
 
-### Worker dnes
+### Current Worker
 
-Jeden stálý Migrator background task s lifetime lock napříč reloady. Při cancellation čeká na in-flight executor write. Pořadí existujících priorit:
+One persistent Migrator background task with lifetime lock across reloads. On cancellation waits for in-flight executor write. Existing priority order:
 1. approved custom target
 2. approved conflict delete
 3. approved merge
 4. ready migration write
 5. queued entity deletion decision
-6. pending/retry analysis (eligible po settling delay/retry deadline)
+6. pending/retry analysis (eligible after settling delay/retry deadline)
 
-První čtyři s write_enabled. INTER_JOB_DELAY = 10 s; WORKER_POLL_INTERVAL = 5 s; DEFAULT_MIGRATION_DELAY = 60 s. Analýza může zapisovat Ledger metadata. Ne všechny přístupy k DB jsou ve Workeru: setup a registry deletion mohou zapisovat ownership metadata; Repair flows čtou counts/plány a mohou připravovat Ledger. Rozlišovat history mutation, metadata write a read-only query; neprovádět neodsouhlasený přesun existujících cest. Orphanic v 0.8.18 Worker nepoužívá.
+First four with write_enabled. INTER_JOB_DELAY = 10 s; WORKER_POLL_INTERVAL = 5 s; DEFAULT_MIGRATION_DELAY = 60 s. Analysis may write Ledger metadata. Not all DB access is in Worker: setup and registry deletion may write ownership metadata; Repair flows read counts/plans and may prepare Ledger. Distinguish history mutation, metadata write and read-only query; do not move existing paths without approval. Orphanic does not use Worker in 0.8.18.
 
-## 4. Historie změn 0.8.10–0.8.18
+## 4. Change history 0.8.10–0.8.18
 
-| Verze | Dokončený rozsah |
+| Version | Completed scope |
 |---|---|
-| 0.8.10 | Společný TraceLog, terminologie modulů |
-| 0.8.11 | Oddělená HA Devices, sjednocené Settings |
-| 0.8.12 | Čtyři Migrator counts, globální gate, Clear selected |
-| 0.8.13 | Scan feedback, popisy entit, stručné dialogy |
-| 0.8.14 | Clear Scan a automatická invalidace při lifecycle změně |
-| 0.8.15 | RAM inventář, persistentní pouze Ignore List, Scope wildcard labels |
-| 0.8.16 | Modulární složky, shared helpers, nativní HA utility, CI s reálnými HA imports |
-| 0.8.17 | Entity Restoration, společná navigace, hlavičky Repair |
-| 0.8.18 | Kompaktní General, read-only multiline connection display |
+| 0.8.10 | Shared TraceLog, module terminology |
+| 0.8.11 | Separate HA Devices, unified Settings |
+| 0.8.12 | Four Migrator counts, global gate, Clear selected |
+| 0.8.13 | Scan feedback, entity descriptions, concise dialogs |
+| 0.8.14 | Clear Scan and automatic invalidation on lifecycle change |
+| 0.8.15 | RAM inventory, only Ignore List persistent, Scope wildcard labels |
+| 0.8.16 | Modular directories, shared helpers, native HA utilities, CI with actual HA imports |
+| 0.8.17 | Entity Restoration, shared navigation, Repair headers |
+| 0.8.18 | Compact General, read-only multiline connection display |
 
-## 5. Výsledky testů a omezení
+## 5. Test results and limitations
 
-- CI 0.8.18: validate i native-ha-compatibility SUCCESS; nativní job používá HA 2026.11.0 / Python 3.14 a pinned backend dependencies. Statická validace a AST-based isolated regression tests používají Python 3.12. Nejde o reálný InfluxDB write test.
-- CI 0.8.17: oba jobs SUCCESS. Uživatel po nasazení potvrdil, že stará Deletion Repair zmizela po Core restartu. Dále potvrdil live restore (Repair zmizí) a automatickou invalidaci scan results při lifecycle změnách. Po výzvě k testům sjednocené navigace a Ignore Listu uvedl „Vše OK“, pouze požadoval kompaktnější General.
-- 0.8.18 uživatel: „Hotovo, funguje to. Vypadá to jako zamčené pole s textem.“ Funkční General display potvrzen.
-- Nezobecňovat tyto zprávy na vyčerpávající manuální test všech approval races, failed recovery a destruktivních operací. Zkoušky schválené deletion při restore, exact boundaries a částečných chyb v živé DB je potřeba evidovat samostatně. Orphanic Deletion zatím neexistuje.
+- CI 0.8.18: validate and native-ha-compatibility SUCCESS; native job uses HA 2026.11.0 / Python 3.14 and pinned backend dependencies. Static validation and AST-based isolated regression tests use Python 3.12. This is not a real InfluxDB write test.
+- CI 0.8.17: both jobs SUCCESS. After deployment, user confirmed the old Deletion Repair disappeared after Core restart. Also confirmed live restore (Repair disappears) and automatic scan result invalidation on lifecycle changes. When asked to test unified navigation and Ignore List, user stated “Everything OK” (translated), only requesting a more compact General.
+- 0.8.18 user (translated): “Done, it works. It looks like a locked text field.” Working General display confirmed.
+- Do not generalize these reports into exhaustive manual testing of all approval races, failed recovery and destructive operations. Tests of approved deletion during restore, exact boundaries and partial failures in live DB need separate evidence. Orphanic Deletion does not yet exist.
 
-Známé mezery:
-- Failed Migrator revision může trvale blokovat scan; recovery UX/policy není rozhodnuta. Neobcházet gate.
-- Ledger metadata writes mimo Worker a lifecycle/reload races je nutné zohlednit v návrhu destruktivní operace. Backend nemá atomickou transakci s HA registry; kontroly omezují riziko, neslibují absolutní ochranu proti externímu zápisu nebo změně v průběhu DELETE.
-- Není kompletní pytest/HA integration suite ani doklad schválení HACS. Stabilní public release ještě nevydán.
-- Odložené: event-driven diagnostika namísto 5s pollingu, plánované/automatické scany, per-ID protection, failed-operation recovery UX, detailní koordinace dalších modulů.
+Known gaps:
+- Failed Migrator revision can permanently block scan; recovery UX/policy undecided. Do not bypass gate.
+- Ledger metadata writes outside Worker and lifecycle/reload races must be considered in destructive-operation design. Backend has no atomic transaction with HA registry; checks reduce risk but do not promise absolute protection from external writing or changes during DELETE.
+- No complete pytest/HA integration suite or evidence of HACS approval. Stable public release not yet published.
+- Deferred: event-driven diagnostics instead of 5s polling, scheduled/automatic scans, per-ID protection, failed-operation recovery UX, detailed coordination of additional modules.
 
-## 6. Roadmapa — schválený směr
+## 6. Roadmap — approved direction
 
-| Verze | Milník |
+| Version | Milestone |
 |---|---|
-| 0.8.18 | Uzavřený funkční základ Migratoru a read-only Orphanicu |
-| 0.9.x | Skutečná Orphanic Deletion, společný Worker, bezpečnost a testování |
-| 1.0.0 | První stabilní public release po dokončení a ověření Deletion |
-| 1.x | Opravy, optimalizace a menší vylepšení |
-| 2.0.0 | Reference Inspector jako třetí modul/Device |
+| 0.8.18 | Completed functional baseline of Migrator and read-only Orphanic |
+| 0.9.x | Actual Orphanic Deletion, shared Worker, safety and testing |
+| 1.0.0 | First stable public release after completing and verifying Deletion |
+| 1.x | Fixes, optimizations and minor improvements |
+| 2.0.0 | Reference Inspector as third module/Device |
 
-### 6.1 0.9.x — návrh implementace, dosud NEIMPLEMENTOVÁNO
+### 6.1 0.9.x — implementation proposal, NOT YET IMPLEMENTED
 
-Zachovat existující Migrator priority. Worker bude technický executor historických operací obou modulů, ne obecný executor všech databázových čtení ani všech budoucích EHM funkcí. Orphanic scan zůstává mimo Worker. Společný Worker zpracovává Orphanic Deletion teprve pokud Migrator nic neblokuje; gate kontrolovat při přijetí a bezprostředně před destruktivní operací. Při novém Migrator work nezahájit další orphan delete. Již zahájenou logickou DB operaci bezpečně dokončit/verifikovat; nepřerušovat executor write.
+Preserve existing Migrator priorities. Worker will be the technical executor of both modules' history operations, not a generic executor of every database read or all future EHM functions. Orphanic scan remains outside Worker. Shared Worker processes Orphanic Deletion only when Migrator does not block; check gate on admission and immediately before destructive operation. On new Migrator work, do not start another orphan delete. Safely complete/verify an already-started logical DB operation; do not interrupt executor write.
 
-Předchozí plán RAM fronty pro Orphanic je výchozí návrh (bez durable replay po restartu). Samostatný modul drží explicitní seznam uživatelem schválených IDs a identitu backendu; nepřepisovat Migrator Journal. Přesná implementace job interface, stavů, pozastavení batch při blokaci, audit persistence a recovery ještě vyžaduje souhlas. Neprovádět automatický restart částečně dokončeného destruktivního batch.
+Previous Orphanic RAM queue plan is the starting proposal (without durable replay after restart). Separate module holds explicit user-approved ID list and backend identity; do not rewrite Migrator Journal. Exact job interface, states, pausing batch when blocked, audit persistence and recovery still require approval. Do not automatically restart a partially completed destructive batch.
 
-Doporučené pořadí kroků pro 0.9.x (konkrétní čísla buildů a změny schválit předem):
+Recommended sequence for 0.9.x (approve specific build numbers and changes beforehand):
 
-1. **Návrh backend contractu a audit safety:** backend-neutral exact whole-history deletion pro jedno ID, prověřit Flux predicate, start/stop, budoucí timestampy, count/delete scope, capabilities a oprávnění. Zachovat ownership metadata a nedotčené entity. Žádný wildcard, prefix delete, prázdný predicate či delete bucket. Orphanic nesmí sestavovat Flux.
-2. **Společný Worker a admission:** explicitní snapshot checked IDs, ověřená storage identity, stale selection a gate, jediný queued/active Orphanic batch. Použít stávající warning před Submit bez dalšího Confirm/Cancel Delete (dřívější dohoda). Terminální UI uvádí queued, ne hotovo. Původní Migrator pořadí a chování beze změny. Bez destruktivní akce, dokud není bezpečnostní návrh schválen.
-3. **Per-entity deletion:** před každým ID znovu zjistit skutečný fyzický stav, Registry včetně disabled, State Machine, Ignore List, storage identity, backend capability/write a Migrator gate. Skutečné aktuální ID nesmí být orphan podle pouhé zastaralé cache. Vlastní exact delete a následný count verify zero. Znovu vyhodnotit Migrator prioritu mezi jednotlivými entitami. Neslibovat transakční atomicitu s HA registry.
-4. **Výsledky, progress a rescan:** jednotlivé outcomes a souhrn, shared TraceLog i HA log při chybách. Předběžné outcomes DELETED (verified zero), NO_HISTORY, SKIPPED, FAILED, NOT_PROCESSED; entity-specific error pokračovat, systemic failure bezpečně zastavit; žádné automatické retry destruktivní akce. Po ukončení batch i partial failure požádat o final full scan stejnou samostatnou read-only cestou jako dnes; pokud gate blokuje, nespouštět scan za cenu obcházení gate (detail deferred/rescan feedback dopracovat). Repair vychází z platného výsledku scanu, ne z pouhého delete response. Reload/hard crash může zabránit rescan; nový explicitní scan před další deletion.
-5. **Regrese a release hardening:** automatické testy, nativní HA integration compatibility, disposable test bucket a doložený runtime. Teprve poté public release.
+1. **Backend contract design and safety audit:** backend-neutral exact whole-history deletion for one ID, review Flux predicate, start/stop, future timestamps, count/delete scope, capabilities and permissions. Preserve ownership metadata and unaffected entities. No wildcard, prefix delete, empty predicate or bucket delete. Orphanic must not construct Flux.
+2. **Shared Worker and admission:** explicit snapshot of checked IDs, verified storage identity, stale selection and gate, only one queued/active Orphanic batch. Use existing warning before Submit without another Confirm/Cancel Delete (earlier agreement). Terminal UI says queued, not completed. Original Migrator order and behavior unchanged. No destructive action until safety design is approved.
+3. **Per-entity deletion:** before each ID reassess actual physical state, Registry including disabled, State Machine, Ignore List, storage identity, backend capability/write and Migrator gate. A current actual ID must not be classified as orphan merely from stale cache. Exact delete and subsequent count verify zero. Reevaluate Migrator priority between entities. Do not promise transactional atomicity with HA registry.
+4. **Results, progress and rescan:** individual outcomes and summary, shared TraceLog and HA log for errors. Preliminary outcomes DELETED (verified zero), NO_HISTORY, SKIPPED, FAILED, NOT_PROCESSED; continue on entity-specific error, safely stop on systemic failure; no automatic retry of destructive action. After batch completion or partial failure, request final full scan through the same independent read-only path as today; if gate blocks, do not bypass gate to scan (work out deferred/rescan feedback details). Repair is based on valid scan result, not mere delete response. Reload/hard crash may prevent rescan; new explicit scan before next deletion.
+5. **Regressions and release hardening:** automated tests, native HA integration compatibility, disposable test bucket and demonstrated runtime. Only then public release.
 
-Otevřené otázky před prvním destruktivním buildem:
-- Přesný contract `delete_all_history(entity_id)` a jeho bezpečný rozsah. Ověřit, že count zahrnuje totéž co DELETE a následný verify.
-- Přesné chování batch při nové Migrator blokaci a cache invalidaci: zda pause nebo označit zbývající NOT_PROCESSED; žádné nebezpečné automatické resume. Oddělit approved snapshot od RAM scan results.
-- Co při změně record count od schválení, zvlášť pokud přibyly záznamy. Cached count je pouze informační; policy pro rozsah souhlasu ještě neodsouhlasena.
-- Zda a jak uchovat výsledky batch, přesná diagnostika Delete status / progress a semantika queued/running/blocked/failed. Dříve navržena RAM queue, ne nový persistentní Journal; případná změna jen explicitně.
-- Serializace history writes a metadata writes mimo Worker; revalidate co nejblíže DELETE; bezpečné ukončení/reload a klasifikace systemic/local errors. Nezměnit Migrator algoritmus pouze kvůli Orphanicu.
-- Terminální Migrator Keep/Ignore versus pozdější explicitní Orphanic Delete: nepředpokládat automaticky nové oprávnění k mazání, vyjasnit očekávanou semantiku před release.
+Open questions before first destructive build:
+- Exact contract of `delete_all_history(entity_id)` and its safe scope. Verify count covers the same data as DELETE and subsequent verify.
+- Exact batch behavior on new Migrator blocking and cache invalidation: pause or mark remaining NOT_PROCESSED; no unsafe automatic resume. Separate approved snapshot from RAM scan results.
+- What to do when record count changes after approval, especially when records are added. Cached count is informational only; consent-scope policy not yet approved.
+- Whether and how to retain batch results, exact Delete status / progress diagnostics and queued/running/blocked/failed semantics. Earlier proposal was RAM queue, not a new persistent Journal; any change only explicitly.
+- Serialization of history writes and metadata writes outside Worker; revalidate as close to DELETE as possible; safe shutdown/reload and classification of systemic/local errors. Do not change Migrator algorithm solely for Orphanic.
+- Terminal Migrator Keep/Ignore versus later explicit Orphanic Delete: do not automatically assume new deletion permission; clarify expected semantics before release.
 
-### 6.2 Bezpečnostní a testovací kritéria 0.9.x → 1.0.0
+### 6.2 Safety and test criteria 0.9.x → 1.0.0
 
-- Testovat výhradně v odděleném disposable bucketu při prvních destruktivních operacích. Ověřit exact entity ID, podobné prefixy, stejné object ID v jiné doméně, více fields/measurements/tags, prázdný/malformed ID, internal Ledger a jiný bucket beze změny.
-- Recheck před každým Delete: obnovena/nově vytvořena entita, disabled Registry entry, State Machine-only ID, nová migrace, nevyřešená Repair, změna backendu, Ignore List a stale selection. Orphanic se nikdy nesmí dostat před blokující Migrator work.
-- Ověřit explicitní Select All s deselection, žádný druhý batch, změněné counts, žádná data, local/systemic failure, permission/network failure, partial delete, verify nonzero, reload/cancellation, crash recovery bez auto-replay.
-- Ověřit final rescan po úspěchu/partial failure a při blokaci či chybě; nevydávat zastaralé findings za ověřené. Log a progress musí přesně odlišovat queued, running a skutečný výsledek.
-- Regrese všech Migrator flows a Restoration (zejména explicitně schválené deletion, rename po restore, data po restore), Ignore List, cache invalidation, gate, identity entit/devices a storage kompatibilita.
-- Před 1.0.0 dokončit README, install/upgrade/safety, podporované HA verze, test register a známá omezení; audit tajných údajů, závislostí, licencí a packaging/HACS metadata. HACS publikaci neprohlašovat za hotovou bez skutečného ověření. Release/merge/tag jen po výslovném schválení uživatele. Požadavek na public release není souhlas s jeho vytvořením nyní.
+- Test only in a separate disposable bucket for initial destructive operations. Verify exact entity ID, similar prefixes, same object ID in another domain, multiple fields/measurements/tags, empty/malformed ID, internal Ledger and other bucket unchanged.
+- Recheck before each Delete: restored/newly created entity, disabled Registry entry, State Machine-only ID, new migration, unresolved Repair, backend change, Ignore List and stale selection. Orphanic must never precede blocking Migrator work.
+- Verify explicit Select All with deselection, no second batch, changed counts, no data, local/systemic failure, permission/network failure, partial delete, verify nonzero, reload/cancellation, crash recovery without auto-replay.
+- Verify final rescan after success/partial failure and when blocked or failed; do not present stale findings as verified. Log and progress must accurately distinguish queued, running and actual outcome.
+- Regression of all Migrator flows and Restoration (especially explicitly approved deletion, rename after restore, data after restore), Ignore List, cache invalidation, gate, entity/device identities and storage compatibility.
+- Before 1.0.0 complete README, install/upgrade/safety, supported HA versions, test register and known limitations; audit secrets, dependencies, licenses and packaging/HACS metadata. Do not claim HACS publication complete without actual verification. Release/merge/tag only after explicit user approval. Request for a public release is not approval to create it now.
 
-## 7. Budoucí feature 2.0.0 — Reference Inspector
+## 7. Future feature 2.0.0 — Reference Inspector
 
-Záměr: při změně Entity ID zjistit, zda se nerozbily automatizace nebo jiné konfigurační reference, a pomoci s jejich opravou. Třetí samostatný Device vedle Migratoru a Orphanicu, vlastní diagnostics, Repairs a options. Sdílet lifecycle fakta (stabilní Registry ID a historie aliasů), TraceLog a vhodné společné utility přes jasné rozhraní. Nezavádět preventivně třetí Device ani jeho infrastrukturu v 0.9.x.
+Goal: when Entity ID changes, determine whether automations or other configuration references broke and help repair them. Third independent Device alongside Migrator and Orphanic, own diagnostics, Repairs and options. Share lifecycle facts (stable Registry ID and alias history), TraceLog and suitable shared utilities through a clear interface. Do not proactively introduce a third Device or its infrastructure in 0.9.x.
 
-Předběžný rozsah, nikoli slíbená úplná podpora všech zdrojů: Automations, Scripts, Scenes, Helpers, Dashboards a staticky rozpoznatelné Jinja references. Rozlišit skutečně neplatný odkaz od disabled/unavailable entity, dynamické šablony, reuse starého Entity ID jinou registry identity, chain rename a restore. Historie rename dává kandidáta na opravu, není sama důkazem bezpečné náhrady.
+Preliminary scope, not promised full support for all sources: Automations, Scripts, Scenes, Helpers, Dashboards and statically identifiable Jinja references. Distinguish actually invalid reference from disabled/unavailable entity, dynamic templates, reuse of old Entity ID by a different registry identity, chain rename and restore. Rename history provides a repair candidate, not itself proof of a safe replacement.
 
-Základní workflow: read-only discovery → report/Repair s old ID, navrženým current ID a konkrétními dotčenými objekty → explicitní schválení změny uživatelem → ověřit aktuální konfiguraci, použít podporovaný HA mechanismus a zkontrolovat výsledek. Automaticky nepřepisovat YAML, .storage ani dynamické templates. Konkrétní API, způsob sledování změn, podpora YAML vs UI konfigurace, reload a rollback budou předmětem návrhu 2.0.0. Nelze garantovat detekci všech dynamicky sestavovaných referencí.
+Basic workflow: read-only discovery → report/Repair with old ID, proposed current ID and specific affected objects → explicit user approval → verify current configuration, use supported HA mechanism and check result. Do not automatically rewrite YAML, .storage or dynamic templates. Specific API, change tracking, support for YAML vs UI configuration, reload and rollback will be part of 2.0.0 design. Detection of all dynamically assembled references cannot be guaranteed.
 
-Architektonická podmínka 0.9.x: oddělené moduly, sdílené read-only lifecycle rozhraní tam, kde bude skutečně potřeba, žádný předpoklad, že všechny EHM operace jsou history jobs. Inspector nebude důvodem měnit stávající Migrator/Orphanic bezpečnostní pravidla ani odkládat 1.0.0.
+Architectural requirement for 0.9.x: separate modules, shared read-only lifecycle interface where actually needed, no assumption that all EHM operations are history jobs. Inspector will not be a reason to change existing Migrator/Orphanic safety rules or postpone 1.0.0.
 
-## 8. Před zahájením dalšího buildu
+## 8. Before starting the next build
 
-Otevřít tento dokument, ověřit aktuální HEAD, přečíst příslušný zdrojový kód, potvrdit konkrétní design a schválit build. Nepřebírat neplatné návrhy ze starého checkpointu: **global gate, scan mimo Worker, cache pouze RAM, žádný per-ID protected set nyní**. Dokumentace dalších návrhů není autorizace k implementaci. Dalším krokem je diskuse návrhu Orphanic Deletion / shared Worker pro 0.9.0.
+Open this document, verify current HEAD, read relevant source code, confirm specific design and approve build. Do not carry forward obsolete proposals from old checkpoint: **global gate, scan outside Worker, RAM-only cache, no per-ID protected set now**. Documentation of further proposals is not authorization to implement. Next step is discussion of Orphanic Deletion / shared Worker design for 0.9.0.

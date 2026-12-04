@@ -1,187 +1,187 @@
-# Entity History Migrator — checkpoint: revize vlastnictví historie před 0.9.x
+# Entity History Migrator — checkpoint: history ownership revision before 0.9.x
 
-**Datum:** 2026-12-04  
-**Výchozí verze:** 0.8.18 (feature branch, testovací build)  
+**Date:** 2026-12-04  
+**Baseline version:** 0.8.18 (feature branch, test build)  
 **Repository:** Combinatix/entity-history-migrator  
 **Branch:** feature/orphanic-0.8.0  
 **Issue:** [#2 — Migrator: detect historical data belonging to another registry identity on Entity ID reuse](https://github.com/Combinatix/entity-history-migrator/issues/2)
 
-Tento checkpoint je aktuální výchozí bod pro pokračování vývoje. Nahrazuje roadmapu a plánovací části [předchozího checkpointu](Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md); jeho popis implementované verze, historické testy a ostatní schválené zásady zůstávají platné, pokud nejsou níže výslovně změněny. Původní návrh Orphanic Deletion se přesouvá do 0.10.x a bude znovu posouzen po revizi Ledgeru. Uložení checkpointu není autorizací ke změně kódu ani k buildu.
+This checkpoint is the current starting point for continued development. It supersedes the roadmap and planning sections of the [previous checkpoint](Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md); its description of the implemented version, historical tests and other approved principles remain valid unless explicitly changed below. The original Orphanic Deletion proposal moves to 0.10.x and will be reassessed after the Ledger revision. Saving this checkpoint does not authorize a code change or build.
 
-## 1. Výchozí stav a důkazy
+## 1. Baseline state and evidence
 
-| Položka | Hodnota |
+| Item | Value |
 |---|---|
-| Zdrojový build 0.8.18 | e90ef856864a67016b0f51d89583c319cff709e9 |
-| Poslední dokumentační HEAD před tímto checkpointem | 8809036e4dc8cda8b92b024619ff202c98f88c2c |
-| Tree před tímto checkpointem | e7ccc3c067560dcff25d298e68620c0a06dbb5a4 |
-| Poslední doložená verze main | 0.7.13 |
-| CI zdrojového buildu | [47330081970](https://github.com/Combinatix/entity-history-migrator/actions/runs/47330081970), validate a native-ha-compatibility PASS |
-| Runtime | 0.8.17: uživatel potvrdil Restoration a navigaci; 0.8.18: funkční General settings; nově hlášen problém Issue #2 |
+| Source build 0.8.18 | e90ef856864a67016b0f51d89583c319cff709e9 |
+| Last documentation HEAD before this checkpoint | 8809036e4dc8cda8b92b024619ff202c98f88c2c |
+| Tree before this checkpoint | e7ccc3c067560dcff25d298e68620c0a06dbb5a4 |
+| Last evidenced main version | 0.7.13 |
+| Source build CI | [47330081970](https://github.com/Combinatix/entity-history-migrator/actions/runs/47330081970), validate and native-ha-compatibility PASS |
+| Runtime | 0.8.17: user confirmed Restoration and navigation; 0.8.18: working General settings; newly reported Issue #2 problem |
 
-- [Test Register](../../TESTS.md), [CHANGELOG](../../CHANGELOG.md), [zdrojový build](https://github.com/Combinatix/entity-history-migrator/commit/e90ef856864a67016b0f51d89583c319cff709e9).
-- Při vytváření tohoto dokumentu byl ověřen HEAD feature branch a manifest 0.8.18. Údaje o minulých testech a main jsou převzaty z předchozího checkpointu, nikoli nově opakovaný runtime test.
-- Bez změn Pythonu, manifestu, překladů, storage, databáze či release. Žádný merge do main.
+- [Test Register](../../TESTS.md), [CHANGELOG](../../CHANGELOG.md), [source build](https://github.com/Combinatix/entity-history-migrator/commit/e90ef856864a67016b0f51d89583c319cff709e9).
+- Feature branch HEAD and manifest 0.8.18 were verified when creating this document. Information on past tests and main comes from the previous checkpoint, not a newly repeated runtime test.
+- No changes to Python, manifest, translations, storage, database or release. No merge to main.
 
-## 2. Issue #2: proč potřebujeme revizi
+## 2. Issue #2: why a revision is needed
 
-Uživatel smazal counter.aaaa3, v Deletion Repair zvolil Keep history, vytvořil novou entitu counter.aaa a přejmenoval ji na counter.aaaa3. Očekává odlišné registry_entry_id. Conflict Repair nevznikla. Grafana může zobrazovat dřívější a novou historii jako jedinou sérii bez upozornění.
+The user deleted counter.aaaa3, chose Keep history in Deletion Repair, created a new entity counter.aaa and renamed it to counter.aaaa3. The user expects a different registry_entry_id. No Conflict Repair appeared. Grafana can display earlier and new history as a single series without warning.
 
-Ověřený stav kódu v 0.8.18:
-- worker.py::_run_analysis kontroluje neznámou historii cílového ID uvnitř uzavřených intervalů analyzované registry identity; neprohledává všechny ostatní relevantní cílové intervaly. Při nulovém zdroji může vzniknout no_source, pokud v kontrolovaných oknech není konflikt.
-- Timeline obsahuje rename/delete/restore, nikoli obecný create lifecycle event. Obsluha create v __init__.py aktualizuje registry identity cache, zaznamenává případné restore a řeší starou Deletion Repair, ale nezakládá běžnou analýzu nové entity.
-- Journal je svázán s latest_rename_revision, včetně claim, approval, current entries a reconciliation. Nestačí přidat jediný nový dotaz do Workeru.
-- Ledger je append-only evidence v InfluxDB. list_ledger_entries(registry_entry_id) čte jednu identitu. latest_segment_states vybírá stav přesného intervalu start/stop; archive je audit mimo tracked history, deleted_removed chrání proti oživení intervalu. ensure_ledger doplňuje baseline/observed a rekonstruuje dříve dokončené operace. Deletion používá aktuální fyzické umístění tracked intervalů dané identity.
-- Ledger metadata dnes mohou zapisovat Worker, setup/registry deletion a příprava deletion plánu z Repairs. Nejde o jediného zapisovatele.
-- Worker Merge zná conflict-only window s nulovým zdrojem, ale dnešní write plan a replay předpokládají původní model. Nelze bez auditu přidat syntetická okna a považovat operaci za bezpečnou.
-- InfluxDB copy zachovává timestamp a mění domain/entity_id; delete vybírá fyzické ID a časový rozsah. Záznamy nemají nativní registry_entry_id tag od EHM. Počet field records není počet HA state measurements.
-- Orphanic srovnává fyzická IDs s Registry (i disabled) a State Machine a ignoruje vlastnictví. Aktivní ID není orphan, i když obsahuje cizí historii. Toto není chyba Orphanicu.
+Verified code state in 0.8.18:
+- worker.py::_run_analysis checks unknown target ID history within closed intervals of the analyzed registry identity; it does not search all other relevant target intervals. A zero source can produce no_source if no conflict exists in the checked windows.
+- Timeline contains rename/delete/restore, not a general create lifecycle event. Create handling in __init__.py updates registry identity cache, records possible restore and resolves the old Deletion Repair, but does not initiate ordinary analysis of a new entity.
+- Journal is tied to latest_rename_revision, including claim, approval, current entries and reconciliation. Adding a single new query to Worker is insufficient.
+- Ledger is an append-only record in InfluxDB. list_ledger_entries(registry_entry_id) reads one identity. latest_segment_states selects the state of an exact start/stop interval; archive is audit outside tracked history, deleted_removed protects against revival of an interval. ensure_ledger adds baseline/observed and reconstructs previously completed operations. Deletion uses current physical locations of that identity's tracked intervals.
+- Worker, setup/registry deletion and deletion-plan preparation in Repairs can currently write Ledger metadata. There is no single writer.
+- Worker Merge supports conflict-only windows with zero source, but current write plan and replay assume the original model. Synthetic windows cannot be added and assumed safe without an audit.
+- InfluxDB copy preserves timestamp and changes domain/entity_id; delete selects physical ID and time range. Records have no native registry_entry_id tag from EHM. Field-record count is not HA state measurement count.
+- Orphanic compares physical IDs against Registry (including disabled) and State Machine and ignores ownership. An active ID is not an orphan even if it contains foreign history. This is not an Orphanic bug.
 
-**Limit důkazu:** reprodukční scénář je hlášen uživatelem; přesná registry IDs, timestampy, skutečné počty, Journal/Timeline/TraceLog a DB obsah pro tento případ dosud nebyly ověřeny. Příčina konkrétního testu je hypotéza podporovaná kódem; výše popsaná mezera algoritmu je ověřena zdrojovým kódem. Nepřipisovat historickým dohodám neověřenou formulaci, že Keep nebo Ignore opravňuje budoucí jinou entitu k převzetí historie.
+**Evidence limitation:** the reproduction scenario is user-reported; exact registry IDs, timestamps, actual counts, Journal/Timeline/TraceLog and DB contents for this case have not yet been verified. The cause of the particular test is a hypothesis supported by code; the algorithmic gap described above is verified in source code. Do not attribute an unverified claim to historical agreements that Keep or Ignore authorizes a different future entity to take ownership of history.
 
-## 3. Schválený směr 0.9.x
+## 3. Approved 0.9.x direction
 
-### 3.1 Jedno nadřazené pravidlo
+### 3.1 One overarching rule
 
-Při Create, Rename i Restore posoudit relevantní existující historii, zejména všechna data pod cílovým fyzickým Entity ID před začátkem jeho aktuálního vlastnického intervalu. Rozsah detekce není omezen na časová okna zdrojové migrace.
+On Create, Rename and Restore, evaluate relevant existing history, especially all data under the target physical Entity ID before the beginning of its current ownership interval. Detection scope is not limited to source migration time windows.
 
-| Stav historie | Výsledek |
+| History state | Result |
 |---|---|
-| Prokazatelně stejný registry_entry_id | Automatická migrace/sloučení vlastní historie, pouze je-li bezpečné |
-| Prokazatelně jiný registry_entry_id | Conflict Repair |
-| Neznámé nebo nejednoznačné vlastnictví | Conflict Repair; nesmí se automaticky přijmout jako vlastní |
-| Žádná cílová historie | Běžná automatická migrace vlastní historie, případně no_source |
+| Demonstrably same registry_entry_id | Automatic migration/merge of own history, only when safe |
+| Demonstrably different registry_entry_id | Conflict Repair |
+| Unknown or ambiguous ownership | Conflict Repair; must not be automatically accepted as own |
+| No target history | Ordinary automatic migration of own history, or no_source |
 
-Neznámá či cizí historie nesmí být bez upozornění automaticky sloučena s vlastní historií. Platí i pro časově nepřekrývající se data: Grafana používá fyzické ID, nikoli stabilní Registry ID. Konflikt není podmíněn počtem zdrojových záznamů. Skutečný časový překryv je další bezpečnostní problém, protože zápis stejného bodu může přepsat hodnoty. Ani shoda identity není oprávnění k přepsání existujících dat.
+Unknown or foreign history must not be automatically merged with own history without warning. This also applies to temporally non-overlapping data: Grafana uses physical ID, not stable Registry ID. A conflict does not depend on source record count. Actual temporal overlap is an additional safety problem because writing the same point may overwrite values. Even matching identity does not authorize overwriting existing data.
 
-### 3.2 Základní pravidla vlastnictví
+### 3.2 Fundamental ownership rules
 
-1. Stabilní registry_entry_id je identita entity; Entity ID je časově platný alias. Nepřenášet vlastnictví pouhou shodou aliasu.
-2. Timeline zaznamenává neměnná lifecycle fakta; Rename uzavírá starý a otevírá nový interval, Delete uzavírá interval, Restore stejné identity otevírá nový. Mezera mezi Delete a Restore není vlastněná jen proto, že ID bylo obnoveno.
-3. Používat přesné polootevřené intervaly [start, stop), UTC; u otevřeného intervalu vymezit bezpečný konec při operaci. Rozlišovat logical alias/interval, fyzické umístění dat a aktuálního vlastníka. Historie může být přenesena pod jiný alias bez změny timestampů.
-4. Ledger je autoritativní evidence prokazatelného vlastnictví a fyzické lokace. Jeden historický záznam nesmí mít dva vlastníky. Konfliktní tvrzení v Ledgeru nejsou důkaz vlastnictví; vyžadují konzervativní vyhodnocení.
-5. Keep history zachová historii původní entity; neznamená souhlas s převodem na budoucí identitu. Dříve provedené nebo schválené operace respektovat v jejich konkrétním rozsahu, nikoli z nich odvozovat globální výjimku.
-6. Restore stejné identity nesmí automaticky oživit dříve odstraněné nebo převedené vlastnictví. Zachovat pravidlo 0.8.17: unapproved Deletion Repair se uzavírá při přesném Delete–Restore páru; již přijaté queued/review/failed a přerušené Ledger decisions zůstávají respektovány; nikdy nemažou post-delete/post-restore data.
-7. Automatické operace se omezují na prokázanou vlastní historii. Destruktivní akce pouze v uživatelem schváleném a znovu ověřeném rozsahu. Pokud vlastnictví nelze bezpečně oddělit, neprovádět destruktivní operaci.
-8. Nezapisovat na základě zastaralého plánu; ověřovat identity, aktuální revision, storage identity, scope, capability, counts a riziko kolize před zápisem, copy verify před source delete, následná verifikace a trvalý recovery stav. Samotné počty nedokazují úplnou shodu obsahu ani absenci kolize.
-9. Migrator nemůže zaručit, že HA InfluxDB integrace mezitím nezapíše nové stavy pod znovu použité ID. Cílem je odhalit konflikt, nezvětšit ho automatickou migrací a bezpečně jej řešit, nikoli garantovat atomickou kontrolu všech externích zápisů.
+1. Stable registry_entry_id is the entity identity; Entity ID is a time-valid alias. Do not transfer ownership merely through an alias match.
+2. Timeline records immutable lifecycle facts; Rename closes the old and opens the new interval, Delete closes the interval, Restore of the same identity opens a new one. The gap between Delete and Restore is not owned merely because the ID was restored.
+3. Use exact half-open intervals [start, stop), UTC; for an open interval define a safe end during operation. Distinguish logical alias/interval, physical data location and current owner. History can be moved under another alias without changing timestamps.
+4. Ledger is authoritative evidence of proven ownership and physical location. One historical record must not have two owners. Conflicting Ledger claims do not prove ownership; they require conservative evaluation.
+5. Keep history retains the original entity's history; it does not mean consent to transfer to a future identity. Respect earlier completed or approved operations within their specific scope rather than deriving a global exception from them.
+6. Restore of the same identity must not automatically revive previously removed or transferred ownership. Preserve the 0.8.17 rule: unapproved Deletion Repair closes on an exact Delete–Restore pair; already admitted queued/review/failed and interrupted Ledger decisions remain respected; they never delete post-delete/post-restore data.
+7. Automatic operations are limited to proven own history. Destructive actions only within user-approved and revalidated scope. If ownership cannot be safely separated, do not perform a destructive operation.
+8. Do not write based on a stale plan; verify identities, current revision, storage identity, scope, capability, counts and collision risk before writing, copy verify before source delete, subsequent verification and durable recovery state. Counts alone do not prove full content equality or absence of collisions.
+9. Migrator cannot guarantee that HA InfluxDB integration will not meanwhile write new states under a reused ID. The goal is to detect the conflict, not enlarge it through automatic migration, and resolve it safely, not guarantee atomic control of all external writes.
 
-### 3.3 Ledger: schválená architektura
+### 3.3 Ledger: approved architecture
 
-Ledger zůstane výhradně v příslušné historické databázi, bez druhé persistentní kopie v HA. Volitelná cache v RAM smí být pouze odvozená, invalidovatelná, scoped ke storage identity. Timeline a Journal zůstávají v HA .storage. Ledger je pasivní evidence, ne agent, vlastní vlákno či scheduler.
+Ledger will remain exclusively in the corresponding history database, without a second persistent copy in HA. An optional RAM cache must be derived, invalidatable and scoped to storage identity. Timeline and Journal remain in HA .storage. Ledger is a passive record, not an agent, separate thread or scheduler.
 
-EHM eviduje vlastnictví při lifecycle události a změně fyzického umístění/vlastníka, nikoli jako nový atribut každého měření. Nativní HA InfluxDB integrace zapisuje měření; nebudeme vyžadovat její patch, helper pro každý senzor nebo registry_entry_id tag na každém bodu. Velikost metadata má růst zejména s počtem událostí/segmentů/operací, nikoli počtem vzorků.
+EHM records ownership at lifecycle events and changes of physical location/owner, not as a new attribute of every measurement. Native HA InfluxDB integration writes measurements; do not require its patch, a helper for every sensor or a registry_entry_id tag on each point. Metadata size should grow primarily with the number of events/segments/operations, not samples.
 
-Konceptuální pohled (nejde o hotové schema):
-- storage identity (kontext databáze), registry_entry_id, logical_entity_id, physical_entity_id, start, stop (otevřený nebo uzavřený interval dle designu), stav vlastnictví a operace, event/operation ID a audit čas.
-- Dotazy podle registry identity i podle fyzického Entity ID napříč identitami. Reálné historické záznamy v rozsahu, který není důvěryhodně přiřazen, jsou unknown. Nedokládat vlastnictví pouhým vytvořením metadata řádku.
-- Oddělit audit minulých faktů, aktuální pohled na vlastníka a umístění, explicitní převody a odstranění. Zajistit jednoznačnou idempotentní rekonciliaci a nemožnost oživit staré ownership claims. Přesná reprezentace dělení intervalů, převodu/archivu, tombstones a open intervals dosud není schválena.
-- Ledger musí být dostupný a spolehlivě ověřený před history mutation. Neznámý/legacy/missing Ledger není důvod k automatickému přijetí historie. Starší metadata a Timeline zachovat jako důkazy, jejich skutečný rozsah auditovat; žádný automatický výmaz či plošné přepsání historie.
+Conceptual view (not a completed schema):
+- storage identity (database context), registry_entry_id, logical_entity_id, physical_entity_id, start, stop (open or closed interval depending on design), ownership and operation state, event/operation ID and audit time.
+- Queries by registry identity and physical Entity ID across identities. Actual historical records in a scope that is not reliably assigned are unknown. Do not prove ownership merely by creating a metadata row.
+- Separate audit of past facts, current view of owner and location, explicit transfers and removals. Ensure unambiguous idempotent reconciliation and prevent revival of old ownership claims. Exact representation of interval splitting, transfer/archive, tombstones and open intervals is not yet approved.
+- Ledger must be available and reliably verified before history mutation. Unknown/legacy/missing Ledger is not a reason to automatically accept history. Preserve older metadata and Timeline as evidence, audit their actual scope; no automatic deletion or blanket rewriting of history.
 
-### 3.4 Worker: jediný zapisovatel do Ledgeru
+### 3.4 Worker: sole Ledger writer
 
-| Komponenta | Odpovědnost |
+| Component | Responsibility |
 |---|---|
-| Timeline | Lifecycle fakta (HA .storage) |
-| Journal | Durable požadavky, rozhodnutí, stav a recovery (HA .storage) |
-| Worker | Analýzy, history mutations a všechny Ledger writes |
-| Ledger | Autoritativní evidence vlastnictví a fyzického umístění v databázi |
-| Repairs | Read-only podklady, explicitní rozhodnutí → Journal |
-| Backends | DB-neutral contract; všechny konkrétní Flux queries uvnitř backendu |
+| Timeline | Lifecycle facts (HA .storage) |
+| Journal | Durable requests, decisions, state and recovery (HA .storage) |
+| Worker | Analyses, history mutations and all Ledger writes |
+| Ledger | Authoritative evidence of ownership and physical location in the database |
+| Repairs | Read-only supporting information, explicit decisions → Journal |
+| Backends | DB-neutral contract; all concrete Flux queries inside backend |
 
-Setup/reconciliation a registry handlers mají předávat potřebu změny Workeru místo přímého metadata write; Repairs smí číst Ledger, nesmí jej při sestavování plánu měnit. Zachovat sekvenční executor a lifetime lock napříč reloady, čekání na in-flight write při cancellation, explicitní approval a recovery. Přesný způsob durable evidence Create/Restore a metadata work, ordering a dependency gate, retry a nové journal schema nejprve navrhnout. Nezaměnit jediného zapisovatele EHM za ochranu před všemi externími zapisovateli do DB.
+Setup/reconciliation and registry handlers should pass the need for changes to Worker instead of directly writing metadata; Repairs may read Ledger but must not change it during plan construction. Preserve sequential executor and lifetime lock across reloads, waiting for in-flight writes on cancellation, explicit approval and recovery. First design the exact durable evidence of Create/Restore and metadata work, ordering and dependency gate, retry and new journal schema. Do not confuse EHM's sole writer with protection against all external database writers.
 
-### 3.5 Conflict Repair — společný workflow
+### 3.5 Conflict Repair — shared workflow
 
-Preferovaný směr: rozšířit existující HistoryConflictRepairFlow, nikoli zavádět paralelní sadu dialogů nebo nový modul. Text **Historical data exists** je návrh vhodného titulku/zprávy, nikoli definitivně schválený překlad či issue ID. Zobrazit vlastní/foreign/unknown historii, scope a časové rozsahy, counts (measurements vs records), jednotky a vysvětlení, jestli je současně potřebná zdrojová migrace. Create může mít pouze target history.
+Preferred direction: extend existing HistoryConflictRepairFlow rather than introduce a parallel set of dialogs or new module. **Historical data exists** is a proposed suitable title/message, not a final approved translation or issue ID. Display own/foreign/unknown history, scope and time ranges, counts (measurements vs records), units and explanation of whether source migration is also required. Create may have only target history.
 
-| Akce | Semantika / otevřené podmínky |
+| Action | Semantics / open conditions |
 |---|---|
-| Merge | Explicitní přijetí konfliktní historie, pokud je bezpečné; teprve rozhodnout, kdy nabídnout. Prověřit kompatibilitu veličin/jednotek, skutečný časový překryv a kolize bodů, převod vlastnictví a recovery. Předběžný konzervativní návrh: nepovolit časový překryv. |
-| Delete | Odstranit pouze výslovně schválenou foreign/unknown část, pak případně migrovat vlastní historii. Chrání vlastní/live data a původní Ledger claims aktualizuje korektně. |
-| Rename historical data | Archivovat konfliktní rozsah na volné ID, copy verify před odstraněním. Auditovat původ, nový fyzický alias a následnou obnovu původního vlastníka; přesná vlastnická semantika archivu ještě otevřená. |
-| Ignore | Nemění data ani vlastnictví. Předběžný návrh: vztahovat rozhodnutí jen na konkrétní posouzený konflikt; při nové změně identity/ID znovu analyzovat. Trvání schválení, recheck, gate a případný zákaz Ignore dosud neodsouhlasen. |
-| Keep history | Samostatná Deletion Repair, zachová původní historii, nikoliv souhlas s Merge. |
+| Merge | Explicit acceptance of conflicting history if safe; decide when to offer it. Review physical quantity/unit compatibility, actual temporal overlap and point collisions, ownership transfer and recovery. Preliminary conservative proposal: disallow temporal overlap. |
+| Delete | Remove only explicitly approved foreign/unknown portion, then migrate own history if needed. Protect own/live data and correctly update original Ledger claims. |
+| Rename historical data | Archive conflicting scope under an unused ID, copy verify before removal. Audit origin, new physical alias and subsequent restoration of original owner; exact archive ownership semantics remain open. |
+| Ignore | Changes neither data nor ownership. Preliminary proposal: apply decision only to the specific evaluated conflict; analyze again on a new identity/ID change. Approval duration, recheck, gate and possible prohibition of Ignore not yet agreed. |
+| Keep history | Separate Deletion Repair, retains original history, not consent to Merge. |
 
-Uživatel explicitně schválil jednoduché rozhodovací pravidlo shodné/jiné/neznámé identity, DB-only Ledger a jediného zapisovatele Worker. Detailní pravidla nabídky Merge, Ignore a převodu/archivu nejsou definitivně dohodnuta. Žádný automatický destructive repair.
+The user explicitly approved the simple same/different/unknown identity decision rule, DB-only Ledger and sole Worker writer. Detailed rules for offering Merge, Ignore and transfer/archive are not finally agreed. No automatic destructive repair.
 
-## 4. Dopad na kód a návrh etap 0.9.x
+## 4. Code impact and proposed 0.9.x stages
 
-| Místo | Předpokládaná změna, dosud neimplementováno |
+| Location | Expected change, not yet implemented |
 |---|---|
-| __init__.py + migrator/timeline.py | Create a Restore jako relevantní lifecycle/revision události; startup reconciliation a missed events; durable evidence, dedup a cache identity; žádné přímé Ledger writes. |
-| migrator/ownership.py | Určit relevantní vlastní, cizí a neznámé intervaly napříč identitami a fyzickými IDs, respektovat mezery, přenesená data, nejednoznačné legacy důkazy. |
-| migrator/journal.py | Revize job lifecycle nad rámec latest_rename_revision; identity, event/revision, approved snapshot, supersession, retries, recoverable writes, storage compatibility. |
-| migrator/ledger.py | Globální lookup/reconciliation, vlastnictví bez double claims, transfer/delete/archive, neměnné audit řádky, legacy replay bez oživení zaniklých claims. Read-only plánování pro UI. |
-| backends/base.py, influxdb_flux.py | Backend-neutral lookup fyzických intervalů a claims, exact predicates, counts a collision checking; přezkoumat půlotevřené boundaries a timestamp precision. |
-| worker.py | Jediný Ledger writer; změna analýzy a Ready/Merge/Delete/Archive i deletion/restore workflows, target-only windows, idempotentní recovery, validace plánu a případné multi-identity metadata operace. |
-| migrator/repairs.py, root repairs.py, strings/translations, config_flow | Reuse dialogů a dispatch; audit hromadných/individuálních resolutions, stale UI a textů, native HA UI. |
-| migrator/status.py, diagnostics.py, sensor.py | Zkontrolovat current revision counts a gate pro nové jobs a konflikty; zachovat IDs. |
-| orphanic/ | Detekční algoritmus beze změny. Zachovat globální gate, RAM cache a nezávislost; žádná actual deletion v 0.9.x. Prověřit, že rozšířený Migrator gate pokrývá nový processing/repair stav. |
+| __init__.py + migrator/timeline.py | Create and Restore as relevant lifecycle/revision events; startup reconciliation and missed events; durable evidence, dedup and identity cache; no direct Ledger writes. |
+| migrator/ownership.py | Determine relevant own, foreign and unknown intervals across identities and physical IDs, respect gaps, moved data and ambiguous legacy evidence. |
+| migrator/journal.py | Revise job lifecycle beyond latest_rename_revision; identity, event/revision, approved snapshot, supersession, retries, recoverable writes, storage compatibility. |
+| migrator/ledger.py | Global lookup/reconciliation, ownership without double claims, transfer/delete/archive, immutable audit rows, legacy replay without reviving expired claims. Read-only planning for UI. |
+| backends/base.py, influxdb_flux.py | Backend-neutral lookup of physical intervals and claims, exact predicates, counts and collision checking; review half-open boundaries and timestamp precision. |
+| worker.py | Sole Ledger writer; change analysis and Ready/Merge/Delete/Archive as well as deletion/restore workflows, target-only windows, idempotent recovery, plan validation and possible multi-identity metadata operations. |
+| migrator/repairs.py, root repairs.py, strings/translations, config_flow | Reuse dialogs and dispatch; audit bulk/individual resolutions, stale UI and wording, native HA UI. |
+| migrator/status.py, diagnostics.py, sensor.py | Check current revision counts and gate for new jobs and conflicts; retain IDs. |
+| orphanic/ | Detection algorithm unchanged. Preserve global gate, RAM cache and independence; no actual deletion in 0.9.x. Verify extended Migrator gate covers the new processing/repair state. |
 
-Navržené pořadí (konkrétní čísla buildů a změny schválit samostatně):
-1. Dokončit pravidla a rozhodnout otevřené otázky. Reprodukovat #2 s anonymizovaným TraceLog, Timeline, Journal a DB counts, ověřit stávající ownership model a známé hraniční případy.
-2. Navrhnout a otestovat autoritativní Ledger model, query/interval contract a kompatibilitu se současnými uloženými daty. Stanovit bezpečný legacy upgrade a recovery; před implementací odsouhlasit formát.
-3. Zajistit Worker-only metadata writes a lifecycle/job bookkeeping; startup a reload ordering, gate. Žádný history write v neověřeném přechodném stavu.
-4. Zavést detekci všech relevantních konfliktů při Create, Rename, Restore, včetně target-only historie a stejné identity. Bez neodsouhlasené destruktivní operace.
-5. Upravit existující Repair flows a všechny write/resolution workflows. Vyřešit cross-identity Ledger změny, ochranu live data a restart po každé fázi operace.
-6. Regrese a reálné testy v disposable bucketu, až potom považovat #2 za vyřešené. Před dalším milníkem ověřit, že žádná funkční změna nemůže porušit základní ownership pravidlo.
+Proposed sequence (approve specific build numbers and changes separately):
+1. Finalize rules and decide open questions. Reproduce #2 with anonymized TraceLog, Timeline, Journal and DB counts, verify current ownership model and known edge cases.
+2. Design and test authoritative Ledger model, query/interval contract and compatibility with current stored data. Establish safe legacy upgrade and recovery; approve format before implementation.
+3. Ensure Worker-only metadata writes and lifecycle/job bookkeeping; startup and reload ordering, gate. No history write in an unverified transitional state.
+4. Introduce detection of all relevant conflicts on Create, Rename, Restore, including target-only history and same identity. No unapproved destructive operation.
+5. Adapt existing Repair flows and all write/resolution workflows. Resolve cross-identity Ledger changes, live data protection and restart after each operation phase.
+6. Regressions and real tests in disposable bucket, only then consider #2 resolved. Before next milestone verify that no functional change can violate the fundamental ownership rule.
 
-## 5. Otevřené otázky před implementací
+## 5. Open questions before implementation
 
-- Jak prokázat vlastnictví starších dat bez Create metadata nebo při chybějících lifecycle událostech; legacy EPOCH fallback nesmí bez důkazu přivlastnit celou starší historii. Jak rekonstruovat platný stav, pokud existují navzájem neslučitelné Ledger claims. Zda a jak provést jednorázovou read-only kontrolu stávajících aktivních IDs, aniž bychom automaticky změnili uživatelská data či zahltili DB/Repairs.
-- Jak normalizovat hranice časových intervalů a detekovat kolizi (překryv intervalů versus skutečné překrývající se body/fields); jak povolit Merge u kompatibilních jednotek, zejména když jednotky vyžadují konverzi. Nedělat tichou konverzi nebo přepis.
-- Jak převést ownership z původní identity na novou bez dvojího vlastnictví při selhání mezi data/metadata writes; jak se archiv, přijatá historie a deletion projeví při pozdější Restoration původní entity. Rozlišení immutable audit a aktuálního vlastnictví.
-- Jak trvale evidovat otevřené intervaly, Create/Restore/rename job revision, snapshot a storage identity; kompatibilita existujících .storage keys/versions, Ledger measurement a deterministic IDs. Přesný schema návrh není schválen.
-- Semantika Ignore, dřívější Merge/Keep/Ignore, nová analýza po změně a blokování Orphanicu; scope approval při nové registry změně. Nepovažovat staré rozhodnutí za neomezené povolení.
-- Jak řešit partial write, ambiguous ownership, DB outage, stale plan, failed migration recovery, ztracené eventy během offline, rychlé Create → Rename → Delete, race s externím writerem. Zajistit, že metadata není dodatečně rekonstruováno jako vlastnictví bez důkazu.
-- Jak udržet náklady DB dotazů rozumné na velkých bucketech; preferovat cílené lookupy a případnou RAM cache, nikoliv per-record metadata ani další persistentní Ledger.
+- How to prove ownership of older data without Create metadata or with missing lifecycle events; legacy EPOCH fallback must not claim all older history without proof. How to reconstruct valid state if mutually incompatible Ledger claims exist. Whether and how to perform a one-time read-only check of existing active IDs without automatically changing user data or overwhelming DB/Repairs.
+- How to normalize time interval boundaries and detect collisions (interval overlap versus actual overlapping points/fields); how to allow Merge for compatible units, especially when units require conversion. No silent conversion or overwrite.
+- How to transfer ownership from original identity to new one without double ownership on failure between data/metadata writes; how archive, accepted history and deletion affect later Restoration of original entity. Distinguish immutable audit and current ownership.
+- How to persistently record open intervals, Create/Restore/rename job revision, snapshot and storage identity; compatibility of existing .storage keys/versions, Ledger measurement and deterministic IDs. Exact schema design not approved.
+- Semantics of Ignore, earlier Merge/Keep/Ignore, new analysis after changes and Orphanic blocking; approval scope on a new registry change. Do not treat old decisions as unlimited permission.
+- How to handle partial write, ambiguous ownership, DB outage, stale plan, failed migration recovery, events lost while offline, rapid Create → Rename → Delete, race with external writer. Ensure metadata is not retrospectively reconstructed as ownership without evidence.
+- How to keep DB query costs reasonable on large buckets; prefer targeted lookups and possible RAM cache, not per-record metadata or another persistent Ledger.
 
-## 6. Minimální testovací matice 0.9.x
+## 6. Minimum 0.9.x test matrix
 
-Všechny zde uvedené nové testy jsou plánované, nikoli již provedené.
+All new tests listed here are planned, not already performed.
 
-| Test | Očekávání |
+| Test | Expectation |
 |---|---|
-| Keep → nová identita → rename na dřívější ID, i s nulovým zdrojem | Conflict Repair, žádná automatická migrace cizí historie |
-| Create přímo na dříve použité ID, unknown/foreign | Conflict Repair |
-| Vlastní rename-back A → B → A a více intervalů | Automatická bezpečná migrace vlastní historie, bez falešného foreign konfliktu |
-| Same-ID Restore, mezera bez vlastnictví, cizí data v mezeře | Vlastní historie uznána, mezera/cizí data posouzena samostatně; 0.8.17 Deletion Repair pravidla zachována |
-| Cizí/unknown historie před, uvnitř a mezi vlastními intervaly | Detekce i bez časového překryvu, žádná automatická adopce |
-| Konflikt s nulovou zdrojovou migrací | Správné dialogy, Merge/Delete/Archive podle schválené policy, nikdy delete source = target omylem |
-| Merge s nekompatibilní jednotkou nebo kolizí | Žádný nebezpečný zápis; nabídka Merge dle schválené policy |
-| Převod, archivace či odstranění historie původního vlastníka → jeho Restore / Delete | Žádné dvojí nebo oživené claims, žádný zásah do nesouvisející historie |
-| Ignore/Keep a nová revision/identita | Žádné přenášení globální výjimky, respektování konkrétního rozhodnutí |
-| Legacy .storage/Ledger, staré completed journal rows, chybějící claims, konfliktní claims | Bez automatického přivlastnění neznámých dat; bez ztráty audit historie |
-| DB nedostupná, změna bucketu, disabled writes, chybná scope | Fail closed, nedestruktivní výsledek |
-| Rychlé lifecycle změny, reload, stale Repairs, schválení, crash po jednotlivých krocích copy/delete/metadata | Revalidate, recovery bez double ownership, ochrana aktuálních dat |
-| Existující Migrator Delete/Keep/Restore, konflikty, diagnostics a Orphanic gate/navigation/cache | Bez neodsouhlasené regrese |
+| Keep → new identity → rename to earlier ID, including zero source | Conflict Repair, no automatic migration of foreign history |
+| Create directly on previously used ID, unknown/foreign | Conflict Repair |
+| Own rename-back A → B → A and multiple intervals | Safe automatic migration of own history, no false foreign conflict |
+| Same-ID Restore, unowned gap, foreign data in gap | Own history recognized, gap/foreign data evaluated separately; 0.8.17 Deletion Repair rules preserved |
+| Foreign/unknown history before, within and between own intervals | Detection even without temporal overlap, no automatic adoption |
+| Conflict with zero source migration | Correct dialogs, Merge/Delete/Archive according to approved policy, never accidentally delete source = target |
+| Merge with incompatible unit or collision | No unsafe write; Merge availability according to approved policy |
+| Transfer, archival or removal of original owner's history → its Restore / Delete | No double or revived claims, no impact on unrelated history |
+| Ignore/Keep and new revision/identity | No propagation of a global exception, respect specific decision |
+| Legacy .storage/Ledger, old completed journal rows, missing claims, conflicting claims | No automatic appropriation of unknown data; no loss of audit history |
+| DB unavailable, bucket change, disabled writes, invalid scope | Fail closed, non-destructive outcome |
+| Rapid lifecycle changes, reload, stale Repairs, approval, crash after individual copy/delete/metadata steps | Revalidate, recovery without double ownership, protect current data |
+| Existing Migrator Delete/Keep/Restore, conflicts, diagnostics and Orphanic gate/navigation/cache | No unapproved regression |
 
-Zachovat současné static a native HA tests, přidat izolované interval/ownership/plan tests a reálné DB testy s kontrolou timestampů, hodnot, fields, measurements, tags, counts a Ledger evidence. Ověřit scope napříč více doménami a podobnými ID. Nejprve disposable bucket, nikdy bez zálohy na produkci. Statický PASS není důkaz bezpečnosti reálné destruktivní operace.
+Preserve existing static and native HA tests, add isolated interval/ownership/plan tests and real DB tests checking timestamps, values, fields, measurements, tags, counts and Ledger evidence. Verify scope across multiple domains and similar IDs. Disposable bucket first, never on production without backup. Static PASS does not prove safety of a real destructive operation.
 
-## 7. Nová schválená roadmapa
+## 7. New approved roadmap
 
-| Verze | Obsah |
+| Version | Scope |
 |---|---|
-| 0.8.18 | Výchozí zdrojový stav; žádný další build schválen |
-| 0.9.x | Revize vlastnictví, autoritativní DB Ledger, Worker-only Ledger writes, detekce a řešení Issue #2, regrese |
-| 0.10.x | Předběžně Orphanic Deletion, shared Worker pro history mutations, bezpečnost a runtime testy |
-| 1.0.0 | První stabilní veřejný release až po dokončení a ověření obou modulů včetně Orphanic Deletion |
-| 1.x | Údržba a postupná vylepšení |
-| 2.0.0 | Reference Inspector, samostatný třetí modul/HA Device; nevyžadován pro 1.0.0 |
+| 0.8.18 | Source baseline; no further build approved |
+| 0.9.x | Ownership revision, authoritative DB Ledger, Worker-only Ledger writes, detection and resolution of Issue #2, regressions |
+| 0.10.x | Provisionally Orphanic Deletion, shared Worker for history mutations, safety and runtime tests |
+| 1.0.0 | First stable public release only after completion and verification of both modules including Orphanic Deletion |
+| 1.x | Maintenance and incremental improvements |
+| 2.0.0 | Reference Inspector, independent third module/HA Device; not required for 1.0.0 |
 
-### 0.10.x — odložený návrh Orphanic Deletion
+### 0.10.x — deferred Orphanic Deletion proposal
 
-Dřívější plán sekce 6 předchozího checkpointu je odložen do 0.10.x, nikoli zrušen. Je plánovací základ, ne autorizace implementace. Nejdříve znovu auditovat po změně ownership/Ledgeru, zejména jak zaznamenat důsledky explicitního orphan deletion do autoritativního Ledgeru, aniž Orphanic sám získá přímý přístup k interním strukturám Migratoru. Worker má provádět history mutations obou modulů; Orphanic scan zůstává samostatný read-only task, nikoli Worker job. Priorita Migratoru, globální gate, žádný per-ID protected set bez nové dohody.
+Earlier plan in section 6 of previous checkpoint is deferred to 0.10.x, not cancelled. It is a planning baseline, not implementation authorization. Reaudit first after ownership/Ledger changes, especially how to record consequences of explicit orphan deletion in authoritative Ledger without Orphanic gaining direct access to Migrator's internal structures. Worker should perform history mutations for both modules; Orphanic scan remains a separate read-only task, not a Worker job. Migrator priority, global gate, no per-ID protected set without new agreement.
 
-Ponechat stávající nativní UI, explicitní checked IDs, warning před Submit bez dalšího confirmation dialogu dle předchozí dohody, revalidation Registry/State Machine/Ignore List/storage/capabilities/counts/gate před každým exact-ID delete, verify zero, per-ID outcomes a final rescan bezpečnou nezávislou cestou. Žádné wildcard/prefix deletion nebo auto-replay destruktivní fronty. RAM fronta, pause/abort, durable audit, approval scope při změně dat a Keep/Ignore versus Orphanic Delete zůstávají otevřené před 0.10.x. Při změně pravidel zohlednit Ledger a release criteria; žádný funkční Orphanic Delete v 0.9.x.
+Retain existing native UI, explicit checked IDs, warning before Submit without additional confirmation dialog per previous agreement, revalidation of Registry/State Machine/Ignore List/storage/capabilities/counts/gate before every exact-ID delete, verify zero, per-ID outcomes and final rescan through a safe independent path. No wildcard/prefix deletion or auto-replay of a destructive queue. RAM queue, pause/abort, durable audit, approval scope on data changes and Keep/Ignore versus Orphanic Delete remain open before 0.10.x. When changing rules, account for Ledger and release criteria; no functional Orphanic Delete in 0.9.x.
 
 ### 1.0.0 / 2.0.0
 
-Public stable až po ověření 0.9.x a 0.10.x; release hardening, upgrade/safety dokumentace, test register, packaging a schválení uživatele. Main merge, tag/release a případná HACS publikace jen po samostatném explicitním schválení. Reference Inspector: původní návrh sekce 7 předchozího checkpointu zůstává platný; detekce broken entity references v HA konfiguraci, read-only discovery, explicitně schválené opravy, žádný automatický plošný přepis.
+Public stable only after verifying 0.9.x and 0.10.x; release hardening, upgrade/safety documentation, test register, packaging and user approval. Main merge, tag/release and possible HACS publication only after separate explicit approval. Reference Inspector: original proposal in section 7 of previous checkpoint remains valid; detection of broken entity references in HA configuration, read-only discovery, explicitly approved repairs, no automatic blanket rewrite.
 
-## 8. Před zahájením dalšího buildu
+## 8. Before starting the next build
 
-Ověřit aktuální branch HEAD, načíst tento checkpoint a přesné relevantní zdroje, dohodnout detailní ownership pravidla a design první etapy. Explicitní souhlas s checkpointem a roadmapou není souhlas s implementací, novým buildem, verzí, commitem kódu, merge ani release. Zachovat English UI, native HA selectors, stávající entity/device unique IDs, backend abstraction, minimální rozumnou strukturu souborů a společný TraceLog. Neměnit stávající funkce mimo schválený rozsah. Nezveřejňovat soukromé logy, .storage exporty ani tokeny.
+Verify current branch HEAD, load this checkpoint and exact relevant sources, agree detailed ownership rules and first-stage design. Explicit approval of checkpoint and roadmap is not approval of implementation, new build, version, code commit, merge or release. Preserve English UI, native HA selectors, existing entity/device unique IDs, backend abstraction, minimal sensible file structure and shared TraceLog. Do not change existing features outside approved scope. Do not publish private logs, .storage exports or tokens.
 
-**Nejbližší krok:** uzavřít návrh pravidel Merge/Ignore, autoritativního Ledgeru a cross-identity recovery; ověřit reprodukci Issue #2; teprve poté schválit první implementační build 0.9.x.
+**Immediate next step:** finalize proposed Merge/Ignore rules, authoritative Ledger and cross-identity recovery; verify Issue #2 reproduction; only then approve first 0.9.x implementation build.
