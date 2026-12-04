@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.8.23 (feature branch, test build; not released)  
+**Current source:** 0.8.23 (feature branch, verified development baseline; not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-04
 
@@ -8,7 +8,7 @@ This is the single authoritative plan of future versions. It is a living documen
 
 | Version | Scope | Status |
 |---|---|---|
-| 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | 0.8.23 final lifecycle timing candidate; validate before ownership revision |
+| 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | 0.8.23 development baseline accepted for handover; remaining end-to-end safety tests tracked in TESTS |
 | 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) | Agreed direction; design and implementation pending |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
@@ -47,7 +47,8 @@ Separate module and Device for identifying broken Entity ID references after lif
 ## Related documents
 
 - [Architecture and ownership rules](docs/EHM_Architecture_and_Ownership_Rules.md)
-- [Current development checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_end_of_v0.8.x_2026-12-04.md) — final 0.8.x candidate, verification and handover.
+- [Current development checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.8.23_handover_2026-12-04.md) — 0.8.23 handover, runtime evidence and remaining verification.
+- [0.8.22 cleanup checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_end_of_v0.8.x_2026-12-04.md) — historical pre-timing candidate.
 - [Ownership revision checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) — baseline, open design questions and test matrix.
 - [Previous checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md) — historical 0.8.18 baseline and original Orphanic Deletion design, now deferred to 0.10.x.
 - [GitHub Issues](https://github.com/Combinatix/entity-history-migrator/issues) — individual bugs, ideas, enhancements and questions.

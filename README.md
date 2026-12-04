@@ -2,7 +2,7 @@
 
 A custom integration for [Home Assistant](https://www.home-assistant.io/) that tracks entity lifecycle changes and helps reconcile historical data stored in InfluxDB.
 
-**Current source version: 0.8.23 (feature branch; test build, not released)**  
+**Current source version: 0.8.23 (feature branch; verified development baseline, not released)**  
 **Status:** Active development. See [`TESTS.md`](TESTS.md) for the distinction between verified runtime behavior, static checks, and pending tests.
 
 ## What it does
@@ -120,11 +120,11 @@ Orphanic is an independent, read-only orphan detector. It compares physical Enti
 - **Settings → Devices & services → Entity History Migrator → Configure → Orphanic — Manage Ignore List** uses the same recursive domain/prefix menus, checked leaf IDs and direct Submit to remove selected IDs from the Ignore List and request a new scan, without a confirmation step.
 - Migrator and Orphanic are separate HA devices. Migrator diagnostics expose Queued, Completed, Skipped and Failed. Orphanic exposes Orphaned entities, Ignored entities, Last scan, Scan status, Scan and Clear Scan buttons and Blocked by Migrator (including its reason). Existing unique IDs and entity registry IDs are retained; use Recreate entity IDs if desired after checking device assignments.
 - **Select All (n)** at the domain root and every grouped menu opens a flat, fully checked list of all IDs in that scope; Back returns to its originating menu. Both Repairs and Ignored entities show cached field-record counts in parentheses (unknown if unavailable), without querying the database during navigation.
-- **No InfluxDB history is modified by Orphanic in 0.8.18.** Bulk deletion is explicitly deferred.
+- **No InfluxDB history is modified by Orphanic in 0.8.23.** Bulk deletion is explicitly deferred.
 
 Clear Scan clears the session-local scan inventory and its Repair, not the Ignore List or database history. Registry lifecycle changes invalidate scan results. The global Migrator gate blocks scans during relevant unfinished work, conflicts, failed operations or open Migrator Repairs.
 
-All results are scoped to the current InfluxDB URL, organization, and bucket. Scanning is manual, potentially expensive on large buckets, and does not run automatically at startup. Session-local findings reflect the last completed scan, not a live database subscription. Restart or reload discards findings and retains only the Ignore List.
+Findings and the persisted Ignore List are scoped to the configured backend storage identity (currently InfluxDB URL, organization and bucket). Scanning is manual, potentially expensive on large buckets, and does not run automatically at startup. Session-local findings reflect the last completed scan, not a live database subscription. Restart or reload discards findings and retains only the Ignore List.
 
 For design and recheck constraints, see [`docs/ORPHANIC_RECHECK.md`](docs/ORPHANIC_RECHECK.md).
 

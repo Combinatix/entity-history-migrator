@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-04 (0.8.23 test candidate)  
+**Last updated:** 2026-12-04 (0.8.23 handover baseline)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.8.23` (runtime validation pending)  
+**Feature-branch test build:** `0.8.23` (CI, idle reload and synthetic runtime synchronization PASS; remaining DB scenarios open)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
 **Last runtime-validated migration baseline:** `0.7.7`  
 **Integration:** `entity_history_migrator`  
@@ -122,7 +122,7 @@ These are intentionally not marked as failures. They are gaps in the current tes
 | FUT-012 | Enforce all declared backend capabilities before using a backend operation | **NOT TESTED** | The engine checks only some declared capabilities. |
 | FUT-013 | Display temporal overlap between history ranges | **NOT TESTED** | Not included in the 0.7.8 UI scope. First seen / Last seen display is implemented in 0.7.8; overlap visualization remains a separate possible enhancement. |
 | FUT-014 | Detect orphaned history left by entity deletion during downtime | **DEFERRED — ORPHANIK** | The main Worker will not be changed to reconstruct missed lifecycle events. The future independent Orphanik process will compare InfluxDB entity IDs against the current Entity Registry and report orphaned history. |
-| FUT-015 | Orphanik: Recheck again on every Orphan Detection Issue | **DEFERRED — ORPHANIK** | Each Issue must offer a manual recheck that performs a fresh database inventory vs current HA Entity Registry comparison. Update or close the Issue only from the new result; a failed/incomplete scan must not close it. See [`docs/ORPHANIK_RECHECK.md`](docs/ORPHANIK_RECHECK.md). |
+| FUT-015 | Orphanic: Recheck again (original per-issue proposal) | **IMPLEMENTED — aggregated issue; full runtime edge-case coverage pending** | Original 0.7.12 proposal superseded by a single aggregated Repair. Recheck requests a fresh inventory vs Registry and live State Machine subject to the Migrator gate; unsuccessful scans retain confirmed findings unless independently invalidated. See [`docs/ORPHANIC_RECHECK.md`](docs/ORPHANIC_RECHECK.md). |
 | FUT-016 | Rename historical data: fixed Entity ID domain in Archive Entity ID field | **PLANNED — NEXT VERSION** | Match the standard Home Assistant entity-ID editor style: display the domain (e.g. `sensor.`) as a non-editable prefix and allow editing only the object ID. Pre-fill the current suggested archive name; combine the fixed domain and entered object ID before running all existing full-ID, domain, Registry, Timeline and InfluxDB availability checks. Use a native Home Assistant selector if it supports this in a Repairs form, without a custom frontend. Copy / Restore icons are optional polish, not a functional requirement. |
 | FUT-017 | Migrator Action dropdown navigation | **PLANNED** | Reuse the Orphanic native Action dropdown with ← Back followed by Submit in suitable Migrator forms. Preserve in-progress selection and form values when navigating back; avoid custom frontend changes. Do not alter existing Migrator flows until separately agreed. |
 
@@ -350,3 +350,5 @@ User report, 2026-12-04: Existing restored-entity Repair disappeared after Core 
 
 - Isolated unload success/false-return trace tests and static setup ordering checks. CI pending.
 - Runtime: with Trace logging enabled, run native HA Reload config entry Action for EHM while idle. Expect separator at setup, SETUP START/DONE and UNLOAD START/DONE with nonnegative monotonic durations, separate WORKER START/STOP; HA may stop background tasks outside the unload callback. No new diagnostic service. Run existing suite and verify normal startup. Callback timing does not measure total Core restart or CPU.
+
+**0.8.23 verification, 2026-12-04:** [CI run 47429614478](https://github.com/Combinatix/entity-history-migrator/actions/runs/47429614478), both validate and native-ha-compatibility PASS. Runtime log: suite 6/6 PASS, 0 FAIL/ERROR/SKIP, 10.017 s. Core restart setup 3.054 s; two idle native Reload config entry Actions: setup 2.319 s and 2.391 s (mean 2.355 s), unload callbacks 0.002 s each. Full measured unload-start to setup-done spans 2.324 s and 2.395 s. Both reloads show UNLOAD START → UNLOAD DONE → WORKER STOP → SETUP START → WORKER START → SETUP DONE, with the three Restoration messages before Worker startup. No error outside deliberate diagnostic exception/cancellation observed in these cycles. Worker stop is outside unload callback; no assertion of that ordering during all failure/busy cases. Trace demonstrates lifecycle timing, not CPU use, exact DB-query counts or full Repairs acceptance. Previous 0.8.20 only logged a 4.607 s visible restoration-to-worker span, not a comparable setup benchmark. Preserve the outstanding recovery, real database concurrency, archive race, full Orphanic and ownership tests. See [handover checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.8.23_handover_2026-12-04.md).

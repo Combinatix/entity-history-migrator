@@ -7,7 +7,7 @@
 **Výchozí větev:** `feature/orphanic-0.8.0`  
 **Dokumentační checkpoint:** [`5dc056f`](https://github.com/Combinatix/entity-history-migrator/commit/5dc056feed1e19c7d6590458ee9b0e6ddb7703a5)
 
-Tento dokument popisuje odpovědnosti jednotlivých komponent EHM, implementovaná pravidla verze 0.8.23 a dohodnutý směr revize vlastnictví historie pro 0.9.x. Vychází z obou checkpointů uložených v repozitáři a zachovává přehled z navazující diskuse. Plánované chování není dosud implementováno. Otevřené otázky nejsou schválenou specifikací implementace.
+Tento dokument popisuje odpovědnosti jednotlivých komponent EHM, implementovaná pravidla verze 0.8.23 a dohodnutý směr revize vlastnictví historie pro 0.9.x. Vychází z checkpointů uložených v repozitáři a zachovává přehled z navazující diskuse. Plánované chování není dosud implementováno. Otevřené otázky nejsou schválenou specifikací implementace.
 
 ## 1. Architektura EHM
 
@@ -35,7 +35,7 @@ flowchart TD
     DB --- LM[Ledger metadata]
 ```
 
-Schéma znázorňuje logické uspořádání. Orphanic Scanner přistupuje k backendu samostatně, mimo Worker. Ve verzi 0.8.18 Orphanic nepoužívá Worker a nemůže mazat historii. Společný Worker pro historické operace obou modulů je plánován s Orphanic Deletion v 0.10.x.
+Schéma znázorňuje logické uspořádání. Orphanic Scanner přistupuje k backendu samostatně, mimo Worker. Ve verzi 0.8.23 Orphanic nepoužívá Worker a nemůže mazat historii. Společný Worker pro historické operace obou modulů je plánován s Orphanic Deletion v 0.10.x.
 
 ### 1.1 Registry Listener
 
@@ -50,7 +50,7 @@ Naslouchá událostem Home Assistant Entity Registry:
 
 Udržuje pomocnou evidenci registry identit v RAM. Při odstranění entity tak ví, jaké Registry Entry ID měla, přestože již v registru není.
 
-Předává relevantní lifecycle události do Timeline a zakládá příslušné požadavky na zpracování. Ve verzi 0.8.18 běžný Create aktualizuje cache; nezakládá samostatnou událost Create v Timeline ani požadavek na analýzu historie nové entity. Při rozpoznaném návratu stejné identity zaznamenává Restore a řeší původní Deletion Repair.
+Předává relevantní lifecycle události do Timeline a zakládá příslušné požadavky na zpracování. Ve verzi 0.8.23 běžný Create aktualizuje cache; nezakládá samostatnou událost Create v Timeline ani požadavek na analýzu historie nové entity. Při rozpoznaném návratu stejné identity zaznamenává Restore a řeší původní Deletion Repair.
 
 ### 1.2 Timeline
 
@@ -59,7 +59,7 @@ Předává relevantní lifecycle události do Timeline a zakládá příslušné
 
 **Odpovídá na otázku: Co se s entitou stalo a kdy?**
 
-Je to chronologická evidence skutečných lifecycle událostí. Nezaznamenává průběh migrací ani fyzické přesouvání dat. V 0.8.18 obsahuje Rename, Delete a Restore.
+Je to chronologická evidence skutečných lifecycle událostí. Nezaznamenává průběh migrací ani fyzické přesouvání dat. V 0.8.23 obsahuje Rename, Delete a Restore.
 
 Příklad:
 
@@ -416,7 +416,8 @@ Přesná implementace nového modelu a pravidla Merge a Ignore ještě nejsou de
 
 ### Související dokumentace
 
-- [Aktuální checkpoint: History Ownership Revision](https://github.com/Combinatix/entity-history-migrator/blob/5dc056feed1e19c7d6590458ee9b0e6ddb7703a5/docs/checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) — podrobný návrh 0.9.x, otevřené otázky a testovací matice.
+- [Aktuální předávací checkpoint 0.8.23](checkpoints/Entity_History_Migrator_checkpoint_v0.8.23_handover_2026-12-04.md) — ověřený vývojový základ, výsledky a otevřené testy.
+- [History Ownership Revision](https://github.com/Combinatix/entity-history-migrator/blob/5dc056feed1e19c7d6590458ee9b0e6ddb7703a5/docs/checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) — podrobný návrh 0.9.x, otevřené otázky a testovací matice.
 - [Předchozí checkpoint verze 0.8.18](https://github.com/Combinatix/entity-history-migrator/blob/8809036e4dc8cda8b92b024619ff202c98f88c2c/docs/checkpoints/Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md) — implementovaný základ, historické testy; původní roadmapa byla nahrazena.
 - [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) — konflikty vlastnictví při opětovném použití Entity ID.
 
