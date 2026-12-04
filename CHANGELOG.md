@@ -2,6 +2,12 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.23 — 2026-12-04 — Lifecycle timing
+
+- Trace integration SETUP START/DONE and UNLOAD START/DONE, with monotonic durations; UNLOAD FAILED for an unsuccessful platform unload. Move the session separator from Worker to setup. Preserve independent Worker START/STOP and existing trace options.
+- Measure the integration callbacks rather than full HA startup or HA-managed background-task shutdown. No migration behavior, persistent storage, Settings or service changes.
+- Record 0.8.22 verification and add isolated unload and static setup trace checks.
+
 ## 0.8.22 — 2026-12-04 — Pre-ownership cleanup
 
 - Index Journal startup reconciliation by registry identity in RAM; preserve persisted rows and recovery behavior.

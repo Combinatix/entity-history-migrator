@@ -244,6 +244,47 @@ def run_tests(component: Path):
     assert "async with lock:" in source  # lifetime lock retained
     integration = (component / "__init__.py").read_text(encoding="utf-8")
     assert integration.count("async with async_history_operation(") == 2
+    # Setup timer starts before any backend or store work; Worker retains its
+    # independent lifecycle markers, without a second session separator.
+    assert integration.index("started = monotonic()") < integration.index("backend = create_backend(")
+    assert integration.index("*** SETUP START ***") < integration.index("backend = create_backend(")
+    assert integration.index("*** SETUP DONE ***") > integration.index("entry.async_create_background_task(\n        hass,\n        async_worker(")
+    assert 'trace.async_write("_" * 78' not in source
+    # Execute the real unload callback with isolated HA stubs.
+    async def verify_unload():
+        for success in (True, False):
+            events = []
+            async def emit(message, *, module):
+                assert module == "EHM"
+                events.append(message)
+            async def platforms(*args):
+                events.append("platforms")
+                return success
+            async def unregister():
+                events.append("diagnostics")
+            fake_trace = SimpleNamespace(async_write=emit)
+            data = {"entry": {"trace": fake_trace, "unregister_diagnostics": unregister,
+                              "unsubscribe_registry": lambda: events.append("registry"),
+                              "unsubscribe_update": lambda: events.append("update")}}
+            fake_hass = SimpleNamespace(data={"test": data},
+                                       config_entries=SimpleNamespace(async_unload_platforms=platforms))
+            scope = extract(component / "__init__.py", {"async_unload_entry"}, {
+                "HomeAssistant": object, "ConfigEntry": object, "monotonic": monotonic,
+                "DOMAIN": "test", "VERSION": "test", "PLATFORMS": (),
+                "async_remove_conflict_issues": lambda hass: events.append("issues"),
+            })
+            assert await scope["async_unload_entry"](fake_hass, SimpleNamespace(entry_id="entry")) is success
+            assert events[0].startswith("*** UNLOAD START ***")
+            assert events[1] == "platforms"
+            assert "duration=" in events[-1]
+            if success:
+                assert events[2:-1] == ["diagnostics", "registry", "update", "issues"]
+                assert events[-1].startswith("*** UNLOAD DONE ***")
+                assert "test" not in fake_hass.data
+            else:
+                assert len(events) == 3 and events[-1].startswith("*** UNLOAD FAILED ***")
+                assert "entry" in data
+    asyncio.run(verify_unload())
     repairs = (component / "migrator" / "repairs.py").read_text(encoding="utf-8")
     assert repairs.count("async with async_history_operation(") == 1
     assert "await async_run_write(" in repairs

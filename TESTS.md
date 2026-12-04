@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-04 (0.8.22 test candidate)  
+**Last updated:** 2026-12-04 (0.8.23 test candidate)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.8.22` (runtime validation pending)  
+**Feature-branch test build:** `0.8.23` (runtime validation pending)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
 **Last runtime-validated migration baseline:** `0.7.7`  
 **Integration:** `entity_history_migrator`  
@@ -343,3 +343,10 @@ User report, 2026-12-04: Existing restored-entity Repair disappeared after Core 
 
 - Isolated tests: positive completion marker selection requires recorded deletion and complete decision; missing/pending evidence is not sufficient. Archive guard rejects Registry and State Machine claims. Native diagnostic suite checks fail-stop and busy-lock skip.
 - Runtime acceptance pending: restart with completed Keep/Delete, unresolved and restored deletion events; check issues, recovery and no unnecessary history queries. Repeat `test: all`, ordinary rename and Orphanic scan. Measure startup duration before/after; CPU not measured. Check archived-ID race in disposable bucket. Journal indexing preserves persisted format; verify legacy and crash recovery. No complete DB write/recovery suite or proof of tag preservation.
+
+**0.8.22 verification:** CI [47426467011](https://github.com/Combinatix/entity-history-migrator/actions/runs/47426467011): both jobs PASS. User-provided runtime suite: 6/6 PASS, 0 FAIL/ERROR/SKIP, 10.018 s, 20 tasks / 200 operations, peak active 1. Two startup traces show three Restoration messages, no logged production lock acquisitions or Ledger writes; visible restoration-to-worker spans 1.379 s and 1.303 s. Earlier 0.8.20 span 4.607 s has a different start event, so not a comparable setup benchmark. STOP-to-START 30.692 s vs 30.592 s includes Core restart. No CPU measurement or direct confirmation of all Repairs/recovery cases.
+
+### 0.8.23 — Lifecycle timing (test candidate)
+
+- Isolated unload success/false-return trace tests and static setup ordering checks. CI pending.
+- Runtime: with Trace logging enabled, run native HA Reload config entry Action for EHM while idle. Expect separator at setup, SETUP START/DONE and UNLOAD START/DONE with nonnegative monotonic durations, separate WORKER START/STOP; HA may stop background tasks outside the unload callback. No new diagnostic service. Run existing suite and verify normal startup. Callback timing does not measure total Core restart or CPU.

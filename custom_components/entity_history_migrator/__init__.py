@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -23,6 +24,7 @@ from .const import (
     DEFAULT_TRACE_LOG_ENABLED,
     DOMAIN,
     PLATFORMS,
+    VERSION,
 )
 from .helpers import async_history_operation, async_run_write
 from .diagnostics_tests import async_register_diagnostics
@@ -72,6 +74,15 @@ def _registry_change_affects_orphanic(data: dict[str, Any]) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Entity History Migrator."""
+    started = monotonic()
+    trace = TraceLog(
+        hass,
+        write_file=bool(
+            entry.options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED)
+        ),
+    )
+    await trace.async_write("_" * 78, module="EHM")
+    await trace.async_write(f"*** SETUP START *** version={VERSION}", module="EHM")
     backend = create_backend(hass, entry)
     if backend is None:
         raise ConfigEntryNotReady(
@@ -102,13 +113,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         CONF_CREATE_DELETION_REPAIR,
         DEFAULT_CREATE_DELETION_REPAIR,
     )
-    trace = TraceLog(
-        hass,
-        write_file=bool(
-            entry.options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED)
-        ),
-    )
-
     entity_registry = er.async_get(hass)
     setup_timestamp = datetime.now(UTC).isoformat()
     registry_changes_in_progress = 0
@@ -617,13 +621,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         create_deletion_repair,
     )
 
+    await trace.async_write(
+        f"*** SETUP DONE *** version={VERSION} duration={monotonic() - started:.3f}s",
+        module="EHM",
+    )
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
+    started = monotonic()
+    domain_data = hass.data.get(DOMAIN, {})
+    entry_data = domain_data.get(entry.entry_id)
+    trace = entry_data.get("trace") if entry_data is not None else None
+    if trace is None:
+        trace = TraceLog(
+            hass, write_file=bool(
+                entry.options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED)
+            ),
+        )
+    await trace.async_write(f"*** UNLOAD START *** version={VERSION}", module="EHM")
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if not unload_ok:
+        await trace.async_write(
+            f"*** UNLOAD FAILED *** version={VERSION} duration={monotonic() - started:.3f}s",
+            module="EHM",
+        )
         return False
 
     domain_data = hass.data.get(DOMAIN, {})
@@ -643,4 +666,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not domain_data:
         hass.data.pop(DOMAIN, None)
 
+    await trace.async_write(
+        f"*** UNLOAD DONE *** version={VERSION} duration={monotonic() - started:.3f}s",
+        module="EHM",
+    )
     return True

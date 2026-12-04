@@ -2103,7 +2103,6 @@ async def _async_worker(
     if trace is None:
         trace = TraceLog(hass, write_file=trace_file_enabled)
 
-    await trace.async_write("_" * 78, module="EHM")
     await trace.async_write(
         "*** WORKER START *** "
         f"version={VERSION} "
