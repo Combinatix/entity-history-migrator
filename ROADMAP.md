@@ -47,7 +47,8 @@ Separate module and Device for identifying broken Entity ID references after lif
 ## Related documents
 
 - [Architecture and ownership rules](docs/EHM_Architecture_and_Ownership_Rules.md)
-- [Current development checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) — baseline, open design questions and test matrix.
+- [Current development checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_end_of_v0.8.x_2026-12-04.md) — final 0.8.x candidate, verification and handover.
+- [Ownership revision checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) — baseline, open design questions and test matrix.
 - [Previous checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md) — historical 0.8.18 baseline and original Orphanic Deletion design, now deferred to 0.10.x.
 - [GitHub Issues](https://github.com/Combinatix/entity-history-migrator/issues) — individual bugs, ideas, enhancements and questions.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — project management and change approval rules.
