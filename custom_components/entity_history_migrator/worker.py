@@ -23,6 +23,8 @@ from .const import (
     DOMAIN,
     INTER_JOB_DELAY,
     MIGRATION_TIMEOUT,
+    STATUS_ANALYZING,
+    STATUS_MIGRATING,
     STATUS_CONFLICT,
     STATUS_FAILED,
     STATUS_NO_SOURCE,
@@ -47,7 +49,7 @@ from .migrator.repairs import (
     async_sync_conflict_issues,
 )
 from .migrator.timeline import EntityTimeline, TimelineEvent
-from .helpers import unit_classes
+from .helpers import async_history_operation, async_run_write as _async_run_write, unit_classes
 from .trace import TraceLog
 
 _LOGGER = logging.getLogger(f"{__package__}.engine.worker")
@@ -1790,16 +1792,6 @@ def _classify(result: AnalysisResult) -> str:
     return STATUS_READY
 
 
-async def _async_run_write(hass: HomeAssistant, action, *args):
-    """Wait for an in-flight database mutation before releasing the worker."""
-    work = hass.async_add_executor_job(action, *args)
-    try:
-        return await asyncio.shield(work)
-    except asyncio.CancelledError:
-        await asyncio.gather(work, return_exceptions=True)
-        raise
-
-
 async def _async_process_deletion_request(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -1845,6 +1837,229 @@ async def _async_process_deletion_request(
         CONF_CREATE_DELETION_REPAIR, DEFAULT_CREATE_DELETION_REPAIR
     ):
         async_create_deletion_issue(hass, entry, event)
+
+
+def _claimed_job_current(hass, timeline, journal, job, status: str) -> bool:
+    """Revalidate a detached claim after waiting for another operation."""
+    registry_id = job["registry_entry_id"]
+    revision = job["timeline_event_id"]
+    return (
+        timeline.latest_rename_revision(registry_id) == revision
+        and _registry_target_is_current(hass, registry_id, job["new_entity_id"])
+        and any(item["timeline_event_id"] == revision and item["status"] == status
+                for item in journal.current_entries(timeline))
+    )
+
+
+async def _async_process_claimed_write(
+    hass, timeline, journal, trace, backend, job, processor, action: str
+) -> None:
+    async with async_history_operation(
+        hass, trace, f"source=Worker action={action} revision={job['timeline_event_id']}"
+    ):
+        if not _claimed_job_current(hass, timeline, journal, job, STATUS_MIGRATING):
+            await journal.async_mark_superseded(job["timeline_event_id"])
+            return
+        await processor(hass, timeline, journal, trace, backend, job)
+
+
+async def _async_process_analysis(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    timeline: EntityTimeline,
+    journal: ProcessingJournal,
+    trace: TraceLog,
+    backend: HistoryBackend,
+    job,
+) -> None:
+    """Analyze one claimed revision while holding the shared history lock."""
+    registry_entry_id = job["registry_entry_id"]
+    revision = job["timeline_event_id"]
+    # A claim can become obsolete while waiting for the history lock.
+    if not _claimed_job_current(hass, timeline, journal, job, STATUS_ANALYZING):
+        await journal.async_mark_superseded(revision)
+        return
+
+    try:
+        events = timeline.lifecycle_events_through(registry_entry_id, revision)
+    except KeyError as err:
+        error = f"{type(err).__name__}: {err}"
+        await journal.async_mark_failed(revision, error)
+        await trace.async_write(
+            "TIMELINE FAILED "
+            f"registry={registry_entry_id} "
+            f"revision={revision} "
+            f"error={error}"
+        )
+        return
+
+    latest = events[-1]
+    current_state = hass.states.get(latest["entity_id"])
+    current_unit_known = current_state is not None
+    current_unit_value = (
+        current_state.attributes.get("unit_of_measurement")
+        if current_state is not None
+        else None
+    )
+    current_unit = (
+        current_unit_value
+        if isinstance(current_unit_value, str) and current_unit_value
+        else None
+    )
+    await trace.async_write(
+        "TIMELINE START "
+        f"registry={registry_entry_id} "
+        f"revision={revision} "
+        f"attempt={job['attempts']} "
+        f"events={len(events)} "
+        f"event_types={','.join(str(item.get('event_type', 'rename')) for item in events)} "
+        f"current={latest['entity_id']} "
+        f"backend={backend.backend_type} "
+        f"target={backend.target_name}"
+    )
+
+    try:
+        ledger_entries = await _async_run_write(
+            hass,
+            ensure_ledger,
+            backend,
+            registry_entry_id,
+            events,
+            journal.entries(),
+        )
+        await trace.async_write(
+            "LEDGER READY "
+            f"registry={registry_entry_id} entries={len(ledger_entries)}"
+        )
+        result = await hass.async_add_executor_job(
+            _run_analysis,
+            backend,
+            events,
+            ledger_entries,
+            current_unit,
+            current_unit_known,
+        )
+    except TimelineError as err:
+        error = f"{type(err).__name__}: {err}"
+        await journal.async_mark_failed(revision, error)
+        _LOGGER.error(
+            "Timeline analysis failed permanently for registry %s: %s",
+            registry_entry_id,
+            error,
+        )
+        await trace.async_write(
+            "TIMELINE FAILED "
+            f"registry={registry_entry_id} "
+            f"revision={revision} "
+            f"error={error}"
+        )
+        async_sync_conflict_issues(hass, entry, journal, timeline)
+        return
+    except Exception as err:  # noqa: BLE001
+        # Backend/network/query failures are transient. Keep the same
+        # immutable revision and retry it with bounded exponential backoff.
+        error = f"{type(err).__name__}: {err}"
+        delay, retry_at = await journal.async_mark_retry(revision, error)
+        _LOGGER.warning(
+            "History backend analysis will retry for registry %s: %s",
+            registry_entry_id,
+            error,
+        )
+        await trace.async_write(
+            "TIMELINE RETRY "
+            f"registry={registry_entry_id} "
+            f"revision={revision} "
+            f"attempt={job['attempts']} "
+            f"retry_in={delay}s "
+            f"next_retry={retry_at} "
+            f"error={error}"
+        )
+        return
+
+    # A rename may have arrived during backend queries. The old result
+    # remains useful audit history only; it must not become current state.
+    if timeline.latest_rename_revision(registry_entry_id) != revision:
+        await journal.async_mark_superseded(revision)
+        await trace.async_write(
+            "TIMELINE STALE "
+            f"registry={registry_entry_id} "
+            f"revision={revision} "
+            "journal=superseded"
+        )
+        return
+
+    for window in result["windows"]:
+        await trace.async_write(
+            "WINDOW "
+            f"registry={registry_entry_id} "
+            f"logical={window['logical_entity_id']} "
+            f"source={window['entity_id']} "
+            f"target={result['current_entity_id']} "
+            f"start={window['start']} "
+            f"stop={window['stop']} "
+            f"source_records={window['source_records']} "
+            f"unknown_target_records={window['unknown_target_records']} "
+            f"source_measurements={window['source_measurements']} "
+            f"unknown_target_measurements={window['unknown_target_measurements']} "
+            f"source_units={','.join(window['source_units']) or '-'} "
+            f"target_units={','.join(window['target_units']) or '-'}"
+        )
+
+    status = _classify(result)
+    saved = await journal.async_finish(
+        revision,
+        status=status,
+        analyzed_at=datetime.now(UTC).isoformat(),
+        duration_seconds=result["duration_seconds"],
+        window_count=len(result["windows"]),
+        ready_windows=result["ready_windows"],
+        no_source_windows=result["no_source_windows"],
+        conflict_windows=result["conflict_windows"],
+        source_records=result["source_records"],
+        unknown_target_records=result["unknown_target_records"],
+        source_measurements=result["source_measurements"],
+        unknown_target_measurements=result["unknown_target_measurements"],
+        source_units=result["source_units"],
+        target_units=result["target_units"],
+        current_unit=result["current_unit"],
+        current_unit_known=result["current_unit_known"],
+        merge_allowed=result["merge_allowed"],
+        merge_block_reason=result["merge_block_reason"],
+        windows=result["windows"],
+    )
+
+    if not saved:
+        await trace.async_write(
+            "TIMELINE STALE "
+            f"registry={registry_entry_id} "
+            f"revision={revision} "
+            "journal=superseded-during-save"
+        )
+        return
+
+    await trace.async_write(
+        "TIMELINE DONE "
+        f"registry={registry_entry_id} "
+        f"revision={revision} "
+        f"current={result['current_entity_id']} "
+        f"result={status} "
+        f"windows={len(result['windows'])} "
+        f"ready_windows={result['ready_windows']} "
+        f"no_source_windows={result['no_source_windows']} "
+        f"conflict_windows={result['conflict_windows']} "
+        f"source_records={result['source_records']} "
+        f"unknown_target_records={result['unknown_target_records']} "
+        f"source_measurements={result['source_measurements']} "
+        f"unknown_target_measurements={result['unknown_target_measurements']} "
+        f"source_units={','.join(result['source_units']) or '-'} "
+        f"target_units={','.join(result['target_units']) or '-'} "
+        f"current_unit={result['current_unit'] or '-'} "
+        f"current_unit_known={result['current_unit_known']} "
+        f"merge_allowed={result['merge_allowed']} "
+        f"duration={result['duration_seconds']:.3f}s"
+    )
+
+    async_sync_conflict_issues(hass, entry, journal, timeline)
 
 
 async def async_worker(
@@ -1904,13 +2119,9 @@ async def _async_worker(
             if backend.write_enabled:
                 custom_job = await journal.async_claim_custom_target_for_write(timeline)
                 if custom_job is not None:
-                    await _async_process_custom_target_write(
-                        hass,
-                        timeline,
-                        journal,
-                        trace,
-                        backend,
-                        custom_job,
+                    await _async_process_claimed_write(
+                        hass, timeline, journal, trace, backend, custom_job,
+                        _async_process_custom_target_write, "archive",
                     )
                     async_sync_conflict_issues(hass, entry, journal, timeline)
                     await asyncio.sleep(INTER_JOB_DELAY)
@@ -1918,13 +2129,9 @@ async def _async_worker(
 
                 delete_job = await journal.async_claim_delete_for_write(timeline)
                 if delete_job is not None:
-                    await _async_process_delete_write(
-                        hass,
-                        timeline,
-                        journal,
-                        trace,
-                        backend,
-                        delete_job,
+                    await _async_process_claimed_write(
+                        hass, timeline, journal, trace, backend, delete_job,
+                        _async_process_delete_write, "conflict_delete",
                     )
                     async_sync_conflict_issues(hass, entry, journal, timeline)
                     await asyncio.sleep(INTER_JOB_DELAY)
@@ -1932,13 +2139,9 @@ async def _async_worker(
 
                 merge_job = await journal.async_claim_merge_for_write(timeline)
                 if merge_job is not None:
-                    await _async_process_merge_write(
-                        hass,
-                        timeline,
-                        journal,
-                        trace,
-                        backend,
-                        merge_job,
+                    await _async_process_claimed_write(
+                        hass, timeline, journal, trace, backend, merge_job,
+                        _async_process_merge_write, "merge",
                     )
                     async_sync_conflict_issues(hass, entry, journal, timeline)
                     await asyncio.sleep(INTER_JOB_DELAY)
@@ -1946,13 +2149,9 @@ async def _async_worker(
 
                 write_job = await journal.async_claim_ready_for_write(timeline)
                 if write_job is not None:
-                    await _async_process_ready_write(
-                        hass,
-                        timeline,
-                        journal,
-                        trace,
-                        backend,
-                        write_job,
+                    await _async_process_claimed_write(
+                        hass, timeline, journal, trace, backend, write_job,
+                        _async_process_ready_write, "ready",
                     )
                     async_sync_conflict_issues(hass, entry, journal, timeline)
                     await asyncio.sleep(INTER_JOB_DELAY)
@@ -1962,9 +2161,17 @@ async def _async_worker(
             # the final physical location after migration recovery.
             deletion_request = journal.next_deletion_request(backend.storage_identity)
             if deletion_request is not None:
-                await _async_process_deletion_request(
-                    hass, entry, timeline, journal, trace, backend, deletion_request
-                )
+                async with async_history_operation(
+                    hass, trace,
+                    f"source=Worker action=deletion_decision event={deletion_request['event_id']}",
+                ):
+                    request = journal.deletion_request(
+                        backend.storage_identity, deletion_request["event_id"]
+                    )
+                    if request is not None and request["status"] == "queued":
+                        await _async_process_deletion_request(
+                            hass, entry, timeline, journal, trace, backend, request
+                        )
                 await asyncio.sleep(INTER_JOB_DELAY)
                 continue
 
@@ -1974,194 +2181,10 @@ async def _async_worker(
                 await asyncio.sleep(WORKER_POLL_INTERVAL)
                 continue
 
-            registry_entry_id = job["registry_entry_id"]
-            revision = job["timeline_event_id"]
-
-            try:
-                events = timeline.lifecycle_events_through(registry_entry_id, revision)
-            except KeyError as err:
-                error = f"{type(err).__name__}: {err}"
-                await journal.async_mark_failed(revision, error)
-                await trace.async_write(
-                    "TIMELINE FAILED "
-                    f"registry={registry_entry_id} "
-                    f"revision={revision} "
-                    f"error={error}"
-                )
-                await asyncio.sleep(INTER_JOB_DELAY)
-                continue
-
-            latest = events[-1]
-            current_state = hass.states.get(latest["entity_id"])
-            current_unit_known = current_state is not None
-            current_unit_value = (
-                current_state.attributes.get("unit_of_measurement")
-                if current_state is not None
-                else None
-            )
-            current_unit = (
-                current_unit_value
-                if isinstance(current_unit_value, str) and current_unit_value
-                else None
-            )
-            await trace.async_write(
-                "TIMELINE START "
-                f"registry={registry_entry_id} "
-                f"revision={revision} "
-                f"attempt={job['attempts']} "
-                f"events={len(events)} "
-                f"event_types={','.join(str(item.get('event_type', 'rename')) for item in events)} "
-                f"current={latest['entity_id']} "
-                f"backend={backend.backend_type} "
-                f"target={backend.target_name}"
-            )
-
-            try:
-                ledger_entries = await _async_run_write(
-                    hass,
-                    ensure_ledger,
-                    backend,
-                    registry_entry_id,
-                    events,
-                    journal.entries(),
-                )
-                await trace.async_write(
-                    "LEDGER READY "
-                    f"registry={registry_entry_id} entries={len(ledger_entries)}"
-                )
-                result = await hass.async_add_executor_job(
-                    _run_analysis,
-                    backend,
-                    events,
-                    ledger_entries,
-                    current_unit,
-                    current_unit_known,
-                )
-            except TimelineError as err:
-                error = f"{type(err).__name__}: {err}"
-                await journal.async_mark_failed(revision, error)
-                _LOGGER.error(
-                    "Timeline analysis failed permanently for registry %s: %s",
-                    registry_entry_id,
-                    error,
-                )
-                await trace.async_write(
-                    "TIMELINE FAILED "
-                    f"registry={registry_entry_id} "
-                    f"revision={revision} "
-                    f"error={error}"
-                )
-                async_sync_conflict_issues(hass, entry, journal, timeline)
-                await asyncio.sleep(INTER_JOB_DELAY)
-                continue
-            except Exception as err:  # noqa: BLE001
-                # Backend/network/query failures are transient. Keep the same
-                # immutable revision and retry it with bounded exponential backoff.
-                error = f"{type(err).__name__}: {err}"
-                delay, retry_at = await journal.async_mark_retry(revision, error)
-                _LOGGER.warning(
-                    "History backend analysis will retry for registry %s: %s",
-                    registry_entry_id,
-                    error,
-                )
-                await trace.async_write(
-                    "TIMELINE RETRY "
-                    f"registry={registry_entry_id} "
-                    f"revision={revision} "
-                    f"attempt={job['attempts']} "
-                    f"retry_in={delay}s "
-                    f"next_retry={retry_at} "
-                    f"error={error}"
-                )
-                await asyncio.sleep(INTER_JOB_DELAY)
-                continue
-
-            # A rename may have arrived during backend queries. The old result
-            # remains useful audit history only; it must not become current state.
-            if timeline.latest_rename_revision(registry_entry_id) != revision:
-                await journal.async_mark_superseded(revision)
-                await trace.async_write(
-                    "TIMELINE STALE "
-                    f"registry={registry_entry_id} "
-                    f"revision={revision} "
-                    "journal=superseded"
-                )
-                await asyncio.sleep(INTER_JOB_DELAY)
-                continue
-
-            for window in result["windows"]:
-                await trace.async_write(
-                    "WINDOW "
-                    f"registry={registry_entry_id} "
-                    f"logical={window['logical_entity_id']} "
-                    f"source={window['entity_id']} "
-                    f"target={result['current_entity_id']} "
-                    f"start={window['start']} "
-                    f"stop={window['stop']} "
-                    f"source_records={window['source_records']} "
-                    f"unknown_target_records={window['unknown_target_records']} "
-                    f"source_measurements={window['source_measurements']} "
-                    f"unknown_target_measurements={window['unknown_target_measurements']} "
-                    f"source_units={','.join(window['source_units']) or '-'} "
-                    f"target_units={','.join(window['target_units']) or '-'}"
-                )
-
-            status = _classify(result)
-            saved = await journal.async_finish(
-                revision,
-                status=status,
-                analyzed_at=datetime.now(UTC).isoformat(),
-                duration_seconds=result["duration_seconds"],
-                window_count=len(result["windows"]),
-                ready_windows=result["ready_windows"],
-                no_source_windows=result["no_source_windows"],
-                conflict_windows=result["conflict_windows"],
-                source_records=result["source_records"],
-                unknown_target_records=result["unknown_target_records"],
-                source_measurements=result["source_measurements"],
-                unknown_target_measurements=result["unknown_target_measurements"],
-                source_units=result["source_units"],
-                target_units=result["target_units"],
-                current_unit=result["current_unit"],
-                current_unit_known=result["current_unit_known"],
-                merge_allowed=result["merge_allowed"],
-                merge_block_reason=result["merge_block_reason"],
-                windows=result["windows"],
-            )
-
-            if not saved:
-                await trace.async_write(
-                    "TIMELINE STALE "
-                    f"registry={registry_entry_id} "
-                    f"revision={revision} "
-                    "journal=superseded-during-save"
-                )
-                await asyncio.sleep(INTER_JOB_DELAY)
-                continue
-
-            await trace.async_write(
-                "TIMELINE DONE "
-                f"registry={registry_entry_id} "
-                f"revision={revision} "
-                f"current={result['current_entity_id']} "
-                f"result={status} "
-                f"windows={len(result['windows'])} "
-                f"ready_windows={result['ready_windows']} "
-                f"no_source_windows={result['no_source_windows']} "
-                f"conflict_windows={result['conflict_windows']} "
-                f"source_records={result['source_records']} "
-                f"unknown_target_records={result['unknown_target_records']} "
-                f"source_measurements={result['source_measurements']} "
-                f"unknown_target_measurements={result['unknown_target_measurements']} "
-                f"source_units={','.join(result['source_units']) or '-'} "
-                f"target_units={','.join(result['target_units']) or '-'} "
-                f"current_unit={result['current_unit'] or '-'} "
-                f"current_unit_known={result['current_unit_known']} "
-                f"merge_allowed={result['merge_allowed']} "
-                f"duration={result['duration_seconds']:.3f}s"
-            )
-
-            async_sync_conflict_issues(hass, entry, journal, timeline)
+            async with async_history_operation(
+                hass, trace, f"source=Worker action=analysis revision={job['timeline_event_id']}"
+            ):
+                await _async_process_analysis(hass, entry, timeline, journal, trace, backend, job)
             await asyncio.sleep(INTER_JOB_DELAY)
     finally:
         await trace.async_write(

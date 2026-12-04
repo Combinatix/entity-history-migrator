@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.8.18 (feature branch, test build; not released)  
+**Current source:** 0.8.19 (feature branch, test build; not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-04
 
@@ -8,7 +8,7 @@ This is the single authoritative plan of future versions. It is a living documen
 
 | Version | Scope | Status |
 |---|---|---|
-| 0.8.18 | Migrator and read-only Orphanic baseline | Implemented; runtime coverage is partial |
+| 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | 0.8.19 test candidate; validate before ownership revision |
 | 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) | Agreed direction; design and implementation pending |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
@@ -20,7 +20,7 @@ This is the single authoritative plan of future versions. It is a living documen
 - Proven same stable registry identity: safe automatic migration; foreign or unknown ownership: Conflict Repair, even without temporal overlap.
 - Detect conflicts on Create, Rename and Restore, including target-only history. Reuse existing conflict dialogs.
 - Retain the separate database-only Ledger and extend ownership lookup across registry identities; record interval/event metadata, not attributes on every sample.
-- Worker is the sole EHM Ledger writer. Preserve Timeline and Journal in HA storage, auditability, legacy data compatibility and recovery.
+- Preserve the shared history-operation lock introduced in 0.8.19: Worker, Registry Listener, startup reconciliation and Repairs serialize history mutations without adding a persistent queue. Preserve Timeline and Journal in HA storage, auditability, legacy data compatibility and recovery.
 - Resolve Merge eligibility, Ignore scope, ownership transfer, archive and upgrade semantics before implementation; do not treat these open proposals as approved.
 - Verify Issue #2 and existing migration/deletion/restoration workflows against the acceptance matrix in the checkpoint. Orphanic remains a read-only detector; no actual Orphanic Delete in 0.9.x.
 

@@ -27,6 +27,7 @@ from ..const import (
     MIGRATION_TIMEOUT,
 )
 
+from ..trace import trace_ledger_event
 from .base import BackendCapabilities, HistoryBackend, LedgerEntry, PhysicalHistory
 
 CONF_INFLUXDB_ENTRY_ID = "influxdb_entry_id"
@@ -548,32 +549,39 @@ class InfluxDBFluxBackend(HistoryBackend):
 
     def append_ledger_entry(self, entry: LedgerEntry) -> None:
         """Append one metadata point; retries with the same record ID are safe."""
-        existing = self.list_ledger_entries(entry["registry_entry_id"])
-        if any(item["record_id"] == entry["record_id"] for item in existing):
-            return
-
-        point = (
-            Point(_LEDGER_MEASUREMENT)
-            .tag("registry_entry_id", entry["registry_entry_id"])
-            .tag("record_id", entry["record_id"])
-            .tag("kind", entry["kind"])
-            .tag("timeline_event_id", entry["timeline_event_id"])
-            .tag("operation_id", entry["operation_id"])
-            .tag("logical_entity_id", entry["logical_entity_id"])
-            .tag("physical_entity_id", entry["physical_entity_id"])
-            .tag("segment_start", entry["start"])
-            .tag("segment_stop", entry["stop"])
-            .tag("created_at", entry["created_at"])
-            .field("record_count", int(entry["record_count"]))
-            .time(datetime.fromisoformat(entry["created_at"]))
-        )
-
-        client = self._new_client()
         try:
-            client.write_api(write_options=SYNCHRONOUS).write(
-                bucket=self.settings["bucket"],
-                org=self.settings["organization"],
-                record=point,
+            existing = self.list_ledger_entries(entry["registry_entry_id"])
+            if any(item["record_id"] == entry["record_id"] for item in existing):
+                trace_ledger_event("LEDGER SKIP", entry)
+                return
+
+            point = (
+                Point(_LEDGER_MEASUREMENT)
+                .tag("registry_entry_id", entry["registry_entry_id"])
+                .tag("record_id", entry["record_id"])
+                .tag("kind", entry["kind"])
+                .tag("timeline_event_id", entry["timeline_event_id"])
+                .tag("operation_id", entry["operation_id"])
+                .tag("logical_entity_id", entry["logical_entity_id"])
+                .tag("physical_entity_id", entry["physical_entity_id"])
+                .tag("segment_start", entry["start"])
+                .tag("segment_stop", entry["stop"])
+                .tag("created_at", entry["created_at"])
+                .field("record_count", int(entry["record_count"]))
+                .time(datetime.fromisoformat(entry["created_at"]))
             )
-        finally:
-            client.close()
+
+            client = self._new_client()
+            try:
+                client.write_api(write_options=SYNCHRONOUS).write(
+                    bucket=self.settings["bucket"],
+                    org=self.settings["organization"],
+                    record=point,
+                )
+            finally:
+                client.close()
+        except Exception as err:
+            trace_ledger_event("LEDGER ERROR", entry, error=type(err).__name__)
+            raise
+        else:
+            trace_ledger_event("LEDGER APPEND", entry)

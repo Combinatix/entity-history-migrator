@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-04 (0.8.18 test candidate)  
+**Last updated:** 2026-12-04 (0.8.19 test candidate)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.8.18` (runtime validation pending)  
+**Feature-branch test build:** `0.8.19` (runtime validation pending)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
 **Last runtime-validated migration baseline:** `0.7.7`  
 **Integration:** `entity_history_migrator`  
@@ -312,3 +312,10 @@ User report, 2026-12-04: Existing restored-entity Repair disappeared after Core 
 ### Ownership revision — Issue #2 (2026-12-04)
 
 **USER-REPORTED FAILURE (0.8.18):** Delete counter.aaaa3 → Keep history → create counter.aaa → rename to counter.aaaa3; no conflict Repair appeared. Expected distinct registry identities; exact IDs, counts, time boundaries and trace evidence remain to be verified. Source inspection confirms the current analysis can miss target history outside the analyzed ownership windows and that normal Create does not queue analysis. The 0.9.x revision is planned, not implemented or tested. See the [current checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) for the full planned acceptance matrix and [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2). Actual Orphanic Deletion is provisionally deferred to 0.10.x; it remains a prerequisite for 1.0.0.
+
+### 0.8.19 — History synchronization and trace (test candidate)
+
+- Automated isolated tests: shared history lock across callers, no overlap, release on exception, cancellation while waiting, repeated cancellation during real executor work, trace operation correlation, current revision checks and Worker dispatch coverage. CI outcome must be checked against the exact build commit.
+- Runtime **NOT TESTED**: rapid rename of a queued entity during a large queue; Delete/Restore and Repair preparation during active migration; reload during COPY/DELETE/metadata write; DB outage; startup reconciliation; Ready, Merge, conflict Delete, Archive, Ignore, deletion Keep/Delete and Orphanic regression. Use a disposable bucket and check exact source/target counts, owned intervals and persistent state.
+- Trace acceptance: match operation IDs for LOCK ACQUIRED/RELEASED and Ledger APPEND/SKIP/ERROR; protected intervals must not overlap. Check cancellation while waiting and during executor writes, file rotation and diagnostic failures. The lock does not provide external-writer atomicity or new crash-recovery semantics.
+- Issue #2 and the existing ownership behavior are unchanged; ownership revision remains deferred to 0.9.x.

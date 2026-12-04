@@ -24,6 +24,7 @@ from .const import (
     DOMAIN,
     PLATFORMS,
 )
+from .helpers import async_history_operation, async_run_write
 from .migrator.journal import ProcessingJournal
 from .migrator.ledger import (
     ensure_deletion_history_ledger,
@@ -272,17 +273,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             async_remove_deletion_issue(hass, deletion_event)
         restored_closed = await _async_resolve_restoration(deletion_event)
         try:
-            lifecycle_events = timeline.lifecycle_events_through(
-                str(deletion_event["registry_entry_id"]),
-                str(deletion_event["id"]),
-            )
-            summary = await hass.async_add_executor_job(
-                ensure_deletion_history_ledger,
-                backend,
-                deletion_event,
-                lifecycle_events,
-                journal.entries(),
-            )
+            async with async_history_operation(
+                hass, trace, f"source=Startup action=deletion_metadata event={deletion_event['id']}"
+            ):
+                lifecycle_events = timeline.lifecycle_events_through(
+                    str(deletion_event["registry_entry_id"]),
+                    str(deletion_event["id"]),
+                )
+                summary = await async_run_write(
+                    hass, ensure_deletion_history_ledger, backend, deletion_event,
+                    lifecycle_events, journal.entries(),
+                )
             if create_deletion_repair and not restored_closed:
                 resolved = await hass.async_add_executor_job(
                     has_deletion_decision, backend, deletion_event
@@ -390,16 +391,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
             deletion_summary = None
             try:
-                lifecycle_events = timeline.lifecycle_events_through(
-                    registry_entry_id, timeline_event["id"]
-                )
-                deletion_summary = await hass.async_add_executor_job(
-                    ensure_deletion_history_ledger,
-                    backend,
-                    timeline_event,
-                    lifecycle_events,
-                    journal.entries(),
-                )
+                async with async_history_operation(
+                    hass, trace,
+                    f"source=Registry action=deletion_metadata event={timeline_event['id']}",
+                ):
+                    # A callback waiting across reload must not write through an old backend.
+                    if hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("journal") is not journal:
+                        return
+                    lifecycle_events = timeline.lifecycle_events_through(
+                        registry_entry_id, timeline_event["id"]
+                    )
+                    deletion_summary = await async_run_write(
+                        hass, ensure_deletion_history_ledger, backend, timeline_event,
+                        lifecycle_events, journal.entries(),
+                    )
             except Exception:  # noqa: BLE001
                 _LOGGER.warning(
                     "Deletion of %s was recorded in the timeline but its "

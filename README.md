@@ -2,7 +2,7 @@
 
 A custom integration for [Home Assistant](https://www.home-assistant.io/) that tracks entity lifecycle changes and helps reconcile historical data stored in InfluxDB.
 
-**Current source version: 0.8.18 (feature branch; test build, not released)**  
+**Current source version: 0.8.19 (feature branch; test build, not released)**  
 **Status:** Active development. See [`TESTS.md`](TESTS.md) for the distinction between verified runtime behavior, static checks, and pending tests.
 
 ## What it does
@@ -15,7 +15,7 @@ A custom integration for [Home Assistant](https://www.home-assistant.io/) that t
 - Provides user-approved conflict actions such as Merge, Delete, Rename historical data (archive), and Ignore.
 - Can offer a separate deleted-entity history decision when that option is enabled.
 
-The integration uses lifecycle and Ledger evidence for ownership. In 0.8.18, conflict detection is limited to the analyzed migration windows; foreign or unknown target history outside these windows can escape detection. See [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) and the roadmap for the planned ownership revision.
+The integration uses lifecycle and Ledger evidence for ownership. In 0.8.19, conflict detection is limited to the analyzed migration windows; foreign or unknown target history outside these windows can escape detection. See [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) and the roadmap for the planned ownership revision.
 
 ## Requirements
 

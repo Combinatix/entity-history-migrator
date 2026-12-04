@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.19 — 2026-12-04 — History operation synchronization and trace
+
+- Add a shared, reload-stable history lock around each Worker analysis/write/decision and deletion metadata preparation in startup, Registry Listener and Repairs. The existing Worker lifetime lock, Journal/Timeline locks, scheduling priorities and delays remain separate; lifecycle facts and rename revisions do not wait for the history lock.
+- Drain executor mutations before releasing the lock on cancellation, including repeated cancellation. Revalidate claimed Worker jobs and loaded Repair/Registry contexts after waiting. Preserve existing storage schemas, ownership rules, migration algorithms and Orphanic scan behavior.
+- Trace lock acquisition, contention, release, cancellation and Ledger append/duplicate-skip/error with operation IDs; serialize trace file rotation across executor threads. No new history queue or single-writer refactor.
+- Isolated concurrency tests and existing CI checks are required; live HA/InfluxDB regression and recovery tests remain pending.
+
 ## 0.8.18 — 2026-12-04 — Compact General settings
 
 - Settings → General shows the inherited connection notice first and the database type, URL, organization, bucket and SSL verification in one native read-only multiline field, followed by the trace checkbox. The frontend renders ConstantSelector labels as plain text with a fixed 24 px margin between fields, so a native multiline text selector is used instead of custom frontend styling.

@@ -30,6 +30,7 @@ from .ledger import (
 )
 from .timeline import EntityTimeline, TimelineEvent
 from ..helpers import format_timestamp, unit_classes
+from ..helpers import async_history_operation, async_run_write
 
 _LOGGER = logging.getLogger(f"{__package__.rsplit('.', 1)[0]}.repairs")
 
@@ -718,17 +719,28 @@ class EntityDeletionRepairFlow(RepairsFlow):
         timeline: EntityTimeline,
         backend: HistoryBackend,
         event: TimelineEvent,
-    ) -> list[DeletionSegment]:
-        lifecycle_events = timeline.lifecycle_events_through(
-            str(event["registry_entry_id"]), str(event["id"])
-        )
-        return await self.hass.async_add_executor_job(
-            prepare_deletion_history,
-            backend,
-            event,
-            lifecycle_events,
-            journal.entries(),
-        )
+    ) -> tuple[str | None, list[DeletionSegment]]:
+        loaded = self.hass.data.get(DOMAIN, {}).get(self.data["entry_id"], {})
+        async with async_history_operation(
+            self.hass, loaded.get("trace"),
+            f"source=Repairs action=deletion_plan event={event['id']}",
+        ):
+            current = self._loaded_data()
+            if current is None or current[1] is not journal or current[3] is not backend:
+                raise RuntimeError("Integration reloaded while preparing deletion plan")
+            state = await self.hass.async_add_executor_job(
+                deletion_decision_state, backend, event
+            )
+            if state in {"keep_complete", "delete_complete"}:
+                return state, []
+            lifecycle_events = timeline.lifecycle_events_through(
+                str(event["registry_entry_id"]), str(event["id"])
+            )
+            plan = await async_run_write(
+                self.hass, prepare_deletion_history, backend, event,
+                lifecycle_events, journal.entries(),
+            )
+            return state, plan
 
     async def _async_placeholders(
         self,
@@ -768,13 +780,10 @@ class EntityDeletionRepairFlow(RepairsFlow):
         if request is not None and request["status"] == "queued":
             return self.async_abort(reason="deletion_queued")
         try:
-            decision_state = await self.hass.async_add_executor_job(
-                deletion_decision_state, backend, event
-            )
+            decision_state, plan = await self._plan(journal, timeline, backend, event)
             if decision_state in {"keep_complete", "delete_complete"}:
                 async_remove_deletion_issue(self.hass, event)
                 return self.async_abort(reason="already_resolved")
-            plan = await self._plan(journal, timeline, backend, event)
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Could not inspect deleted entity history")
             return self.async_abort(reason="history_backend_unavailable")
@@ -824,7 +833,10 @@ class EntityDeletionRepairFlow(RepairsFlow):
         if not backend.write_enabled or not backend.capabilities.supports_delete:
             return self.async_abort(reason="deletion_write_disabled")
         try:
-            self._approved = await self._plan(journal, timeline, backend, event)
+            decision_state, self._approved = await self._plan(journal, timeline, backend, event)
+            if decision_state in {"keep_complete", "delete_complete"}:
+                async_remove_deletion_issue(self.hass, event)
+                return self.async_abort(reason="already_resolved")
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Could not inspect deleted entity history")
             return self.async_abort(reason="history_backend_unavailable")
@@ -855,7 +867,10 @@ class EntityDeletionRepairFlow(RepairsFlow):
         if backend.storage_identity != self._storage_identity:
             return self.async_abort(reason="deletion_target_changed")
         try:
-            plan = await self._plan(journal, timeline, backend, event)
+            decision_state, plan = await self._plan(journal, timeline, backend, event)
+            if decision_state in {"keep_complete", "delete_complete"}:
+                async_remove_deletion_issue(self.hass, event)
+                return self.async_abort(reason="already_resolved")
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Could not inspect deleted entity history")
             return self.async_abort(reason="history_backend_unavailable")

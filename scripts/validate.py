@@ -336,6 +336,10 @@ def main() -> int:
     restoration_tests["run_tests"](COMPONENT)
     check(True, "Restoration lifecycle, approval race, stale dialog and history scope tests passed")
 
+    history_tests = runpy.run_path(str(ROOT / "scripts" / "test_history_synchronization.py"))
+    history_tests["run_tests"](COMPONENT)
+    check(True, "History synchronization and cancellation tests passed")
+
     python_files = sorted(COMPONENT.rglob("*.py")) + [Path(__file__)]
     for path in python_files:
         source = path.read_text(encoding="utf-8")

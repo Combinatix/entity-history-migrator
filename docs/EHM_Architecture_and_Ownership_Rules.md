@@ -1,13 +1,13 @@
 # Entity History Migrator — architektura a pravidla vlastnictví historie
 
 **Datum:** 2026-12-04  
-**Implementovaný stav:** 0.8.18  
+**Implementovaný stav:** 0.8.19  
 **Plánovaná revize:** 0.9.x  
 **Repository:** [Combinatix/entity-history-migrator](https://github.com/Combinatix/entity-history-migrator)  
 **Výchozí větev:** `feature/orphanic-0.8.0`  
 **Dokumentační checkpoint:** [`5dc056f`](https://github.com/Combinatix/entity-history-migrator/commit/5dc056feed1e19c7d6590458ee9b0e6ddb7703a5)
 
-Tento dokument popisuje odpovědnosti jednotlivých komponent EHM, implementovaná pravidla verze 0.8.18 a dohodnutý směr revize vlastnictví historie pro 0.9.x. Vychází z obou checkpointů uložených v repozitáři a zachovává přehled z navazující diskuse. Plánované chování není dosud implementováno. Otevřené otázky nejsou schválenou specifikací implementace.
+Tento dokument popisuje odpovědnosti jednotlivých komponent EHM, implementovaná pravidla verze 0.8.19 a dohodnutý směr revize vlastnictví historie pro 0.9.x. Vychází z obou checkpointů uložených v repozitáři a zachovává přehled z navazující diskuse. Plánované chování není dosud implementováno. Otevřené otázky nejsou schválenou specifikací implementace.
 
 ## 1. Architektura EHM
 
@@ -152,7 +152,7 @@ Současné pořadí priorit:
 
 Worker používá interval kontroly fronty 5 sekund. Mezi jednotlivými jobs má prodlevu 10 sekund. Výchozí settling delay po přejmenování je 60 sekund.
 
-V současnosti není jediným zapisovatelem do Ledgeru. To se změní v 0.9.x.
+Worker není jediným zapisovatelem do Ledgeru. Od 0.8.19 používá s Registry Listenerem, startup reconciliation a Repairs společný `history_lock` pro celé databázové operace. Zámek se nedrží během čekání na další úlohu. Stávající `worker_lock` nadále chrání životní cyklus Workeru.
 
 ### 1.7 Repairs
 
@@ -191,11 +191,11 @@ Scanner je samostatný background task. Nepoužívá Worker a nezkoumá vlastnic
 
 Zaznamenává události, analýzy, operace a výsledky jednotlivých modulů. Používá prefixy `[EHM]`, `[Migrator]` a `[Orphanic]`.
 
-Není zdrojem vlastnictví ani podkladem pro automatickou migraci.
+Od 0.8.19 loguje také LOCK WAIT/ACQUIRED/RELEASED/CANCELLED a LEDGER APPEND/SKIP/ERROR s identifikátorem operace. Zápisy a rotace souboru jsou synchronizované napříč vlákny. Není zdrojem vlastnictví ani podkladem pro automatickou migraci.
 
 ---
 
-## 2. Současná pravidla — 0.8.18
+## 2. Současná pravidla — 0.8.19
 
 ### 2.1 Identita entity
 
@@ -354,24 +354,11 @@ Nová pravidla:
 - Restore nesmí obnovit již zaniklé vlastnictví.
 - Nedostupný nebo nekonzistentní Ledger nesmí vést k nebezpečné databázové operaci.
 
-### 3.3 Worker jako jediný zapisovatel
+### 3.3 Serializace databázových operací
 
-Nový tok informací by měl vypadat následovně:
+Namísto výhradního zapisovatele zachováváme zavedenou architekturu s více volajícími a společným `history_lock` (0.8.19). Worker, Registry Listener, startup reconciliation a Migrator Repairs získávají zámek před přípravou nebo změnou Ledgeru a související historie. Celá logická operace včetně verifikace a zápisu metadat probíhá pod zámkem. Zámek přetrvává reload; executor zápis musí doběhnout před jeho uvolněním. Timeline a Journal mají vlastní zámky; lifecycle události a registrace rename revizí nejsou blokovány databázovou operací. Zámek nechrání před externím zapisovatelem ani nenahrazuje obnovu po pádu. Orphanic scan zůstává samostatný a read-only.
 
-```mermaid
-flowchart TD
-    HA[HA Entity Registry] --> RL[Registry Listener]
-    RL --> T[Timeline: lifecycle fakta]
-    RL --> J[Journal: požadavky a rozhodnutí]
-    R[Repairs: rozhodnutí uživatele] --> J
-    T --> W[Worker: analýza, vlastnictví a operace]
-    J --> W
-    W --> B[History Backend]
-    B --> H[(Historie entit)]
-    B --> L[(Ledger)]
-```
-
-Registry Listener ani Repairs již nebudou zapisovat do Ledgeru přímo. Worker bude odpovídat za pořadí operací, jejich konzistenci a aktualizaci vlastnictví. Repairs mohou Ledger číst při přípravě podkladů, nikoliv měnit jeho obsah.
+V 0.9.x zachováme tuto serializaci při rozšíření pravidel vlastnictví. Nezavádíme novou frontu požadavků na metadata.
 
 ### 3.4 Řešení konfliktů
 
@@ -409,7 +396,7 @@ Musíme také počítat s tím, že EHM nemůže zabránit samotné HA InfluxDB 
 | Orphanic | Detekce opuštěné historie | RAM + persistentní Ignore List |
 | TraceLog | Diagnostika | Log soubor |
 
-Není potřeba zásadně předělávat architekturu EHM. Potřebujeme především sjednotit pravidla vlastnictví, rozšířit vyhodnocování Ledgeru a centralizovat jeho správu pod Worker.
+Není potřeba zásadně předělávat architekturu EHM. Potřebujeme především sjednotit pravidla vlastnictví, rozšířit vyhodnocování Ledgeru a zachovat serializaci jeho databázových operací.
 
 Přesná implementace nového modelu a pravidla Merge a Ignore ještě nejsou definitivně uzavřena.
 
