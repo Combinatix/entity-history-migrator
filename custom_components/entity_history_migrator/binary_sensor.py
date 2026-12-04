@@ -6,7 +6,7 @@ from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.const import EntityCategory
 
 from .const import DOMAIN
-from .orphanic import OrphanicManager
+from .orphanic.manager import OrphanicManager
 
 SCAN_INTERVAL = timedelta(seconds=5)
 

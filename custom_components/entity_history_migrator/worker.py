@@ -5,18 +5,15 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 import logging
-import os
-from pathlib import Path
 import time
 from typing import TypedDict
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.util import unit_conversion
 
-from ..backends.base import HistoryBackend, LedgerEntry
-from ..const import (
+from .backends.base import HistoryBackend, LedgerEntry
+from .const import (
     CONF_CREATE_DELETION_REPAIR,
     CONF_MIGRATION_DELAY,
     CONF_TRACE_LOG_ENABLED,
@@ -30,14 +27,12 @@ from ..const import (
     STATUS_FAILED,
     STATUS_NO_SOURCE,
     STATUS_READY,
-    TRACE_LOG_FILENAME,
-    TRACE_LOG_MAX_BYTES,
     VERSION,
     WORKER_POLL_INTERVAL,
 )
-from .journal import DeletionRequest, ProcessingJournal
-from .ownership import OwnershipTimelineError, derive_ownership_intervals
-from .ledger import (
+from .migrator.journal import DeletionRequest, ProcessingJournal
+from .migrator.ownership import OwnershipTimelineError, derive_ownership_intervals
+from .migrator.ledger import (
     DeletionPlanChanged,
     append_archive_record,
     append_segment_state,
@@ -46,14 +41,16 @@ from .ledger import (
     keep_deletion_history,
     latest_segment_states,
 )
-from ..repairs import (
+from .migrator.repairs import (
     async_create_deletion_issue,
     async_remove_deletion_issue,
     async_sync_conflict_issues,
 )
-from .timeline import EntityTimeline, TimelineEvent
+from .migrator.timeline import EntityTimeline, TimelineEvent
+from .helpers import unit_classes
+from .trace import TraceLog
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(f"{__package__}.engine.worker")
 
 _EPOCH = "1970-01-01T00:00:00.000000Z"
 
@@ -119,63 +116,6 @@ class AnalysisResult(TypedDict):
     duration_seconds: float
 
 
-class TraceLog:
-    """Detailed trace for HA debug logging and the optional disk audit file.
-
-    Home Assistant debug logging and the disk trace are intentionally separate:
-    the standard HA action controls `_LOGGER.debug()`, while the integration
-    option controls `/config/entity_history_migrator.log`. This keeps normal
-    operation quiet but still allows a persistent trace without changing HA's
-    global logging level.
-    """
-
-    def __init__(self, hass: HomeAssistant, *, write_file: bool = False) -> None:
-        self._hass = hass
-        self._write_file = write_file
-        self._path = Path(hass.config.path(TRACE_LOG_FILENAME))
-        self._lock = asyncio.Lock()
-
-    async def async_write(self, message: str, *, module: str = "Migrator") -> None:
-        """Emit one trace line to HA debug and optionally to the disk trace."""
-        _LOGGER.debug("[%s] %s", module, message)
-        if not self._write_file:
-            return
-
-        line = f"{datetime.now(UTC).isoformat()} [{module}] {message}\n"
-        async with self._lock:
-            await self._hass.async_add_executor_job(self._write, line)
-
-    def _write(self, line: str) -> None:
-        """Blocking file write executed in HA executor."""
-        if self._path.exists() and self._path.stat().st_size >= TRACE_LOG_MAX_BYTES:
-            rotated = Path(f"{self._path}.1")
-            try:
-                rotated.unlink(missing_ok=True)
-                os.replace(self._path, rotated)
-            except OSError:
-                pass
-
-        with self._path.open("a", encoding="utf-8", newline="") as file:
-            file.write(line)
-
-
-def _unit_classes(unit: str) -> set[str]:
-    """Return Home Assistant conversion classes which recognize a unit."""
-    classes: set[str] = set()
-    base = unit_conversion.BaseUnitConverter
-    for candidate in vars(unit_conversion).values():
-        if (
-            isinstance(candidate, type)
-            and candidate is not base
-            and issubclass(candidate, base)
-            and unit in getattr(candidate, "VALID_UNITS", set())
-        ):
-            unit_class = getattr(candidate, "UNIT_CLASS", None)
-            if isinstance(unit_class, str):
-                classes.add(unit_class)
-    return classes
-
-
 def _merge_units_compatible(
     source_units: set[str],
     target_units: set[str],
@@ -197,7 +137,7 @@ def _merge_units_compatible(
     if len(detected) <= 1:
         return True, None
 
-    class_sets = [_unit_classes(unit) for unit in detected]
+    class_sets = [unit_classes(unit) for unit in detected]
     if all(class_sets):
         common = set.intersection(*class_sets)
         if common:

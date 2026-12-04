@@ -2,6 +2,15 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.16 — 2026-12-04 — Module restructuring and shared helpers
+
+- Move Migrator-specific Timeline, Journal, Ledger, ownership, status and Repairs into migrator/; split Orphanic into orphanic/manager.py and orphanic/repairs.py. Keep HA platform entry points and shared Worker in the integration root, with a thin Repairs dispatcher.
+- Extract TraceLog into trace.py and preserve original logger names and trace file behavior.
+- Use HA split_entity_id, ConfigEntries.async_entries(include_disabled=False) and UNIT_CONVERTERS; share unit_classes and display timestamp formatting in helpers.py. Invalid timestamp display is consistently Unavailable; missing remains an em dash. Native split rejects IDs with an empty domain or object ID.
+- Share the per-flow history bounds cache helper without sharing data between flows, and reuse Journal.current_conflicts.
+- Retain all entity/device IDs, storage keys/versions, ledger measurement, issue IDs, existing navigation, five-second polling and manual scan policy. No migration algorithm, backend query, or history operation changes.
+- Preserve existing isolated tests and add a separate native HA 2026.11.0 compatibility job for units, timestamps, entity IDs, config entry filtering, imports and identifiers. Runtime validation against the user's HA and InfluxDB remains necessary.
+
 ## 0.8.15 — 2026-12-04 — Session-local Orphanic inventory and Scope labels
 
 - Keep Orphanic scan records and last successful scan only in RAM. Every HA restart or integration reload starts with an empty inventory, not_scanned status and no Orphanic Repair; only Ignore List and database identity are persisted.

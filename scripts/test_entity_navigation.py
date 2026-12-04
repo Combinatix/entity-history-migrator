@@ -150,14 +150,15 @@ def run_tests(component: Path) -> None:
         ConstantSelector=lambda config: config,
         ConstantSelectorConfig=lambda **kw: kw,
     )
-    tree = ast.parse((component / "orphanic.py").read_text(encoding="utf-8"))
-    flow_node = next(node for node in tree.body
+    tree = ast.parse((component / "orphanic" / "manager.py").read_text(encoding="utf-8"))
+    flow_tree = ast.parse((component / "orphanic" / "repairs.py").read_text(encoding="utf-8"))
+    flow_node = next(node for node in flow_tree.body
                      if isinstance(node, ast.ClassDef) and node.name == "OrphanicRepairFlow")
     module = ast.Module(body=[ast.parse("from __future__ import annotations").body[0], flow_node],
                         type_ignores=[])
     scope = {**nav, "RepairsFlow": Flow, "OrphanicManager": Manager, "Any": Any,
              "Counter": Counter, "re": re, "vol": schema, "selector": selectors,
-             "DOMAIN": "entity_history_migrator", "_format_time": lambda _: "—",
+             "DOMAIN": "entity_history_migrator", "format_timestamp": lambda _: "—",
              "_LOGGER": logging.getLogger(__name__),
              "data_entry_flow": SimpleNamespace(Optional=lambda key, default, visible:
                  (key, default, visible["field"], visible["value"]))}
@@ -701,7 +702,7 @@ def run_tests(component: Path) -> None:
     asyncio.run(exercise_settings())
 
     # Test the real read-only status projection and gate with isolated HA stubs.
-    status_tree = ast.parse((component / "migrator_status.py").read_text(encoding="utf-8"))
+    status_tree = ast.parse((component / "migrator" / "status.py").read_text(encoding="utf-8"))
     constants_tree = ast.parse((component / "const.py").read_text(encoding="utf-8"))
     status_scope = {"Counter": Counter, "DOMAIN": "entity_history_migrator",
                     "ISSUE_PREFIX": "history_conflict_", "LEGACY_DELETION_ISSUE_PREFIX": "entity_deleted_"}

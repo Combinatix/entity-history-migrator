@@ -20,14 +20,13 @@ from influxdb_client.client.write_api import SYNCHRONOUS
 from homeassistant.components.influxdb.const import API_VERSION_2, CONF_BUCKET, CONF_ORG
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_VERSION, CONF_TOKEN, CONF_URL, CONF_VERIFY_SSL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, split_entity_id
 
 from ..const import (
     BACKEND_INFLUXDB_FLUX,
     MIGRATION_TIMEOUT,
 )
 
-from ..helpers import split_entity_id
 from .base import BackendCapabilities, HistoryBackend, LedgerEntry, PhysicalHistory
 
 CONF_INFLUXDB_ENTRY_ID = "influxdb_entry_id"
@@ -50,9 +49,8 @@ def home_assistant_influxdb_entries(hass: HomeAssistant) -> list[ConfigEntry]:
     """Return enabled Home Assistant InfluxDB v2 entries with connection data."""
     return [
         entry
-        for entry in hass.config_entries.async_entries("influxdb")
-        if entry.disabled_by is None
-        and entry.data.get(CONF_API_VERSION) == API_VERSION_2
+        for entry in hass.config_entries.async_entries("influxdb", include_disabled=False)
+        if entry.data.get(CONF_API_VERSION) == API_VERSION_2
         and all(entry.data.get(key) for key in (CONF_URL, CONF_ORG, CONF_BUCKET, CONF_TOKEN))
     ]
 

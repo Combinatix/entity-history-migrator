@@ -6,7 +6,7 @@ from collections import Counter
 
 from homeassistant.helpers import issue_registry as ir
 
-from .const import (
+from ..const import (
     DOMAIN, STATUS_PENDING, STATUS_ANALYZING, STATUS_RETRY, STATUS_READY,
     STATUS_MIGRATING, STATUS_APPROVED_MERGE, STATUS_APPROVED_DELETE,
     STATUS_APPROVED_CUSTOM_TARGET, STATUS_COMPLETED, STATUS_CONFLICT,

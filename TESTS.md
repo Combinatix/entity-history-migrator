@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-04 (0.8.15 test candidate)  
+**Last updated:** 2026-12-04 (0.8.16 test candidate)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.8.15` (runtime validation pending; user confirmed 0.8.14 rename invalidation)  
+**Feature-branch test build:** `0.8.16` (runtime validation pending)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
 **Last runtime-validated migration baseline:** `0.7.7`  
 **Integration:** `entity_history_migrator`  
@@ -275,3 +275,14 @@ Test manual Clear Scan with active and ignored findings; restart and confirm per
 - No changes to migration algorithms, history operations, existing unique IDs or source directory layout.
 
 Check old Ignore List survives upgrade and restart; old Repair disappears; scan status not_scanned, Last scan and Orphaned entities unknown. Confirm zero after a successful empty scan, Clear Scan and rename reset, partial clear keeps valid timestamp, both wildcard Scope dialogs, and no scan-cache disk writes. Automated isolated tests cover storage migration, Ignore List writes and rollback, count projection, wildcard labels and generation races.
+
+### 0.8.16 automated and runtime checks
+
+- Move Migrator-specific Timeline, Journal, Ledger, ownership, status and Repairs into migrator/; split Orphanic into orphanic/manager.py and orphanic/repairs.py. Keep HA platform entry points and shared Worker in the integration root, with a thin Repairs dispatcher.
+- Extract TraceLog into trace.py and preserve original logger names and trace file behavior.
+- Use HA split_entity_id, ConfigEntries.async_entries(include_disabled=False) and UNIT_CONVERTERS; share unit_classes and display timestamp formatting in helpers.py. Invalid timestamp display is consistently Unavailable; missing remains an em dash. Native split rejects IDs with an empty domain or object ID.
+- Share the per-flow history bounds cache helper without sharing data between flows, and reuse Journal.current_conflicts.
+- Retain all entity/device IDs, storage keys/versions, ledger measurement, issue IDs, existing navigation, five-second polling and manual scan policy. No migration algorithm, backend query, or history operation changes.
+- Preserve existing isolated tests and add a separate native HA 2026.11.0 compatibility job for units, timestamps, entity IDs, config entry filtering, imports and identifiers. Runtime validation against the user's HA and InfluxDB remains necessary.
+
+Manual upgrade: remove the previous integration directory before copying the new one; do not remove .storage files. Verify startup, persisted Journal/Timeline and Ignore List, all existing entity and device IDs, conflict/deletion Repairs, trace logging, Orphanic Scan/Clear Scan and Settings. Use a disposable history target for migration write tests.

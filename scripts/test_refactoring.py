@@ -1,0 +1,185 @@
+"""Native HA compatibility and import smoke tests for the 0.8.16 refactor.
+
+Run with Home Assistant 2026.11.0 and the integration manifest dependency.
+No HA instance, database connection, or history writes are required.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from importlib import import_module
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from homeassistant.components.sensor import UNIT_CONVERTERS
+from homeassistant.config_entries import ConfigEntries, SOURCE_IGNORE
+from homeassistant.core import split_entity_id
+from homeassistant.util import dt as dt_util, unit_conversion
+
+from custom_components.entity_history_migrator import const, helpers
+from custom_components.entity_history_migrator import repairs as dispatch
+from custom_components.entity_history_migrator import sensor, button, binary_sensor, trace, worker
+from custom_components.entity_history_migrator.backends import influxdb_flux as flux
+from custom_components.entity_history_migrator.migrator import repairs, journal, timeline
+from custom_components.entity_history_migrator.orphanic import manager, repairs as orphanic_repairs
+
+
+def old_unit_classes(unit: str) -> set[str]:
+    """The original 0.8.15 algorithm, retained only as a regression oracle."""
+    classes: set[str] = set()
+    base = unit_conversion.BaseUnitConverter
+    for candidate in vars(unit_conversion).values():
+        if (
+            isinstance(candidate, type)
+            and candidate is not base
+            and issubclass(candidate, base)
+            and unit in getattr(candidate, "VALID_UNITS", set())
+        ):
+            unit_class = getattr(candidate, "UNIT_CLASS", None)
+            if isinstance(unit_class, str):
+                classes.add(unit_class)
+    return classes
+
+
+def test_units():
+    units = {unit for candidate in vars(unit_conversion).values()
+             if isinstance(candidate, type)
+             and issubclass(candidate, unit_conversion.BaseUnitConverter)
+             and candidate is not unit_conversion.BaseUnitConverter
+             for unit in getattr(candidate, "VALID_UNITS", set())}
+    units.update(unit for converter in UNIT_CONVERTERS.values()
+                 for unit in converter.VALID_UNITS)
+    assert units
+    for unit in units | {"", "__unknown_ehm_unit__"}:
+        assert helpers.unit_classes(unit) == old_unit_classes(unit), unit
+    assert helpers.unit_classes("__unknown_ehm_unit__") == set()
+    assert worker.unit_classes is repairs.unit_classes is helpers.unit_classes
+    ambiguous = [unit for unit in units if len(old_unit_classes(unit)) > 1]
+    print(f"PASS  All {len(units)} native units; {len(ambiguous)} ambiguous units")
+
+
+def test_timestamps():
+    original = dt_util.DEFAULT_TIME_ZONE
+    try:
+        dt_util.set_default_time_zone(ZoneInfo("Europe/Prague"))
+        assert helpers.format_timestamp(None) == "—"
+        assert helpers.format_timestamp("") == "—"
+        assert helpers.format_timestamp("not a timestamp") == "Unavailable"
+        assert helpers.format_timestamp("2026-02-31T12:00:00Z") == "Unavailable"
+        assert helpers.format_timestamp(42) == "Unavailable"
+        assert helpers.format_timestamp("2026-01-15T12:34:56Z") == "2026-01-15 13:34:56 CET"
+        assert helpers.format_timestamp("2026-07-15T12:34:56Z") == "2026-07-15 14:34:56 CEST"
+        assert helpers.format_timestamp("2026-10-25T02:30:00+02:00") == "2026-10-25 02:30:00 CEST"
+        assert helpers.format_timestamp("2026-10-25T02:30:00+01:00") == "2026-10-25 02:30:00 CET"
+        dt_util.set_default_time_zone(ZoneInfo("UTC"))
+        assert helpers.format_timestamp("2026-07-15T12:34:56Z") == "2026-07-15 12:34:56 UTC"
+    finally:
+        dt_util.set_default_time_zone(original)
+    assert repairs.format_timestamp is manager.format_timestamp is orphanic_repairs.format_timestamp is helpers.format_timestamp
+    print("PASS  Timestamp formats, invalid inputs, CET/CEST and DST overlap")
+
+
+def test_entity_ids():
+    assert flux.split_entity_id is repairs.split_entity_id is split_entity_id
+    for entity_id in ("sensor.esp_001_temperature", "switch.relay", "binary_sensor.door", "sun.sun"):
+        assert split_entity_id(entity_id) == tuple(entity_id.split(".", 1))
+    for bad in ("", "sensor", ".object", "sensor."):
+        try:
+            split_entity_id(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Native split accepted {bad!r}")
+    print("PASS  Native Entity ID splitting and invalid ID rejection")
+
+
+def test_config_entries():
+    valid = {flux.CONF_API_VERSION: flux.API_VERSION_2, flux.CONF_URL: "http://example.invalid",
+             flux.CONF_ORG: "org", flux.CONF_BUCKET: "bucket", flux.CONF_TOKEN: "token"}
+    def entry(entry_id, data, disabled_by=None, source="user"):
+        return SimpleNamespace(entry_id=entry_id, data=data, disabled_by=disabled_by, source=source)
+    entries = [entry("valid", valid), entry("disabled", valid, disabled_by="user"),
+               entry("old", {**valid, flux.CONF_API_VERSION: "1"}),
+               entry("ignored", valid, source=SOURCE_IGNORE)]
+    for key in (flux.CONF_URL, flux.CONF_ORG, flux.CONF_BUCKET, flux.CONF_TOKEN):
+        entries.append(entry("missing_" + key, {k: v for k, v in valid.items() if k != key}))
+        entries.append(entry("empty_" + key, {**valid, key: ""}))
+    fake_entries = SimpleNamespace(_entries=SimpleNamespace(
+        get_entries_for_domain=lambda domain: entries if domain == "influxdb" else []))
+    fake_entries.async_entries = lambda *args, **kwargs: ConfigEntries.async_entries(fake_entries, *args, **kwargs)
+    hass = SimpleNamespace(config_entries=fake_entries)
+    old = [e for e in fake_entries.async_entries("influxdb")
+           if e.disabled_by is None and e.data.get(flux.CONF_API_VERSION) == flux.API_VERSION_2
+           and all(e.data.get(key) for key in (flux.CONF_URL, flux.CONF_ORG, flux.CONF_BUCKET, flux.CONF_TOKEN))]
+    assert flux.home_assistant_influxdb_entries(hass) == old
+    assert [e.entry_id for e in old] == ["valid", "ignored"]
+    print("PASS  Native Config Entries filtering matches 0.8.15")
+
+
+async def test_imports_and_identity():
+    package = "custom_components.entity_history_migrator"
+    component = ROOT / "custom_components" / "entity_history_migrator"
+    for path in component.rglob("*.py"):
+        parts = path.relative_to(component).with_suffix("").parts
+        name = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+        import_module(package + ("." + name if name else ""))
+    assert worker.TraceLog is trace.TraceLog
+    assert trace._LOGGER.name == worker._LOGGER.name == package + ".engine.worker"
+    assert repairs._LOGGER.name == package + ".repairs"
+    assert manager._LOGGER.name == orphanic_repairs._LOGGER.name == package + ".orphanic"
+    assert journal._LOGGER.name == package + ".engine.journal"
+    assert isinstance(await dispatch.async_create_fix_flow(None, "test", None), repairs.HistoryConflictRepairFlow)
+    assert isinstance(await dispatch.async_create_fix_flow(None, "test", {"repair_type": "deletion"}), repairs.EntityDeletionRepairFlow)
+    assert isinstance(await dispatch.async_create_fix_flow(None, "test", {"repair_type": "orphanic"}), orphanic_repairs.OrphanicRepairFlow)
+    # The former two lazy caches must remain isolated per flow.
+    a, b = repairs.HistoryConflictRepairFlow(), repairs.EntityDeletionRepairFlow()
+    cache = repairs._history_cache(a)
+    cache[("target", "sensor.test")] = (None, None)
+    assert repairs._history_cache(a) is cache and repairs._history_cache(b) == {}
+    assert repairs._history_cache(a) is not repairs._history_cache(b)
+    records = [{"status": "conflict"}, {"status": "ready"}]
+    mock_journal = SimpleNamespace(current_entries=lambda _: records)
+    assert journal.ProcessingJournal.current_conflicts(mock_journal, None) == (records[0],)
+    entry = SimpleNamespace(entry_id="test")
+    fake_manager = SimpleNamespace()
+    entities = [(sensor.MigratorCountSensor(entry, None, None, key, name, icon),
+                 f"test_{key}", "test")
+                for key, name, icon in sensor._SENSOR_DEFINITIONS]
+    entities.extend((sensor.OrphanicCountSensor(entry, fake_manager, key, name, icon),
+                     f"test_orphanic_{key}", "test_orphanic")
+                    for key, name, icon in (("orphaned", "Orphaned entities", "mdi:database-alert"),
+                                            ("ignored", "Ignored entities", "mdi:database-minus")))
+    entities.extend((cls(entry, fake_manager), "test_orphanic_" + suffix, "test_orphanic")
+                    for cls, suffix in ((sensor.OrphanicLastScanSensor, "last_scan"),
+                                        (sensor.OrphanicStatusSensor, "scan_status"),
+                                        (button.OrphanicScanButton, "scan"),
+                                        (button.OrphanicClearScanButton, "clear_scan"),
+                                        (binary_sensor.OrphanicBlockedSensor, "blocked_by_migrator")))
+    assert len(entities) == 11
+    for entity, unique_id, device_id in entities:
+        assert entity.unique_id == unique_id
+        assert entity.device_info["identifiers"] == {(const.DOMAIN, device_id)}
+    assert const.DOMAIN == "entity_history_migrator"
+    assert const.TIMELINE_STORAGE_KEY == "entity_history_migrator.timeline" and const.TIMELINE_STORAGE_VERSION == 1
+    assert const.JOURNAL_STORAGE_KEY == "entity_history_migrator.journal" and const.JOURNAL_STORAGE_VERSION == 1
+    assert manager._STORE_KEY == "entity_history_migrator.orphanic" and manager._STORE_VERSION == 1
+    assert const.TRACE_LOG_FILENAME == "entity_history_migrator.log"
+    assert flux._LEDGER_MEASUREMENT == "_entity_history_migrator_meta"
+    assert repairs.ISSUE_PREFIX == "history_conflict_"
+    assert repairs.DELETION_ISSUE_PREFIX == "entity_deleted_0_7_3_"
+    assert repairs.LEGACY_DELETION_ISSUE_PREFIX == "entity_deleted_"
+    assert manager._ISSUE_ID == "orphanic_detection"
+    print("PASS  All component imports, Repair dispatch, per-flow caches, logger, entity/device and storage identities")
+
+
+if __name__ == "__main__":
+    test_units()
+    test_timestamps()
+    test_entity_ids()
+    test_config_entries()
+    asyncio.run(test_imports_and_identity())

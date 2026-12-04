@@ -11,10 +11,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .engine.journal import ProcessingJournal
-from .engine.timeline import EntityTimeline
-from .orphanic import OrphanicManager
-from .migrator_status import diagnostic_counts
+from .migrator.journal import ProcessingJournal
+from .migrator.timeline import EntityTimeline
+from .orphanic.manager import OrphanicManager
+from .migrator.status import diagnostic_counts
 from homeassistant.helpers import entity_registry as er
 
 SCAN_INTERVAL = timedelta(seconds=5)

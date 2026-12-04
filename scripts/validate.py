@@ -73,24 +73,30 @@ def main() -> int:
     check(match is not None, "const.py declares VERSION")
     check(match.group(1) == version, "manifest.json and const.py versions match")
 
-    repairs_text = (COMPONENT / "repairs.py").read_text(encoding="utf-8")
+    repairs_text = (COMPONENT / "migrator" / "repairs.py").read_text(encoding="utf-8")
+    helpers_text = (COMPONENT / "helpers.py").read_text(encoding="utf-8")
+    dispatch_text = (COMPONENT / "repairs.py").read_text(encoding="utf-8")
+    trace_text = (COMPONENT / "trace.py").read_text(encoding="utf-8")
     check(
-        'def _format_repairs_timestamp(' in repairs_text
-        and 'dt_util.as_local(parsed).strftime("%Y-%m-%d %H:%M:%S %Z")' in repairs_text,
+        'def format_timestamp(' in helpers_text
+        and 'dt_util.as_local(parsed).strftime("%Y-%m-%d %H:%M:%S %Z")' in helpers_text
+        and "from ..helpers import format_timestamp, unit_classes" in repairs_text,
         "Repairs timestamp formatter uses HA local timezone and consistent display format",
     )
     check(
-        '"start": _format_repairs_timestamp(str(summary["start"]))' in repairs_text
-        and '"stop": _format_repairs_timestamp(str(summary["stop"]))' in repairs_text,
+        '"start": format_timestamp(str(summary["start"]))' in repairs_text
+        and '"stop": format_timestamp(str(summary["stop"]))' in repairs_text,
         "deletion range start/stop use the shared Repairs timestamp formatter",
     )
     check(
-        "_format_repairs_timestamp(first)" in repairs_text
-        and "_format_repairs_timestamp(last)" in repairs_text,
+        "format_timestamp(first)" in repairs_text
+        and "format_timestamp(last)" in repairs_text,
         "first/last-seen values use the shared Repairs timestamp formatter",
     )
 
-    orphanic_text = (COMPONENT / "orphanic.py").read_text(encoding="utf-8")
+    manager_text = (COMPONENT / "orphanic" / "manager.py").read_text(encoding="utf-8")
+    orphanic_repairs_text = (COMPONENT / "orphanic" / "repairs.py").read_text(encoding="utf-8")
+    orphanic_text = manager_text + "\n" + orphanic_repairs_text
     base_text = (COMPONENT / "backends" / "base.py").read_text(encoding="utf-8")
     flux_text = (COMPONENT / "backends" / "influxdb_flux.py").read_text(encoding="utf-8")
     integration_text = (COMPONENT / "__init__.py").read_text(encoding="utf-8")
@@ -118,7 +124,7 @@ def main() -> int:
     orphanic_flow = load_json(strings_path)["issues"]["orphanic_detection"]["fix_flow"]
     check(
         'f"domain_{domain}": f"{domain} ({count})"' in orphanic_text
-        and 'from .entity_navigation import EntityPrefixNavigator, PrefixLevel' in orphanic_text
+        and 'from ..entity_navigation import EntityPrefixNavigator, PrefixLevel' in orphanic_text
         and 'mode=selector.SelectSelectorMode.LIST' in orphanic_text
         and 'vol.Optional("entity_ids", default=self._selected_ids)' in orphanic_text
         and 'if action == "back":' in orphanic_text
@@ -171,7 +177,7 @@ def main() -> int:
     )
 
     sensor_text = (COMPONENT / "sensor.py").read_text(encoding="utf-8")
-    worker_text = (COMPONENT / "engine" / "worker.py").read_text(encoding="utf-8")
+    worker_text = (COMPONENT / "worker.py").read_text(encoding="utf-8")
     strings = load_json(strings_path)
     button_text = (COMPONENT / "button.py").read_text(encoding="utf-8")
     check(
@@ -211,7 +217,7 @@ def main() -> int:
         and "orphanic_records_cleared" in orphanic_flow["abort"],
         "Clear selected is first and default, respecting validated selection",
     )
-    gate_text = (COMPONENT / "migrator_status.py").read_text(encoding="utf-8")
+    gate_text = (COMPONENT / "migrator" / "status.py").read_text(encoding="utf-8")
     binary_text = (COMPONENT / "binary_sensor.py").read_text(encoding="utf-8")
     check(
         "Platform.BINARY_SENSOR" in const_text
@@ -226,9 +232,9 @@ def main() -> int:
         "Diagnostic binary sensor and Orphanic scan use the same read-only gate; retired sensors removed",
     )
     check(
-        'module: str = "Migrator"' in worker_text
+        'module: str = "Migrator"' in trace_text
         and 'module="EHM"' in worker_text
-        and '[{module}] {message}' in worker_text
+        and '[{module}] {message}' in trace_text
         and 'self._trace.async_write(message, module="Orphanic")' in orphanic_text
         and 'await self._async_trace("SCAN START")' in orphanic_text
         and "SCAN COMPLETE" in orphanic_text and "SCAN FAILED" in orphanic_text,
@@ -266,6 +272,32 @@ def main() -> int:
         and 'self._clear_dirty' not in orphanic_text
         and 'self._manager.active_count if self._manager.last_scan is not None else None' in sensor_text,
         "Session-only scan results, persistent Ignore List and unknown count before scan",
+    )
+
+    check(
+        not (COMPONENT / "engine").exists()
+        and not (COMPONENT / "orphanic.py").exists()
+        and not (COMPONENT / "migrator_status.py").exists()
+        and all((COMPONENT / "migrator" / name).is_file()
+                for name in ("__init__.py", "timeline.py", "journal.py", "ledger.py", "ownership.py", "status.py", "repairs.py"))
+        and all((COMPONENT / "orphanic" / name).is_file()
+                for name in ("__init__.py", "manager.py", "repairs.py")),
+        "Module layout separates Migrator and Orphanic without legacy files",
+    )
+    check(
+        "async def async_create_fix_flow(" in dispatch_text
+        and "class " not in dispatch_text
+        and "class TraceLog:" in trace_text and "class TraceLog:" not in worker_text
+        and "def unit_classes(" in helpers_text
+        and "UNIT_CONVERTERS.values()" in helpers_text
+        and "unit_conversion" not in worker_text and "unit_conversion" not in repairs_text
+        and "def _history_cache(" in repairs_text
+        and repairs_text.count("def _history_cache(") == 1
+        and "journal.current_conflicts(timeline)" in repairs_text
+        and 'async_entries("influxdb", include_disabled=False)' in flux_text
+        and "from homeassistant.core import HomeAssistant, split_entity_id" in flux_text
+        and "def split_entity_id(" not in helpers_text,
+        "Native HA utilities, shared helpers, trace and Repairs dispatch",
     )
 
     import runpy

@@ -36,7 +36,7 @@ from .timeline import EntityTimeline, TimelineEvent
 if TYPE_CHECKING:
     from .ledger import DeletionSegment
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__.replace('.migrator.', '.engine.'))
 
 
 class JournalEntry(TypedDict):

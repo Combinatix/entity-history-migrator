@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .orphanic import OrphanicManager
+from .orphanic.manager import OrphanicManager
 
 
 async def async_setup_entry(

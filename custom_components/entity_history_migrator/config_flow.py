@@ -39,7 +39,7 @@ from .const import (
 
 
 from .entity_navigation import EntityPrefixNavigator, PrefixLevel, entity_options
-from .orphanic import OrphanicManager
+from .orphanic.manager import OrphanicManager
 
 
 def _connection_summary(settings: InfluxConnectionSettings | None) -> str:
