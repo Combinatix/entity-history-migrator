@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-04 (0.8.17 test candidate)  
+**Last updated:** 2026-12-04 (0.8.18 test candidate)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.8.17` (runtime validation pending)  
+**Feature-branch test build:** `0.8.18` (runtime validation pending)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
 **Last runtime-validated migration baseline:** `0.7.7`  
 **Integration:** `entity_history_migrator`  
@@ -287,7 +287,7 @@ Check old Ignore List survives upgrade and restart; old Repair disappears; scan 
 
 Manual upgrade: remove the previous integration directory before copying the new one; do not remove .storage files. Verify startup, persisted Journal/Timeline and Ignore List, all existing entity and device IDs, conflict/deletion Repairs, trace logging, Orphanic Scan/Clear Scan and Settings. Use a disposable history target for migration write tests.
 
-### 0.8.17 runtime tests (NOT TESTED)
+### 0.8.17 runtime tests (partially user-verified)
 
 - Entity Restoration automatically resolves a previously unapproved Deletion Repair when the same stable registry identity is restored. The exact Delete–Restore pair remains in Timeline; no new persistent schema, deletion decision or history write is introduced by restoration.
 - Apply the same rule to startup reconciliation, live restores and late deletion Repair publication. A stale confirmation cannot admit a new approval after restoration; already admitted queued/review/failed decisions and interrupted Ledger decisions remain actionable. Completed decisions remain final. If the Ledger cannot be read, retain the Repair conservatively.
@@ -297,3 +297,12 @@ Manual upgrade: remove the previous integration directory before copying the new
 - Existing Worker, migration algorithms, history queries, persistent storage keys, devices, entity IDs, scan policy and five-second polling remain unchanged.
 
 Upgrade with the user's existing unresolved restored-entity Repair still open. Verify it disappears, Orphanic unblocks if no other work exists, and all history remains. Restart again; no recurrence. Test Delete → Restore before/after issue publication, rapid Delete → Restore → Rename, repeated delete/restore of same registry ID, distinct registry IDs sharing an alias, stale confirmation, and approved queued/active decisions on disposable data only. Test both shared navigation flows, stale selections, Select All, Back, warnings, Ignore List and unchanged Scope labels.
+
+User report, 2026-12-04: Existing restored-entity Repair disappeared after Core restart; live restoration also removed Deletion Repair. Orphanic scan results were invalidated on lifecycle changes. User subsequently reported all OK in the navigation/settings test discussion. Individual unreported edge cases and approved destructive-operation tests are not independently verified.
+
+### 0.8.18 runtime checks (NOT TESTED)
+
+- Open Settings → General: inherited notice first, compact multiline connection values in correct order, logging checkbox last. Check readability, no clipping and no editing in HA frontend.
+- Submit with changed/unchanged settings; preserve unrelated options, migration delay and deletion Repair setting; no connection details persisted.
+- Confirm absent linked connection is displayed honestly if applicable.
+- Existing 0.8.17 regression tests remain applicable.

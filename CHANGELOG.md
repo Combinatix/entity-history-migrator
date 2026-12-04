@@ -2,6 +2,12 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.18 — 2026-12-04 — Compact General settings
+
+- Settings → General shows the inherited connection notice first and the database type, URL, organization, bucket and SSL verification in one native read-only multiline field, followed by the trace checkbox. The frontend renders ConstantSelector labels as plain text with a fixed 24 px margin between fields, so a native multiline text selector is used instead of custom frontend styling.
+- Connection values are informational only, contain no credentials, and are not saved as options. An unavailable linked connection is reported explicitly.
+- No changes to worker, migrations, restoration, Orphanic navigation, scan behavior, deletion, storage or backend connection handling.
+
 ## 0.8.17 — 2026-12-04 — Entity Restoration and shared navigation
 
 - Entity Restoration automatically resolves a previously unapproved Deletion Repair when the same stable registry identity is restored. The exact Delete–Restore pair remains in Timeline; no new persistent schema, deletion decision or history write is introduced by restoration.

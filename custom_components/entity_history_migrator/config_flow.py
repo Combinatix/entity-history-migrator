@@ -191,17 +191,20 @@ class EntityHistoryMigratorOptionsFlow(EntitySelectionFlow, config_entries.Optio
 
         options = self.config_entry.options
         backend_name, details = describe_connection(self.hass, self.config_entry)
-        # Native ConstantSelectors render plain text, one field per line.
-        connection_fields = {
-            vol.Optional(f"connection_info_{index}", default=True):
-                selector.ConstantSelector(selector.ConstantSelectorConfig(value=True, label=line))
-            for index, line in enumerate((f"Database connection ({backend_name})", *details))
-        }
+        # A native read-only multiline selector keeps the connection values
+        # together. Separate ConstantSelectors add a fixed gap per line.
+        introduction = details[0] if details else ""
+        connection_details = "\n".join((f"Database type: {backend_name}", *details[1:]))
+
         return self.async_show_form(
             step_id="settings",
+            description_placeholders={"connection_introduction": introduction},
             data_schema=vol.Schema({
                 vol.Required("general"): section(vol.Schema({
-                    **connection_fields,
+                    vol.Optional("connection_info", default=connection_details):
+                        selector.TextSelector(selector.TextSelectorConfig(
+                            multiline=True, read_only=True,
+                        )),
                     vol.Required(
                         CONF_TRACE_LOG_ENABLED,
                         default=options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED),

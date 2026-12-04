@@ -207,7 +207,12 @@ def main() -> int:
         and "migration_delay_seconds" in sections["migrator"]["data"]
         and "manage_ignore_list" not in config_flow_text
         and "describe_connection(self.hass, self.config_entry)" in config_flow_text
-        and "selector.ConstantSelector(" in config_flow_text
+        and "selector.TextSelector(" in config_flow_text
+        and "multiline=True, read_only=True" in config_flow_text
+        and 'f"Database type: {backend_name}"' in config_flow_text
+        and "connection_introduction" in config_flow_text
+        and 'connection_info_' not in config_flow_text
+        and strings["options"]["step"]["settings"]["sections"]["general"]["description"] == "{connection_introduction}"
         and "**self.config_entry.options" in config_flow_text
         and all(strings["issues"][key]["title"].startswith("Migrator: ")
                 for key in ("history_conflict", "entity_deleted")),

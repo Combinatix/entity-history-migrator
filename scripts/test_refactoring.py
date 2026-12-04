@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from homeassistant.components.sensor import UNIT_CONVERTERS
 from homeassistant.config_entries import ConfigEntries, SOURCE_IGNORE
+from homeassistant.helpers import selector
 from homeassistant.core import split_entity_id
 from homeassistant.util import dt as dt_util, unit_conversion
 
@@ -182,4 +183,14 @@ if __name__ == "__main__":
     test_timestamps()
     test_entity_ids()
     test_config_entries()
+    # Verify the exact native selector contract on pinned HA, not a stub.
+    connection_selector = selector.TextSelector(selector.TextSelectorConfig(
+        multiline=True, read_only=True,
+    ))
+    assert connection_selector.serialize() == {
+        "selector": {"text": connection_selector.config}
+    }
+    assert connection_selector.config["multiline"] is True
+    assert connection_selector.config["read_only"] is True
+    print("PASS  Native read-only multiline connection selector")
     asyncio.run(test_imports_and_identity())

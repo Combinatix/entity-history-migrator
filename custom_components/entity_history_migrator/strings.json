@@ -61,8 +61,10 @@
           "general": {
             "name": "General",
             "data": {
+              "connection_info": "Database connection",
               "trace_log_enabled": "Enable logging in /config/entity_history_migrator.log"
-            }
+            },
+            "description": "{connection_introduction}"
           },
           "migrator": {
             "name": "Migrator",

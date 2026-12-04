@@ -150,6 +150,8 @@ def run_tests(component: Path) -> None:
         SelectSelectorMode=SimpleNamespace(LIST="list", DROPDOWN="dropdown"),
         ConstantSelector=lambda config: config,
         ConstantSelectorConfig=lambda **kw: kw,
+        TextSelector=lambda config: config,
+        TextSelectorConfig=lambda **kw: kw,
     )
     tree = ast.parse((component / "orphanic" / "manager.py").read_text(encoding="utf-8"))
     flow_tree = ast.parse((component / "orphanic" / "repairs.py").read_text(encoding="utf-8"))
@@ -612,7 +614,10 @@ def run_tests(component: Path) -> None:
                      "section": lambda schema, config: schema,
                      "_settling_delay_schema": lambda: int,
                      "_connection_summary": lambda _: "connection",
-                     "describe_connection": lambda *_: ("Test DB", ("URL: test",)),
+                     "describe_connection": lambda *_: ("InfluxDB v2", (
+                         "Inherited from the Home Assistant InfluxDB integration.",
+                         "URL: test", "Organization: org", "Bucket: bucket", "Verify SSL: No",
+                     )),
                      "CONF_TRACE_LOG_ENABLED": "trace_log_enabled",
                      "CONF_MIGRATION_DELAY": "migration_delay_seconds",
                      "CONF_CREATE_DELETION_REPAIR": "create_deletion_repair",
@@ -638,13 +643,27 @@ def run_tests(component: Path) -> None:
         assert settings["type"] == "form" and settings["step_id"] == "settings"
         assert list(settings["data_schema"]) == [("general", None), ("migrator", None)]
         general = settings["data_schema"][("general", None)]
-        assert general[("connection_info_0", True)]["label"] == "Database connection (Test DB)"
-        assert general[("connection_info_1", True)]["label"] == "URL: test"
-        inputs = {"general": {"trace_log_enabled": True, "connection_info_0": True},
+        summary = "Database type: InfluxDB v2\nURL: test\nOrganization: org\nBucket: bucket\nVerify SSL: No"
+        assert settings["description_placeholders"] == {
+            "connection_introduction": "Inherited from the Home Assistant InfluxDB integration.",
+        }
+        assert list(general) == [("connection_info", summary), ("trace_log_enabled", False)]
+        assert general[("connection_info", summary)] == {"multiline": True, "read_only": True}
+        inputs = {"general": {"trace_log_enabled": True, "connection_info": "tampered"},
                   "migrator": {"migration_delay_seconds": 90, "create_deletion_repair": True}}
         saved = await flow.async_step_settings(inputs)
         assert saved["data"] == {"other": 123, "trace_log_enabled": True,
                                  "migration_delay_seconds": 90, "create_deletion_repair": True}
+        # Missing linked backend still displays the type and warning, not a
+        # fictitious inherited connection. Informational input is never saved.
+        original_describe = options_scope["describe_connection"]
+        options_scope["describe_connection"] = lambda *_: (
+            "InfluxDB v2", ("No linked database connection is available.",)
+        )
+        unavailable = await flow.async_step_settings()
+        assert unavailable["description_placeholders"]["connection_introduction"] == "No linked database connection is available."
+        assert ("connection_info", "Database type: InfluxDB v2") in unavailable["data_schema"][("general", None)]
+        options_scope["describe_connection"] = original_describe
         root = await flow.async_step_orphanic_ignored()
         assert root["type"] == "menu" and flow.config_entry.options == {"other": 123}
         assert root["menu_options"]["domain_sensor"] == "sensor (9)"
