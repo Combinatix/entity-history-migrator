@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
@@ -36,7 +37,7 @@ from .timeline import EntityTimeline, TimelineEvent
 if TYPE_CHECKING:
     from .ledger import DeletionSegment
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__.replace('.migrator.', '.engine.'))
 
 
 class JournalEntry(TypedDict):
@@ -142,6 +143,9 @@ class ProcessingJournal:
             changed = False
             existing_ids = {entry["timeline_event_id"] for entry in self._entries}
             grouped = timeline.rename_grouped()
+            by_registry: dict[str, list[JournalEntry]] = {}
+            for entry in self._entries:
+                by_registry.setdefault(entry["registry_entry_id"], []).append(entry)
 
             # 0.6.2 introduced a database-side physical-location ledger. A
             # current no_source result produced by older versions may be wrong
@@ -149,7 +153,7 @@ class ProcessingJournal:
             if self._ledger_model_version < 1:
                 for registry_entry_id, events in grouped.items():
                     latest_id = events[-1]["id"]
-                    for entry in self._entries:
+                    for entry in by_registry.get(registry_entry_id, ()):
                         if (
                             entry["registry_entry_id"] == registry_entry_id
                             and entry["timeline_event_id"] == latest_id
@@ -179,7 +183,7 @@ class ProcessingJournal:
             if self._measurement_count_model_version < 1:
                 for registry_entry_id, events in grouped.items():
                     latest_id = events[-1]["id"]
-                    for entry in self._entries:
+                    for entry in by_registry.get(registry_entry_id, ()):
                         if (
                             entry["registry_entry_id"] == registry_entry_id
                             and entry["timeline_event_id"] == latest_id
@@ -204,7 +208,9 @@ class ProcessingJournal:
                     status = (
                         STATUS_PENDING if event["id"] == latest_id else STATUS_SUPERSEDED
                     )
-                    self._entries.append(self._new_entry(event, status=status))
+                    new_entry = self._new_entry(event, status=status)
+                    self._entries.append(new_entry)
+                    by_registry.setdefault(registry_entry_id, []).append(new_entry)
                     existing_ids.add(event["id"])
                     changed = True
 
@@ -212,9 +218,7 @@ class ProcessingJournal:
             # revisions may remain active.
             for registry_entry_id, events in grouped.items():
                 latest_id = events[-1]["id"]
-                for entry in self._entries:
-                    if entry["registry_entry_id"] != registry_entry_id:
-                        continue
+                for entry in by_registry.get(registry_entry_id, ()):
 
                     if entry["status"] == "approved_replace":
                         entry["status"] = STATUS_APPROVED_DELETE
@@ -822,11 +826,24 @@ class ProcessingJournal:
             None,
         )
 
-    async def async_enqueue_deletion_request(self, request: DeletionRequest) -> bool:
-        """Accept at most one outstanding decision per deletion and store."""
+    async def async_deletion_request_snapshot(
+        self, storage_identity: str, event_id: str,
+    ) -> DeletionRequest | None:
+        """Wait for any in-flight durable approval before deciding restoration."""
+        async with self._lock:
+            return self.deletion_request(storage_identity, event_id)
+
+    async def async_enqueue_deletion_request(
+        self, request: DeletionRequest, *, allow_new: Callable[[], bool] | None = None,
+    ) -> bool:
+        """Accept an approval atomically, rejecting stale unapproved restorations."""
         async with self._lock:
             previous = self.deletion_request(request["storage_identity"], request["event_id"])
             if previous is not None and previous["status"] == "queued":
+                return False
+            # A previously approved review/failed request remains actionable.
+            # New approvals must still be valid at the point of admission.
+            if previous is None and allow_new is not None and not allow_new():
                 return False
             await self._async_replace_deletion_request(previous, request)
             return True

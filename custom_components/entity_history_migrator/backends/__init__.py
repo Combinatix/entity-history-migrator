@@ -48,3 +48,13 @@ def create_backend(hass: HomeAssistant, entry: ConfigEntry) -> HistoryBackend | 
         return InfluxDBFluxBackend(settings) if settings is not None else None
 
     return None
+
+
+def describe_connection(hass: HomeAssistant, entry: ConfigEntry) -> tuple[str, tuple[str, ...]]:
+    """Read display information from the configured backend without querying it."""
+    backend = create_backend(hass, entry)
+    if backend is not None:
+        return backend.display_name, backend.connection_details()
+    backend_type = entry.data.get(CONF_BACKEND_TYPE, BACKEND_INFLUXDB)
+    name = InfluxDBFluxBackend.display_name if backend_type in {BACKEND_INFLUXDB, BACKEND_INFLUXDB_FLUX} else str(backend_type)
+    return name, ("No linked database connection is available.",)

@@ -3,9 +3,9 @@
 from homeassistant.const import Platform
 
 DOMAIN = "entity_history_migrator"
-VERSION = "0.7.13"
+VERSION = "0.8.23"
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.BUTTON, Platform.BINARY_SENSOR]
 
 TIMELINE_STORAGE_VERSION = 1
 TIMELINE_STORAGE_KEY = f"{DOMAIN}.timeline"

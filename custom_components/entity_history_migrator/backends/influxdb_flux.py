@@ -20,15 +20,15 @@ from influxdb_client.client.write_api import SYNCHRONOUS
 from homeassistant.components.influxdb.const import API_VERSION_2, CONF_BUCKET, CONF_ORG
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_VERSION, CONF_TOKEN, CONF_URL, CONF_VERIFY_SSL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, split_entity_id
 
 from ..const import (
     BACKEND_INFLUXDB_FLUX,
     MIGRATION_TIMEOUT,
 )
 
-from ..helpers import split_entity_id
-from .base import BackendCapabilities, HistoryBackend, LedgerEntry
+from ..trace import trace_ledger_event
+from .base import BackendCapabilities, HistoryBackend, LedgerEntry, PhysicalHistory
 
 CONF_INFLUXDB_ENTRY_ID = "influxdb_entry_id"
 
@@ -50,9 +50,8 @@ def home_assistant_influxdb_entries(hass: HomeAssistant) -> list[ConfigEntry]:
     """Return enabled Home Assistant InfluxDB v2 entries with connection data."""
     return [
         entry
-        for entry in hass.config_entries.async_entries("influxdb")
-        if entry.disabled_by is None
-        and entry.data.get(CONF_API_VERSION) == API_VERSION_2
+        for entry in hass.config_entries.async_entries("influxdb", include_disabled=False)
+        if entry.data.get(CONF_API_VERSION) == API_VERSION_2
         and all(entry.data.get(key) for key in (CONF_URL, CONF_ORG, CONF_BUCKET, CONF_TOKEN))
     ]
 
@@ -173,6 +172,28 @@ def _history_time_bounds_query(bucket: str, entity_id: str) -> str:
     )
 
 
+def _physical_history_inventory_query(bucket: str) -> str:
+    """One read-only physical-ID inventory, independent of the migration ledger.
+
+    HA stores its domain and entity_id in separate InfluxDB tags. Group
+    *after* dropping _value, so mixed field types can share a group. Flux
+    count() does not accept a time column; count numeric constants instead.
+    """
+    return (
+        f'base = from(bucket: {_flux_string(bucket)})\n'
+        f'  |> range(start: time(v: {_flux_string(_EPOCH)}))\n'
+        '  |> filter(fn: (r) => exists r.domain and exists r.entity_id)\n'
+        '  |> keep(columns: ["domain", "entity_id", "_time"])\n'
+        '  |> group(columns: ["domain", "entity_id"])\n'
+        'base |> map(fn: (r) => ({ r with _value: 1 }))\n'
+        '  |> count(column: "_value")\n'
+        '  |> rename(columns: {_value: "record_count"})\n'
+        '  |> yield(name: "count")\n'
+        'base |> min(column: "_time") |> yield(name: "first")\n'
+        'base |> max(column: "_time") |> yield(name: "last")\n'
+    )
+
+
 def _count_records_and_units(tables) -> tuple[int, set[str]]:
     total = 0
     units: set[str] = set()
@@ -203,7 +224,7 @@ class InfluxDBFluxBackend(HistoryBackend):
     settings: InfluxConnectionSettings
 
     backend_type = BACKEND_INFLUXDB_FLUX
-    display_name = "InfluxDB (Flux)"
+    display_name = "InfluxDB v2"
     capabilities = BackendCapabilities(
         supports_copy=True,
         supports_delete=True,
@@ -211,6 +232,16 @@ class InfluxDBFluxBackend(HistoryBackend):
         supports_time_ranges=True,
         supports_ledger=True,
     )
+
+    def connection_details(self) -> tuple[str, ...]:
+        """Connection information for the UI, without authentication data."""
+        return (
+            "Inherited from the Home Assistant InfluxDB integration.",
+            f"URL: {self.settings['url']}",
+            f"Organization: {self.settings['organization']}",
+            f"Bucket: {self.settings['bucket']}",
+            f"Verify SSL: {'Yes' if self.settings['verify_ssl'] else 'No'}",
+        )
 
     @property
     def target_name(self) -> str:
@@ -348,6 +379,61 @@ class InfluxDBFluxBackend(HistoryBackend):
         finally:
             client.close()
 
+    def list_physical_history(self) -> dict[str, PhysicalHistory]:
+        """Inventory stored domain.entity_id pairs for a backend-agnostic caller."""
+        client = self._new_client()
+        try:
+            tables = client.query_api().query(
+                _physical_history_inventory_query(self.settings["bucket"]),
+                org=self.settings["organization"],
+            )
+            results: dict[str, PhysicalHistory] = {}
+            for table in tables:
+                for row in table.records:
+                    domain = row.values.get("domain")
+                    object_id = row.values.get("entity_id")
+                    if not isinstance(domain, str) or not isinstance(object_id, str):
+                        continue
+                    if not domain or not object_id:
+                        continue
+                    entity_id = f"{domain}.{object_id}"
+                    item = results.setdefault(
+                        entity_id,
+                        {
+                            "entity_id": entity_id,
+                            "record_count": 0,
+                            "first_seen": None,
+                            "last_seen": None,
+                        },
+                    )
+                    result = row.values.get("result")
+                    if result == "count":
+                        item["record_count"] = int(row.values.get("record_count") or 0)
+                    elif result in {"first", "last"}:
+                        timestamp = row.get_time()
+                        if timestamp is None:
+                            raise RuntimeError(
+                                f"InfluxDB returned a {result} bound without _time "
+                                f"for {entity_id}"
+                            )
+                        if timestamp.tzinfo is None:
+                            timestamp = timestamp.replace(tzinfo=UTC)
+                        iso_time = timestamp.astimezone(UTC).isoformat()
+                        item["first_seen" if result == "first" else "last_seen"] = iso_time
+            # Never treat an incomplete backend result as a complete scan.
+            for item in results.values():
+                if (
+                    not item["record_count"]
+                    or item["first_seen"] is None
+                    or item["last_seen"] is None
+                ):
+                    raise RuntimeError(
+                        f"InfluxDB inventory is incomplete for {item['entity_id']}"
+                    )
+            return results
+        finally:
+            client.close()
+
     def _resolve_bucket_ids(self, client: InfluxDBClient) -> tuple[str, str]:
         """Resolve IDs required by the tested Flux ``to()`` write path.
 
@@ -463,32 +549,39 @@ class InfluxDBFluxBackend(HistoryBackend):
 
     def append_ledger_entry(self, entry: LedgerEntry) -> None:
         """Append one metadata point; retries with the same record ID are safe."""
-        existing = self.list_ledger_entries(entry["registry_entry_id"])
-        if any(item["record_id"] == entry["record_id"] for item in existing):
-            return
-
-        point = (
-            Point(_LEDGER_MEASUREMENT)
-            .tag("registry_entry_id", entry["registry_entry_id"])
-            .tag("record_id", entry["record_id"])
-            .tag("kind", entry["kind"])
-            .tag("timeline_event_id", entry["timeline_event_id"])
-            .tag("operation_id", entry["operation_id"])
-            .tag("logical_entity_id", entry["logical_entity_id"])
-            .tag("physical_entity_id", entry["physical_entity_id"])
-            .tag("segment_start", entry["start"])
-            .tag("segment_stop", entry["stop"])
-            .tag("created_at", entry["created_at"])
-            .field("record_count", int(entry["record_count"]))
-            .time(datetime.fromisoformat(entry["created_at"]))
-        )
-
-        client = self._new_client()
         try:
-            client.write_api(write_options=SYNCHRONOUS).write(
-                bucket=self.settings["bucket"],
-                org=self.settings["organization"],
-                record=point,
+            existing = self.list_ledger_entries(entry["registry_entry_id"])
+            if any(item["record_id"] == entry["record_id"] for item in existing):
+                trace_ledger_event("LEDGER SKIP", entry)
+                return
+
+            point = (
+                Point(_LEDGER_MEASUREMENT)
+                .tag("registry_entry_id", entry["registry_entry_id"])
+                .tag("record_id", entry["record_id"])
+                .tag("kind", entry["kind"])
+                .tag("timeline_event_id", entry["timeline_event_id"])
+                .tag("operation_id", entry["operation_id"])
+                .tag("logical_entity_id", entry["logical_entity_id"])
+                .tag("physical_entity_id", entry["physical_entity_id"])
+                .tag("segment_start", entry["start"])
+                .tag("segment_stop", entry["stop"])
+                .tag("created_at", entry["created_at"])
+                .field("record_count", int(entry["record_count"]))
+                .time(datetime.fromisoformat(entry["created_at"]))
             )
-        finally:
-            client.close()
+
+            client = self._new_client()
+            try:
+                client.write_api(write_options=SYNCHRONOUS).write(
+                    bucket=self.settings["bucket"],
+                    org=self.settings["organization"],
+                    record=point,
+                )
+            finally:
+                client.close()
+        except Exception as err:
+            trace_ledger_event("LEDGER ERROR", entry, error=type(err).__name__)
+            raise
+        else:
+            trace_ledger_event("LEDGER APPEND", entry)

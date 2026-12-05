@@ -1,0 +1,415 @@
+# Entity History Migrator — Developer Guide
+
+**Implemented:** 0.8.23 · **Updated:** 2026-12-05
+
+Technical reference for the current source, component boundaries and history operations. Planned behavior is confined to the final design section and is not implemented. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
+
+## Architecture
+
+EHM contains two Home Assistant devices/modules: Migrator and Orphanic, with a shared backend.
+
+```mermaid
+flowchart TD
+    EHM[Entity History Migrator]
+    EHM --> M[Migrator: history ownership management]
+    EHM --> O[Orphanic: orphaned history detection]
+    M --- T[Timeline]
+    M --- J[Journal]
+    M --- L[Ledger logic]
+    M --- OW[Ownership]
+    M --- R[Migrator Repairs]
+    O --- S[Scanner]
+    O --- C[Scan cache]
+    O --- I[Ignore List]
+    O --- OR[Orphanic Repairs]
+    M --> W[Worker: history operation execution]
+    W --> B[History Backend]
+    S --> B
+    B --> DB[(InfluxDB)]
+    DB --- H[Entity history]
+    DB --- LM[Ledger metadata]
+```
+
+Orphanic scans the backend independently of Worker. Shared Worker execution for Orphanic deletion is planned for 0.10.x.
+
+### Source layout
+
+Paths below are relative to `custom_components/entity_history_migrator/`. Modules are grouped by their actual source locations; behavior is documented in the corresponding sections.
+
+```text
+entity_history_migrator/
+├── __init__.py
+├── config_flow.py
+├── const.py, manifest.json
+├── worker.py
+├── helpers.py, entity_navigation.py
+├── repairs.py
+├── sensor.py, button.py, binary_sensor.py
+├── migrator/
+│   ├── timeline.py
+│   ├── journal.py
+│   ├── ledger.py
+│   ├── ownership.py
+│   ├── repairs.py
+│   └── status.py
+├── orphanic/
+│   ├── manager.py
+│   └── repairs.py
+├── backends/
+│   ├── __init__.py
+│   ├── base.py
+│   └── influxdb_flux.py
+├── diagnostics.py, diagnostics_tests.py
+├── trace.py, services.yaml
+├── strings.json, translations/en.json
+└── brand/
+```
+
+Package marker files are omitted where they contain no component logic. Worker is at integration root but executes Migrator work only in 0.8.23; Orphanic Scanner is independent.
+
+## Integration and shared infrastructure
+
+Home Assistant entry points and shared execution helpers reside at the integration root.
+
+### Integration lifecycle and Registry Listener
+
+`__init__.py` listens for Entity Registry create, update and remove events. It maintains a RAM cache of Entity ID, stable Registry Entry ID and ownership start so deletion can be recorded after the entry disappears.
+
+- Rename: append lifecycle event and register a Journal revision.
+- Delete: append event, close active migration work, reconcile Ledger metadata and optionally create a Deletion Repair.
+- Ordinary Create: update cache; no Timeline Create event or history analysis.
+- Restore of the same identity: append Restore; reconcile the previous Deletion Repair (see [Entity Restoration](#entity-restoration)).
+
+Startup reconciles known identities using Registry timestamps and the last Timeline event. It cannot reconstruct intermediate renames while unloaded; deleted entries without a known Timeline are not reconciled by this path.
+
+Setup and unload are handled in `__init__.py`; see [TraceLog](#tracelog) for callback timing.
+
+### Configuration and HA platforms
+
+- `config_flow.py`: single-instance setup, linked InfluxDB v2 entry, settings and Orphanic Ignore List navigation.
+- `const.py`, `manifest.json`: version, constants, storage identifiers and dependency declaration.
+- `sensor.py`, `button.py`, `binary_sensor.py`: diagnostic entities for Migrator and Orphanic, including Scan, Clear Scan and Blocked by Migrator.
+- `repairs.py`: HA Repairs entry point dispatches to Migrator conflict/deletion flows or Orphanic.
+- `strings.json`, `translations/en.json`: English UI text. See [CONTRIBUTING](../CONTRIBUTING.md#7-repairs-text-and-translations) for translation rules.
+
+### Worker
+
+**Location:** `worker.py`
+
+Worker claims Journal jobs, analyzes history, executes writes and verifies counts. Priority:
+
+1. Approved archival.
+2. Approved removal of conflicting history.
+3. Approved Merge.
+4. Automatic migration in Ready state.
+5. Approved resolution of deleted entity history.
+6. Analysis of new requests.
+
+Idle poll: 5 s; inter-job delay: 10 s; rename settling delay: 0–3600 s (default 60).
+
+See [Migrator](#migrator) for analysis and write rules. Orphanic deletion is not yet a Worker job.
+
+### Synchronization and shared helpers
+
+Worker, Registry Listener, startup reconciliation and Repairs share a reload-stable `history_lock` for history operations, including verification and Ledger writes. Executor mutations drain before lock release on cancellation. Timeline and Journal have separate locks; lifecycle recording can continue during history work. `worker_lock` protects Worker lifetime. No lock is held merely while waiting for the next job. This does not protect against external writers or replace crash recovery.
+
+`helpers.py` provides `async_history_operation()`, `async_run_write()`, `unit_classes()` and `format_timestamp()`. The history operation and executor helpers enforce the synchronization described above; unit and timestamp helpers centralize HA-specific formatting and compatibility checks.
+
+### Entity selection and navigation
+
+`entity_navigation.py` provides `EntityPrefixNavigator`, `EntitySelectionFlow` and `entity_options()`. Orphanic Repairs and Ignore List configuration share domain/prefix grouping, selection snapshots, Select All, Back and submission validation. Concrete actions remain in their own flows. See [Orphanic Repairs and navigation](#orphanic-repairs-and-navigation).
+
+## Migrator
+
+`migrator/` contains lifecycle storage, ownership evaluation, Ledger logic, Repairs and status projections. Registry Listener and Worker execute the workflows from the integration root.
+
+### Timeline
+
+**Location:** `migrator/timeline.py`  
+**Storage:** `.storage/entity_history_migrator.timeline`
+
+Append-only lifecycle events (Rename, Delete, Restore). Stores identity, alias and time boundaries, not processing state or physical data movement.
+
+Example:
+
+| Time | Registry ID | Event | Entity ID |
+|---|---|---|---|
+| 10:00 | A | Rename | `sensor.aaa` → `sensor.bbb` |
+| 11:00 | A | Delete | `sensor.bbb` |
+| 12:00 | A | Restore | `sensor.bbb` |
+| 13:00 | A | Rename | `sensor.bbb` → `sensor.ccc` |
+
+Migration does not rewrite lifecycle events.
+
+### Journal
+
+**Location:** `migrator/journal.py`  
+**Storage:** `.storage/entity_history_migrator.journal`
+
+Persistent requests, analysis, decisions, write plans and processing state for rename revisions.
+
+| Status | Meaning |
+|---|---|
+| `pending` | Awaiting analysis |
+| `analyzing` | Analysis in progress |
+| `ready` | Ready for automatic migration |
+| `conflict` | Awaiting a user decision |
+| `approved_merge` | Approved Merge |
+| `approved_delete` | Approved Delete |
+| `approved_custom_target` | Approved archival |
+| `migrating` | Database operation in progress |
+| `completed` | Operation completed |
+| `no_source` | Nothing to migrate (within the current analysis scope) |
+| `ignored` | Conflict ignored |
+| `superseded` | Superseded by a newer revision |
+| `retry` | Awaiting another analysis attempt |
+| `failed` | Processing failed |
+
+Journal supports restart recovery; failed writes are not automatically retried. Separate deletion requests (`queued`, `review`, `failed`) are keyed by storage identity and event ID. Rename revisions are not yet bound to storage identity (FUT-003 in TESTS).
+
+Journal reconciliation indexes entries by Registry ID in RAM. Startup deletion checks load completion evidence once per identity; skip reconstruction only with a recorded deleted marker, completed Keep/Delete and no outstanding request. Missing or incomplete evidence retains recovery; read failures do not establish completion. Persistent formats are unchanged.
+
+### Ledger
+
+**Location:** `migrator/ledger.py`  
+**Storage:** InfluxDB, measurement `_entity_history_migrator_meta`
+
+Append-only database metadata for a registry identity's history segments: logical alias, physical alias, time range, record count and operation state. Lookup is per Registry Entry ID; cross-identity ownership is not yet resolved.
+
+Example of the current view of segments:
+
+| Registry ID | Logical ID | Physical ID | From | To |
+|---|---|---|---|---|
+| A | `sensor.aaa` | `sensor.ccc` | 08:00 | 10:00 |
+| A | `sensor.bbb` | `sensor.ccc` | 10:00 | 11:00 |
+| A | `sensor.bbb` | `sensor.ccc` | 12:00 | 13:00 |
+
+Migrated segments retain their original logical alias; their current physical alias is `sensor.ccc`. The latest tracked state is selected per exact start/stop interval. `deleted_removed` prevents replay from reviving removed history. Archived history is audit metadata, outside tracked segments. Ledger is passive; it has no background task.
+
+### Ownership and entity identity
+
+`migrator/ownership.py` derives alias intervals from lifecycle events. It is computational logic, not a store or task. Cross-identity evaluation is planned for 0.9.x.
+
+`registry_entry_id` identifies an entity; Entity ID is a time-dependent alias. Rename changes the alias, not the identity.
+
+The model attributes an alias to an identity over a time interval. Missing initial ownership boundaries in legacy events can fall back to the Unix epoch; this does not independently prove ownership.
+
+```text
+Registry Entry ID A
+
+08:00         10:00         11:00         12:00         13:00
+  |-------------|-------------|-------------|-------------|------> time
+  | sensor.aaa  | sensor.bbb  |     gap     | sensor.bbb  | sensor.ccc
+  |             |             |             |             |
+             Rename        Delete        Restore        Rename
+```
+
+| Interval | Alias of identity A |
+|---|---|
+| [08:00, 10:00) | `sensor.aaa` |
+| [10:00, 11:00) | `sensor.bbb` |
+| [11:00, 12:00) | No ownership by identity A |
+| [12:00, 13:00) | `sensor.bbb` |
+| From 13:00 | `sensor.ccc` |
+
+Intervals are half-open `[start, stop)`; the Delete–Restore gap is unowned. Open intervals have no stop until closed.
+
+### Automatic migration
+
+Worker derives closed intervals for the current identity and resolves physical locations through Ledger. It skips removed segments and treats segments already stored under the target alias as trusted.
+
+| Analysis result | Decision |
+|---|---|
+| Unknown target records in any checked window | Conflict (even with zero source records in that window) |
+| Source records, no detected conflict | Ready |
+| No source records or detected conflicts | No source |
+
+Ready copies each planned source interval, checks source/target field-record counts, deletes the source, checks remaining counts and records the new physical location. Recovery may recognize an already completed copy/delete by counts. Counts do not establish value, field or tag equality, absence of point collisions, or protection against external writers.
+
+The Flux COPY changes `domain` and `entity_id`, preserves timestamps and specifies `tagColumns: ["domain", "entity_id"]`. Preservation of other source tags requires verification; see [Issue #5](https://github.com/Combinatix/entity-history-migrator/issues/5). DELETE selects physical ID and time range.
+
+### Migrator Repairs and conflicts
+
+`migrator/repairs.py` implements native HA conflict and deletion flows. It displays counts, units, ranges and actions, and records approved decisions in Journal. Worker executes history writes; deletion-plan preparation may also write Ledger metadata under the history lock.
+
+Current actions:
+
+| Action | Behavior |
+|---|---|
+| Merge | Combine source and conflicting history |
+| Delete | Remove conflicting target history and migrate source history |
+| Rename historical data | Archive conflicting history and migrate source history |
+| Ignore | Leave both histories unchanged and close the current conflict |
+
+Merge unit check: a known unitless current entity is exempt; otherwise identical units or units sharing a HA conversion class are accepted. This check does not convert values or establish collision safety. The current Merge write path requires positive aggregate source and conflict counts; a conflict-only window may occur within a plan.
+
+**Limitation ([Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2)):** analysis checks closed windows for the current identity, not all history under the target alias. Foreign or unknown records outside those windows can go undetected. The Ledger does not yet resolve competing identity claims.
+
+Archive rechecks the proposed ID against Registry and State Machine before archive writes and target deletion. External changes during database calls are not atomically blocked.
+
+### Entity Deletion
+
+Deletion closes the current interval and migration revision. The listener records metadata; it does not delete history. If enabled (off by default), a Deletion Repair offers Keep historical data or Delete historical data. Delete targets tracked ownership intervals before the deletion event, not all history under an alias. Unknown and archived history must remain untouched. The ownership model's limitations still apply.
+
+### Entity Restoration
+
+A return of the same Registry Entry ID opens a new interval. The corresponding unapproved Deletion Repair closes automatically only when the exact Delete–Restore pair exists, no admitted Journal request remains and Ledger confirms no pending decision. A completed decision is final; a leftover issue may close. Queued, review, failed or interrupted decisions remain actionable. If Ledger cannot be read, retain the Repair.
+
+Respect already admitted approvals within their pre-deletion scope; restoration must not delete new history. Stale confirmation cannot admit a new decision after restoration.
+
+### Migrator status and scan gate
+
+Diagnostics in `migrator/status.py` count revisions, not windows: Queued and Failed count current revisions; Completed and Skipped count retained terminal entries (Skipped = ignored + no_source). Queued excludes unresolved conflicts.
+
+`blocking_reason()` evaluates current migration states, open Migrator Repairs and storage-scoped deletion requests; the integration also blocks scans during lifecycle processing. See [Manual scan and Recheck again](#manual-scan-and-recheck-again).
+
+## Orphanic
+
+`orphanic/` owns the independent, read-only Scanner, RAM inventory, persistent Ignore List and Repairs. This section supersedes the original per-issue Recheck proposal.
+
+### Scanner and orphan definition
+
+`orphanic/manager.py`
+
+An orphan is a stored physical Entity ID absent from both Entity Registry (including disabled entities) and State Machine. The Ignore List filters active findings; it does not change classification. Absence is a snapshot observation, not proof of deletion or ownership.
+
+The independent Scanner calls `HistoryBackend.list_physical_history()`, not Worker, Timeline, Journal or Ledger. The Flux backend inventories nonempty `domain`/`entity_id` pairs from the Unix epoch, returning field-record counts and first/last sample timestamps. Incomplete results fail the scan. No history or Ledger writes.
+
+### Manual scan and Recheck again
+
+- **Scan** on the Orphanic device or **Recheck again** in Repairs requests a full background inventory. No startup or periodic scan; no overlapping scans.
+- Check **Blocked by Migrator** before querying and before publishing: unfinished, conflicting or failed current migrations; open Migrator Repairs; queued/review/failed deletion requests for this storage identity; lifecycle processing in progress.
+- Compare inventory against live Registry and State Machine after the query. Publish only results from the current scan generation when the gate permits.
+- Failed or blocked scans retain prior confirmed findings unless independently invalidated. No automatic retry.
+- Maintain one aggregated Repair while active findings exist. A successful empty scan, Clear Scan, selection clearing or ignoring the last active items removes the issue without deleting data.
+
+### Session-local inventory and Ignore List
+
+- Findings and last successful scan are RAM-only. Reload/restart starts unscanned, with no Orphanic Repair; Orphaned entities and Last scan are unknown.
+- HA Store `entity_history_migrator.orphanic` (version 1) persists only Ignore List and backend storage identity. Load only a matching identity (hash of URL, organization and bucket). Ignore legacy cache fields.
+- **Clear Scan:** clear inventory, timestamp, transient blocked/error status and issue; retain ignored IDs and history.
+- **Clear selected until next scan:** remove selected active cached IDs; retain timestamp, other findings, ignored IDs and history. Reject stale selections or a running scan.
+- Registry create/remove/rename invalidates results; ordinary metadata changes do not. Generation token and state lock reject stale in-flight results. Cache clearing does not request another scan.
+- **Add to Ignore List:** persist selected active IDs; rollback on save failure. **Remove from Ignore List:** persist removal, update active findings and request a scan subject to gate/availability. Ignore is a detector filter, not an ownership decision.
+
+Scan status reports scanning, blocked, error, complete or not_scanned. Blocked reflects the last refused/discarded request; the separate Blocked by Migrator diagnostic reports the current gate.
+
+### Orphanic Repairs and navigation
+
+`orphanic/repairs.py` and `config_flow.py`
+
+Orphanic diagnostics: Orphaned entities, Ignored entities, Last scan, Scan status, Scan, Clear Scan, Blocked by Migrator (reason).
+
+- One **Orphanic — Resolve orphaned entity history** issue for active nonignored IDs.
+- Root groups by domain (descending count); recursively group common prefixes of at least two IDs. Mixed levels provide Individual entities; skip redundant single-group levels. Wildcard Scope labels; groups are menu entries, not checkboxes.
+- Select All (n) opens a flat checked list for the current scope; Back returns to the originating menu. New leaf lists start checked; stale or newly added IDs cannot inherit a prior selection. Labels show cached field-record counts (unknown if absent); navigation does not query DB.
+- Leaf Actions: Clear selected until next scan (default), Add to Ignore List, Delete history of selected entities from DB, Back. Back accepts an empty selection. Submit applies clear/ignore directly; terminal notices use native Close.
+- Delete shows a destructive warning (conditional ConstantSelector when supported, otherwise warning in dropdown) but Submit only reports unavailability. No deletion.
+- Configure → Orphanic — Manage Ignore List uses the same `EntitySelectionFlow` navigation and direct Submit for removing selected ignored IDs.
+- Shared TraceLog uses [Orphanic]. Unique IDs and registry IDs are retained; Recreate entity IDs is optional after checking device assignments.
+
+## Database backend
+
+`backends/` defines database-neutral read, count, copy, delete and Ledger operations. `influxdb_flux.py` implements Flux and the InfluxDB v2 delete API. The linked HA config entry supplies connection settings; the storage identity is a hash of URL, organization and bucket. Setup checks bucket availability, not every write permission. Other backends require implementations and testing.
+
+### Backend interface and selection
+
+`backends/base.py` defines `HistoryBackend`, `BackendCapabilities`, `LedgerEntry` and `PhysicalHistory`. `backends/__init__.py` resolves the linked connection, creates the backend and exposes connection details.
+
+### InfluxDB Flux implementation
+
+`backends/influxdb_flux.py` implements inventory, bounds, counts, COPY, DELETE and Ledger access. See [Automatic migration](#automatic-migration) for write verification and tag-preservation limitations; see [Scanner and orphan definition](#scanner-and-orphan-definition) for the read-only inventory contract.
+
+## Diagnostics
+
+Diagnostic output describes execution and test evidence; it does not establish ownership.
+
+### Diagnostic export
+
+`diagnostics.py` returns the version, backend type/target, write-enabled flag, token-redacted config entry data, options, Timeline/Journal counts and current summary. Treat exports as private diagnostic evidence; follow [CONTRIBUTING](../CONTRIBUTING.md#6-data-safety-and-privacy).
+
+### TraceLog
+
+`trace.py` emits HA debug messages and, when enabled, UTC-stamped file output to `/config/entity_history_migrator.log`. Prefixes: [EHM], [Migrator], [Orphanic]. File output and HA debug logging are independent; writes and rotation share a thread lock across reloads. Rotation threshold: 2 MiB, one previous file; trace I/O failures are logged.
+
+SETUP/UNLOAD START/DONE report monotonic callback duration; UNLOAD FAILED indicates false platform unload. A separator marks setup start. WORKER START/STOP are separate. Callback times exclude Core restart and background shutdown outside the callback.
+
+LOCK WAIT/CANCELLED and abnormal releases remain visible; routine successful production acquisition/release is suppressed. Diagnostic runs enable detailed lock traces except stress summaries. LEDGER APPEND/SKIP/ERROR carry operation context. Trace is diagnostic evidence, not ownership authority.
+
+### Diagnostic tests
+
+`diagnostics_tests.py`, `services.yaml`: administrator-only Action `entity_history_migrator.run_test`, registered while Trace logging is enabled.
+
+In Developer Tools → Actions, run `test: all` or one of `lock_contention`, `lock_cancellation`, `lock_holder_cancellation`, `lock_exception`, `lock_stress`, `executor_cancellation`. Contention parameters: `hold_seconds` 1–10, `concurrent_tasks` 2–5 (including holder); optional example 10 and 2. Stress executes 200 operations.
+
+Uses the actual shared lock and synthetic executor work; no history or persistent metadata writes. Runs sequentially, returns PASS/FAIL/SKIP/ERROR and durations. Reject concurrent runs or a lock busy at admission; skip tests if the lock is busy later, or after FAIL/ERROR. Unload cancels and drains the run; disabling Trace logging removes the Action.
+
+Run while Migrator is idle. Use native Reload config entry to measure callbacks. See [TESTS](../TESTS.md) for results; synthetic synchronization tests do not establish database-write safety.
+
+## Planned architecture changes
+
+**Not implemented.** The following sections describe agreed direction and open proposals. Detailed design and implementation require approval. Milestone scope: [ROADMAP](../ROADMAP.md).
+
+### 0.9.x — Ownership conflict rule
+
+| Existing history | Decision |
+|---|---|
+| None | Automatic migration, if needed |
+| Demonstrably same Registry Entry ID | Automatic migration/merge only when safe |
+| Different Registry Entry ID | Conflict Repair |
+| Unknown ownership | Conflict Repair |
+
+Check all relevant existing history under the target Entity ID on Create, Rename and Restore, including zero-source cases. Foreign or unknown ownership is a conflict regardless of temporal overlap. Same identity alone does not permit overwriting or losing records.
+
+### 0.9.x — Ledger as the ownership authority
+
+Keep the separate database-only Ledger. No per-sample identity metadata or second persistent copy. Extend lookup by physical Entity ID across registry identities; any RAM cache must be derived, invalidatable and storage-scoped.
+
+- One record cannot have two owners; unproven or ambiguous ownership is Unknown.
+- Keep is not consent to transfer ownership; Restore cannot revive ended or transferred ownership.
+- Missing or inconsistent Ledger must not authorize unsafe writes.
+- Preserve historical evidence and deterministic IDs. Design backward-compatible reading, interval splitting, transfer, archive and tombstone semantics before implementation. Legacy epoch fallback cannot by itself prove ownership.
+
+[Issue #4](https://github.com/Combinatix/entity-history-migrator/issues/4): proposed field rename `logical_entity_id` → `original_entity_id` (alias at origin), `physical_entity_id` → `stored_entity_id` (database location). Existing names remain in use. Deferred beyond the next build; version and schema migration require approval.
+
+### 0.9.x — Serialization of database operations
+
+Retain the shared `history_lock` described in [Synchronization and shared helpers](#synchronization-and-shared-helpers); no sole-writer refactor or new metadata queue. Keep Orphanic scans independent. Design durable lifecycle jobs, storage identity binding, revision checks, revalidation and recovery for the new model.
+
+### 0.9.x — Conflict resolution
+
+Extend existing Conflict Repairs (see [Aggregated Migrator Repairs](#09x--aggregated-migrator-repairs)), not a parallel mechanism. Open proposals:
+
+| Question | Proposed direction |
+|---|---|
+| Merge with temporal overlap | Disallow |
+| Merge foreign history | Explicit ownership transfer |
+| Merge unknown history | Explicit acceptance of ownership |
+| Ignore | Valid only for the specific evaluated conflict |
+| Archival | Preserve audit of history origin |
+| Old Ledger | Safe upgrade without loss of evidence |
+
+Prevent duplicate or revived ownership after transfer. Resolve exact overlap/point-collision and unit-conversion policy, Ignore scope, legacy evidence, archive and recovery before implementation. EHM cannot prevent HA's InfluxDB integration from writing new samples under a reused alias.
+
+### 0.9.x — Aggregated Migrator Repairs
+
+[Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3): aggregate Repairs by problem type; support individual and bulk decisions.
+
+Proposed UI: separate Entity Deletion and History Conflicts issues with pending counts. Reuse native group navigation, Select All and explicit subsets; consider device grouping only with reliable evidence. Offer Keep/Delete for selected deletion entries; bulk conflict actions only for independently eligible entries. Conflict categories, Merge/Ignore and archive mapping remain open.
+
+Aggregate presentation only. Preserve per-identity/event/revision decisions, storage identity, approved scope, durable processing and individual outcomes. Revalidate each entry before approval and execution; new or changed entries cannot inherit approval. Preserve restoration, global scan gate, unresolved and failed items. Close only when none remain. Upgrade must reconcile legacy per-entity Repairs without losing work or duplicating approvals. Detailed UI and job admission require approval.
+
+### 0.10.x — Orphanic deletion
+
+Provisional 0.10.x, after ownership revision. Execute explicitly selected IDs through shared Worker, with Migrator priority/global gate. Preserve warning and reviewed scope; revalidate storage identity, Registry, State Machine and eligibility immediately before deletion. Verify outcome and rescan.
+
+Earlier proposals (per-entity continuation, stop on systemic failure, no automatic retry) require review against the new ownership model. Durability, recovery, queue persistence, pause/abort and approval semantics remain open. See [ROADMAP](../ROADMAP.md) for the applicable checkpoints.
+
+## Related documentation
+
+- [Current 0.8.23 handover checkpoint](checkpoints/Entity_History_Migrator_checkpoint_v0.8.23_handover_2026-12-04.md) — verified development baseline, results and open tests.
+- [Historical ownership checkpoint](checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) — acceptance matrix and earlier design; its sole-Worker-writer proposal is superseded by [Serialization of database operations](#09x--serialization-of-database-operations).
+- [Historical 0.8.18 checkpoint](checkpoints/Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md) — superseded roadmap and earlier baseline.
+- [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) — ownership conflicts on Entity ID reuse.
+
+**Document maintenance:** Follow [CONTRIBUTING](../CONTRIBUTING.md); milestone scope is maintained in [ROADMAP](../ROADMAP.md).

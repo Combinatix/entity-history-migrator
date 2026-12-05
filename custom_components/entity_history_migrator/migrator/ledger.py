@@ -264,6 +264,18 @@ _DELETION_PENDING_KINDS = {
 }
 
 
+def completed_deletion_ids(entries: Iterable[LedgerEntry]) -> set[str]:
+    """Return deletion events with both ownership metadata and completion proof.
+
+    Used only as a positive startup shortcut. Never infer completion from an
+    absent decision or from a pending marker. No persistent cache is created.
+    """
+    recorded = {item["timeline_event_id"] for item in entries if item["kind"] == "deleted"}
+    completed = {item["timeline_event_id"] for item in entries
+                 if item["kind"] in _DELETION_DECISION_KINDS}
+    return recorded & completed
+
+
 def deletion_decision_state(
     backend: HistoryBackend,
     event: TimelineEvent,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -23,15 +24,23 @@ from .const import (
     DEFAULT_TRACE_LOG_ENABLED,
     DOMAIN,
     PLATFORMS,
+    VERSION,
 )
-from .engine.journal import ProcessingJournal
-from .engine.ledger import (
+from .helpers import async_history_operation, async_run_write
+from .diagnostics_tests import async_register_diagnostics
+from .migrator.journal import ProcessingJournal
+from .migrator.ledger import (
+    completed_deletion_ids,
     ensure_deletion_history_ledger,
     has_deletion_decision,
 )
-from .engine.timeline import EntityTimeline
-from .engine.worker import TraceLog, async_worker
-from .repairs import (
+from .migrator.timeline import EntityTimeline
+from .trace import TraceLog
+from .worker import async_worker
+from .orphanic.manager import OrphanicManager
+from .migrator.status import blocking_reason
+from .migrator.repairs import (
+    async_close_restored_deletion,
     async_create_deletion_issue,
     async_remove_conflict_issues,
     async_remove_deletion_issue,
@@ -46,8 +55,34 @@ async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+def _registry_change_affects_orphanic(data: dict[str, Any]) -> bool:
+    """Only Entity ID lifecycle changes invalidate the physical inventory."""
+    entity_id = data.get("entity_id")
+    if not isinstance(entity_id, str) or not entity_id:
+        return False
+    action = data.get("action")
+    if action in ("create", "remove"):
+        return True
+    previous = data.get("old_entity_id")
+    return (
+        action == "update"
+        and isinstance(previous, str)
+        and bool(previous)
+        and previous != entity_id
+    )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Entity History Migrator."""
+    started = monotonic()
+    trace = TraceLog(
+        hass,
+        write_file=bool(
+            entry.options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED)
+        ),
+    )
+    await trace.async_write("_" * 78, module="EHM")
+    await trace.async_write(f"*** SETUP START *** version={VERSION}", module="EHM")
     backend = create_backend(hass, entry)
     if backend is None:
         raise ConfigEntryNotReady(
@@ -78,15 +113,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         CONF_CREATE_DELETION_REPAIR,
         DEFAULT_CREATE_DELETION_REPAIR,
     )
-    trace = TraceLog(
-        hass,
-        write_file=bool(
-            entry.options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED)
-        ),
-    )
-
     entity_registry = er.async_get(hass)
     setup_timestamp = datetime.now(UTC).isoformat()
+    registry_changes_in_progress = 0
+    orphanic_manager: OrphanicManager | None = None
 
     # Reconcile lifecycle facts that may have changed while this integration was
     # unloaded. The registry remains authoritative for the current entry; the
@@ -217,8 +247,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         for registry_entry in entity_registry.entities.values()
     }
 
-    # Deletion metadata is idempotent. Retry all previously recorded deletion
-    # facts at startup in case the history backend was unavailable at event time.
+    async def _async_resolve_restoration(deletion: dict[str, Any]) -> bool:
+        """Apply the same restoration policy at startup and for live events."""
+        if not await async_close_restored_deletion(hass, journal, timeline, backend, deletion):
+            return False
+        restored = timeline.restoration_for_deletion(deletion)
+        try:
+            await trace.async_write(
+                f"ENTITY RESTORATION registry={deletion['registry_entry_id']} "
+                f"delete_event={deletion['id']} restore_event={restored['id']} "
+                "deletion_repair=closed"
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Could not write Entity Restoration trace")
+        return True
+
+    # Read positive completion evidence once per registry identity at startup.
+    # Incomplete decisions, missing metadata and failed reads retain recovery.
+    completed_by_registry: dict[str, set[str]] = {}
     for deletion_event in timeline.deletion_events():
         request = journal.deletion_request(
             backend.storage_identity, str(deletion_event["id"])
@@ -232,19 +278,38 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             continue
         if not create_deletion_repair:
             async_remove_deletion_issue(hass, deletion_event)
+        restored_closed = False
         try:
-            lifecycle_events = timeline.lifecycle_events_through(
-                str(deletion_event["registry_entry_id"]),
-                str(deletion_event["id"]),
-            )
-            summary = await hass.async_add_executor_job(
-                ensure_deletion_history_ledger,
-                backend,
-                deletion_event,
-                lifecycle_events,
-                journal.entries(),
-            )
-            if create_deletion_repair:
+            async with async_history_operation(
+                hass, trace, f"source=Startup action=deletion_metadata event={deletion_event['id']}"
+            ):
+                registry_id = str(deletion_event["registry_entry_id"])
+                event_id = str(deletion_event["id"])
+                if request is None:
+                    if registry_id not in completed_by_registry:
+                        try:
+                            entries = await hass.async_add_executor_job(
+                                backend.list_ledger_entries, registry_id
+                            )
+                        except Exception:  # noqa: BLE001
+                            # No positive proof: use the original recovery path.
+                            _LOGGER.debug("Could not read startup completion evidence", exc_info=True)
+                            completed_by_registry[registry_id] = set()
+                        else:
+                            completed_by_registry[registry_id] = completed_deletion_ids(entries)
+                    if event_id in completed_by_registry[registry_id]:
+                        async_remove_deletion_issue(hass, deletion_event)
+                        continue
+                restored_closed = await _async_resolve_restoration(deletion_event)
+                lifecycle_events = timeline.lifecycle_events_through(
+                    registry_id,
+                    str(deletion_event["id"]),
+                )
+                summary = await async_run_write(
+                    hass, ensure_deletion_history_ledger, backend, deletion_event,
+                    lifecycle_events, journal.entries(),
+                )
+            if create_deletion_repair and not restored_closed:
                 resolved = await hass.async_add_executor_job(
                     has_deletion_decision, backend, deletion_event
                 )
@@ -261,10 +326,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 deletion_event.get("entity_id", "unknown"),
                 exc_info=True,
             )
-            if create_deletion_repair:
+            if create_deletion_repair and not restored_closed:
                 async_create_deletion_issue(hass, entry, deletion_event)
 
-    async def async_entity_registry_updated(event: Event[dict[str, Any]]) -> None:
+    async def _async_record_registry_change(event: Event[dict[str, Any]]) -> None:
         """Record Entity Registry lifecycle changes relevant to ownership."""
         data = event.data
         action = data.get("action")
@@ -311,6 +376,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     f"created_at={registry_entry.created_at.isoformat()} "
                     f"ownership_start={ownership_start}"
                 )
+                if latest is not None and latest["event_type"] == "delete":
+                    await _async_resolve_restoration(latest)
             return
 
         if action == "remove":
@@ -349,16 +416,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
             deletion_summary = None
             try:
-                lifecycle_events = timeline.lifecycle_events_through(
-                    registry_entry_id, timeline_event["id"]
-                )
-                deletion_summary = await hass.async_add_executor_job(
-                    ensure_deletion_history_ledger,
-                    backend,
-                    timeline_event,
-                    lifecycle_events,
-                    journal.entries(),
-                )
+                async with async_history_operation(
+                    hass, trace,
+                    f"source=Registry action=deletion_metadata event={timeline_event['id']}",
+                ):
+                    # A callback waiting across reload must not write through an old backend.
+                    if hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("journal") is not journal:
+                        return
+                    lifecycle_events = timeline.lifecycle_events_through(
+                        registry_entry_id, timeline_event["id"]
+                    )
+                    deletion_summary = await async_run_write(
+                        hass, ensure_deletion_history_ledger, backend, timeline_event,
+                        lifecycle_events, journal.entries(),
+                    )
             except Exception:  # noqa: BLE001
                 _LOGGER.warning(
                     "Deletion of %s was recorded in the timeline but its "
@@ -375,7 +446,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     deletion_summary["segments"] if deletion_summary else 0,
                 )
 
-            if create_deletion_repair:
+            if create_deletion_repair and not await _async_resolve_restoration(timeline_event):
                 async_create_deletion_issue(
                     hass, entry, timeline_event, deletion_summary
                 )
@@ -456,6 +527,40 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             timeline_event["id"],
         )
 
+    async def _async_clear_orphanic(manager: OrphanicManager) -> None:
+        """Orphanic failures must not interrupt existing migration work."""
+        try:
+            await manager.async_clear_scan(source="Migrator")
+        except Exception:
+            _LOGGER.exception("Could not invalidate Orphanic scan results")
+
+    def _orphanic_scan_gate() -> str | None:
+        if registry_changes_in_progress:
+            return "Migrator is processing Entity Registry changes"
+        return blocking_reason(hass, journal, timeline, backend.storage_identity)
+
+    async def async_entity_registry_updated(event: Event[dict[str, Any]]) -> None:
+        """Invalidate Orphanic on lifecycle changes, without delaying Migrator."""
+        nonlocal registry_changes_in_progress
+        if not _registry_change_affects_orphanic(event.data):
+            await _async_record_registry_change(event)
+            return
+        registry_changes_in_progress += 1
+        clear_task = None
+        try:
+            if orphanic_manager is not None:
+                clear_task = entry.async_create_background_task(
+                    hass, _async_clear_orphanic(orphanic_manager),
+                    "Invalidate Orphanic scan cache",
+                )
+            await _async_record_registry_change(event)
+        finally:
+            try:
+                if clear_task is not None:
+                    await clear_task
+            finally:
+                registry_changes_in_progress -= 1
+
     unsubscribe_registry = hass.bus.async_listen(
         er.EVENT_ENTITY_REGISTRY_UPDATED,
         async_entity_registry_updated,
@@ -475,7 +580,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async_sync_conflict_issues(hass, entry, journal, timeline)
 
+    # Orphanic shares the backend and a read-only Migrator scan gate.
+    # It never executes or modifies migration state.
+    try:
+        orphanic = OrphanicManager(
+            hass, entry, backend, trace=trace,
+            scan_gate=_orphanic_scan_gate,
+        )
+        await orphanic.async_load()
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception(
+            "Orphanic initialization failed; existing migration features remain available"
+        )
+    else:
+        orphanic_manager = orphanic
+        hass.data[DOMAIN][entry.entry_id]["orphanic"] = orphanic
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    if entry.options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED):
+        hass.data[DOMAIN][entry.entry_id]["unregister_diagnostics"] = (
+            async_register_diagnostics(hass, trace)
+        )
 
     entry.async_create_background_task(
         hass,
@@ -495,16 +621,38 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         create_deletion_repair,
     )
 
+    await trace.async_write(
+        f"*** SETUP DONE *** version={VERSION} duration={monotonic() - started:.3f}s",
+        module="EHM",
+    )
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
+    started = monotonic()
+    domain_data = hass.data.get(DOMAIN, {})
+    entry_data = domain_data.get(entry.entry_id)
+    trace = entry_data.get("trace") if entry_data is not None else None
+    if trace is None:
+        trace = TraceLog(
+            hass, write_file=bool(
+                entry.options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED)
+            ),
+        )
+    await trace.async_write(f"*** UNLOAD START *** version={VERSION}", module="EHM")
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if not unload_ok:
+        await trace.async_write(
+            f"*** UNLOAD FAILED *** version={VERSION} duration={monotonic() - started:.3f}s",
+            module="EHM",
+        )
         return False
 
     domain_data = hass.data.get(DOMAIN, {})
+    entry_data = domain_data.get(entry.entry_id)
+    if entry_data is not None and "unregister_diagnostics" in entry_data:
+        await entry_data["unregister_diagnostics"]()
     entry_data = domain_data.pop(entry.entry_id, None)
 
     if entry_data is not None:
@@ -518,4 +666,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not domain_data:
         hass.data.pop(DOMAIN, None)
 
+    await trace.async_write(
+        f"*** UNLOAD DONE *** version={VERSION} duration={monotonic() - started:.3f}s",
+        module="EHM",
+    )
     return True

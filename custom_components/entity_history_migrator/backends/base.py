@@ -23,6 +23,15 @@ class LedgerEntry(TypedDict):
     created_at: str
 
 
+class PhysicalHistory(TypedDict):
+    """Summary of stored samples under one physical Home Assistant Entity ID."""
+
+    entity_id: str
+    record_count: int
+    first_seen: str | None
+    last_seen: str | None
+
+
 @dataclass(frozen=True, slots=True)
 class BackendCapabilities:
     """Operations supported by one history backend."""
@@ -40,6 +49,10 @@ class HistoryBackend(ABC):
     backend_type: str
     display_name: str
     capabilities: BackendCapabilities
+
+    def connection_details(self) -> tuple[str, ...]:
+        """Safe read-only details for the Settings dialog; never include secrets."""
+        return (f"Target: {self.target_name}",)
 
     @property
     @abstractmethod
@@ -88,6 +101,16 @@ class HistoryBackend(ABC):
         stop: str,
     ) -> int:
         """Return the number of distinct Home Assistant state measurements."""
+
+    @abstractmethod
+    def list_physical_history(self) -> dict[str, PhysicalHistory]:
+        """Inventory all stored physical Entity IDs.
+
+        Return one read-only summary per complete domain.entity_id, including
+        raw record counts and actual first/last sample timestamps in UTC.
+        Implementation details and query language belong to the backend.
+        This inventory does not consult the migration Timeline, Journal, or Ledger.
+        """
 
     @abstractmethod
     def count_all_history(self, entity_id: str) -> int:

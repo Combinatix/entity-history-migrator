@@ -73,22 +73,272 @@ def main() -> int:
     check(match is not None, "const.py declares VERSION")
     check(match.group(1) == version, "manifest.json and const.py versions match")
 
-    repairs_text = (COMPONENT / "repairs.py").read_text(encoding="utf-8")
+    repairs_text = (COMPONENT / "migrator" / "repairs.py").read_text(encoding="utf-8")
+    helpers_text = (COMPONENT / "helpers.py").read_text(encoding="utf-8")
+    dispatch_text = (COMPONENT / "repairs.py").read_text(encoding="utf-8")
+    trace_text = (COMPONENT / "trace.py").read_text(encoding="utf-8")
     check(
-        'def _format_repairs_timestamp(' in repairs_text
-        and 'dt_util.as_local(parsed).strftime("%Y-%m-%d %H:%M:%S %Z")' in repairs_text,
+        'def format_timestamp(' in helpers_text
+        and 'dt_util.as_local(parsed).strftime("%Y-%m-%d %H:%M:%S %Z")' in helpers_text
+        and "from ..helpers import format_timestamp, unit_classes" in repairs_text,
         "Repairs timestamp formatter uses HA local timezone and consistent display format",
     )
     check(
-        '"start": _format_repairs_timestamp(str(summary["start"]))' in repairs_text
-        and '"stop": _format_repairs_timestamp(str(summary["stop"]))' in repairs_text,
+        '"start": format_timestamp(str(summary["start"]))' in repairs_text
+        and '"stop": format_timestamp(str(summary["stop"]))' in repairs_text,
         "deletion range start/stop use the shared Repairs timestamp formatter",
     )
     check(
-        "_format_repairs_timestamp(first)" in repairs_text
-        and "_format_repairs_timestamp(last)" in repairs_text,
+        "format_timestamp(first)" in repairs_text
+        and "format_timestamp(last)" in repairs_text,
         "first/last-seen values use the shared Repairs timestamp formatter",
     )
+
+    manager_text = (COMPONENT / "orphanic" / "manager.py").read_text(encoding="utf-8")
+    orphanic_repairs_text = (COMPONENT / "orphanic" / "repairs.py").read_text(encoding="utf-8")
+    orphanic_text = manager_text + "\n" + orphanic_repairs_text
+    navigation_text = (COMPONENT / "entity_navigation.py").read_text(encoding="utf-8")
+    base_text = (COMPONENT / "backends" / "base.py").read_text(encoding="utf-8")
+    flux_text = (COMPONENT / "backends" / "influxdb_flux.py").read_text(encoding="utf-8")
+    integration_text = (COMPONENT / "__init__.py").read_text(encoding="utf-8")
+    check(
+        "def list_physical_history(" in base_text
+        and "def list_physical_history(" in flux_text
+        and "self._backend.list_physical_history" in orphanic_text
+        and "scan_gate=_orphanic_scan_gate" in integration_text
+        and "return blocking_reason(hass, journal, timeline, backend.storage_identity)" in integration_text
+        and "if registry_changes_in_progress:" in integration_text
+        and "self._storage_identity = backend.storage_identity" in orphanic_text
+        and "InfluxDBClient" not in orphanic_text
+        and "query_api" not in orphanic_text
+        and "_inventory_query" not in orphanic_text,
+        "Orphanic uses only the database-neutral HistoryBackend inventory API",
+    )
+    check(
+        "base |> map(fn: (r) => ({ r with _value: 1 }))" in flux_text
+        and 'count(column: "_value")' in flux_text
+        and 'rename(columns: {_value: "record_count"})' in flux_text
+        and 'count(column: "_time")' not in flux_text,
+        "InfluxDB Flux backend counts numeric samples, never time columns",
+    )
+
+    orphanic_flow = load_json(strings_path)["issues"]["orphanic_detection"]["fix_flow"]
+    check(
+        'f"domain_{domain}": f"{domain} ({count})"' in navigation_text
+        and 'from ..entity_navigation import EntitySelectionFlow, PrefixLevel' in orphanic_text
+        and 'mode=selector.SelectSelectorMode.LIST' in orphanic_text
+        and 'vol.Optional("entity_ids", default=self._selected_ids)' in orphanic_text
+        and 'if action == "back":' in navigation_text
+        and orphanic_text.count("await manager.async_ignore(") == 1
+        and "await manager.async_ignore(" in orphanic_text.split("def async_step_ignore_selected(", 1)[1]
+        and "async_step_review_ignore" not in orphanic_text
+        and 'visible={"field": "action", "value": "delete"}' in orphanic_text
+        and "selector.ConstantSelector(" in orphanic_text
+        and "All historical data for the selected entities will be permanently deleted." in orphanic_text
+        and 'return self.async_abort(reason="delete_unavailable")' in orphanic_text,
+        "Orphanic uses native recursive menus, direct Submit and conditional Delete warning",
+    )
+    check(
+        set(orphanic_flow["step"]) == {"init", "select_group", "ignore_selected"}
+        and set(orphanic_flow["step"]["ignore_selected"]["data"]) ==
+            {"entity_ids", "action", "delete_warning"}
+        and "scope" in orphanic_flow["step"]["select_group"]["description"]
+        and "scope" in orphanic_flow["step"]["ignore_selected"]["description"],
+        "Orphanic recursive Repairs translations match UI actions",
+    )
+
+    config_flow_text = (COMPONENT / "config_flow.py").read_text(encoding="utf-8")
+    options_flow = load_json(strings_path)["options"]
+    check(
+        "current_ids = _current_entity_ids(self.hass)" in orphanic_text
+        and "set(registry.entities) | set(hass.states.async_entity_ids())" in orphanic_text,
+        "Orphanic scans both Registry and live State Machine",
+    )
+    check(
+        "from .entity_navigation import EntitySelectionFlow, PrefixLevel" in config_flow_text
+        and config_flow_text.count("await manager.async_unignore(") == 1
+        and "await manager.async_unignore(" in config_flow_text.split("def async_step_ignored_select_entities(", 1)[1]
+        and "async_step_review_remove" not in config_flow_text
+        and {"orphanic_ignored", "ignored_select_group", "ignored_select_entities"}
+            <= set(options_flow["step"])
+        and "review_remove" not in options_flow["step"]
+        and "delete_unavailable" in orphanic_flow["abort"]
+        and "async_step_delete_unavailable" not in orphanic_text
+        and "async_step_back_to_selection" not in orphanic_text
+        and "async_step_back_to_domains" not in orphanic_text,
+        "Ignored entities navigation and informational Delete translations match",
+    )
+
+    check(
+        'async def async_step_select_all(' in navigation_text
+        and 'options["select_all"] = f"Select All ({level.count})"' in navigation_text
+        and all("options=entity_options(level.individuals, record_counts)" in source
+                and "return await self._submit_selection(user_input)" in source
+                and "self._prepare_leaf(level)" in source
+                for source in (orphanic_repairs_text, config_flow_text)),
+        "Both Orphanic flows support flat Select All and cached record-count labels",
+    )
+
+    sensor_text = (COMPONENT / "sensor.py").read_text(encoding="utf-8")
+    worker_text = (COMPONENT / "worker.py").read_text(encoding="utf-8")
+    strings = load_json(strings_path)
+    button_text = (COMPONENT / "button.py").read_text(encoding="utf-8")
+    check(
+        all(f'"{name}"' in sensor_text for name in (
+            "Queued migrations", "Completed migrations", "Skipped migrations",
+            "Failed migrations", "Orphaned entities", "Ignored entities",
+        ))
+        and '"name": "Migrator"' in sensor_text
+        and sensor_text.count('"name": "Orphanic"') == 3
+        and sensor_text.count('(DOMAIN, f"{entry.entry_id}_orphanic")') == 3
+        and '(DOMAIN, entry.entry_id)' in sensor_text
+        and '(DOMAIN, f"{entry.entry_id}_orphanic")' in button_text
+        and '"name": "Orphanic"' in button_text
+        and 'f"{entry.entry_id}_{key}"' in sensor_text
+        and 'f"{entry.entry_id}_orphanic_{key}"' in sensor_text
+        and 'f"{entry.entry_id}_orphanic_scan"' in button_text,
+        "Separate Migrator and Orphanic devices retain entity unique ID templates",
+    )
+    sections = options_flow["step"]["settings"]["sections"]
+    check(
+        list(options_flow["step"]["init"]["menu_options"]) == ["settings", "orphanic_ignored"]
+        and list(sections) == ["general", "migrator"]
+        and "trace_log_enabled" in sections["general"]["data"]
+        and "migration_delay_seconds" in sections["migrator"]["data"]
+        and "manage_ignore_list" not in config_flow_text
+        and "describe_connection(self.hass, self.config_entry)" in config_flow_text
+        and "selector.TextSelector(" in config_flow_text
+        and "multiline=True, read_only=True" in config_flow_text
+        and 'f"Database type: {backend_name}"' in config_flow_text
+        and "connection_introduction" in config_flow_text
+        and 'connection_info_' not in config_flow_text
+        and strings["options"]["step"]["settings"]["sections"]["general"]["description"] == "{connection_introduction}"
+        and "**self.config_entry.options" in config_flow_text
+        and all(strings["issues"][key]["title"].startswith("Migrator: ")
+                for key in ("history_conflict", "entity_deleted")),
+        "Native Settings menu separates editing and Ignore List; backend supplies read-only details",
+    )
+    check(
+        '"value": "clear", "label": "Clear selected until next scan"' in orphanic_text
+        and 'vol.Required("action", default="clear")' in orphanic_text
+        and 'await manager.async_clear_records(self._selected_ids)' in orphanic_text
+        and "orphanic_records_cleared" in orphanic_flow["abort"],
+        "Clear selected is first and default, respecting validated selection",
+    )
+    gate_text = (COMPONENT / "migrator" / "status.py").read_text(encoding="utf-8")
+    binary_text = (COMPONENT / "binary_sensor.py").read_text(encoding="utf-8")
+    check(
+        "Platform.BINARY_SENSOR" in const_text
+        and '"Blocked by Migrator"' in binary_text
+        and '"reason": reason' in binary_text
+        and "self._manager.blocked_reason" in binary_text
+        and orphanic_text.count("if reason := self.blocked_reason:") == 3
+        and "journal.deletion_request(" in gate_text
+        and "journal.current_entries(timeline)" in gate_text
+        and "journal.entries()" in gate_text
+        and "registry.async_remove(entity_id)" in sensor_text,
+        "Diagnostic binary sensor and Orphanic scan use the same read-only gate; retired sensors removed",
+    )
+    check(
+        'module: str = "Migrator"' in trace_text
+        and 'module="EHM"' in worker_text
+        and '[{module}] {message}' in trace_text
+        and 'self._trace.async_write(message, module="Orphanic")' in orphanic_text
+        and 'await self._async_trace("SCAN START")' in orphanic_text
+        and "SCAN COMPLETE" in orphanic_text and "SCAN FAILED" in orphanic_text,
+        "One shared trace instance supports Migrator, Orphanic and EHM prefixes",
+    )
+
+    check(
+        'return "blocked"' in orphanic_text
+        and orphanic_text.count("self._last_request_blocked = True") == 3
+        and '"label": "Add to Ignore List"' in orphanic_text
+        and 'delete_label = "Delete history of selected entities from DB"' in orphanic_text,
+        "Blocked scan requests and concise Orphanic action labels",
+    )
+    for source in (sensor_text, binary_text, button_text):
+        check('frozenset({"description"})' in source and '"description"' in source,
+              "Entity descriptions are excluded from Recorder")
+    check('"reason": reason' in binary_text, "Blocked sensor retains dynamic reason")
+
+    check(
+        '"Clear Scan"' in button_text
+        and 'f"{entry.entry_id}_orphanic_clear_scan"' in button_text
+        and "await self._manager.async_clear_scan()" in button_text
+        and 'await manager.async_clear_scan(source="Migrator")' in integration_text
+        and "self._scan_generation += 1" in orphanic_text
+        and "self._async_scan(self._scan_generation)" in orphanic_text
+        and "async with self._state_lock:" in orphanic_text
+        and "generation != self._scan_generation" in orphanic_text
+        and "_registry_change_affects_orphanic(event.data)" in integration_text,
+        "Manual and automatic Clear Scan share generation-safe cache invalidation",
+    )
+
+    check(
+        '"records": self._records' not in orphanic_text
+        and '"last_scan": self._last_scan' not in orphanic_text
+        and 'self._clear_dirty' not in orphanic_text
+        and 'self._manager.active_count if self._manager.last_scan is not None else None' in sensor_text,
+        "Session-only scan results, persistent Ignore List and unknown count before scan",
+    )
+
+    check(
+        not (COMPONENT / "engine").exists()
+        and not (COMPONENT / "orphanic.py").exists()
+        and not (COMPONENT / "migrator_status.py").exists()
+        and all((COMPONENT / "migrator" / name).is_file()
+                for name in ("__init__.py", "timeline.py", "journal.py", "ledger.py", "ownership.py", "status.py", "repairs.py"))
+        and all((COMPONENT / "orphanic" / name).is_file()
+                for name in ("__init__.py", "manager.py", "repairs.py")),
+        "Module layout separates Migrator and Orphanic without legacy files",
+    )
+    check(
+        "async def async_create_fix_flow(" in dispatch_text
+        and "class " not in dispatch_text
+        and "class TraceLog:" in trace_text and "class TraceLog:" not in worker_text
+        and "def unit_classes(" in helpers_text
+        and "UNIT_CONVERTERS.values()" in helpers_text
+        and "unit_conversion" not in worker_text and "unit_conversion" not in repairs_text
+        and "def _history_cache(" in repairs_text
+        and repairs_text.count("def _history_cache(") == 1
+        and "journal.current_conflicts(timeline)" in repairs_text
+        and 'async_entries("influxdb", include_disabled=False)' in flux_text
+        and "from homeassistant.core import HomeAssistant, split_entity_id" in flux_text
+        and "def split_entity_id(" not in helpers_text,
+        "Native HA utilities, shared helpers, trace and Repairs dispatch",
+    )
+
+    check(
+        "async_close_restored_deletion" in repairs_text
+        and "timeline.restoration_for_deletion(event)" in repairs_text
+        and "allow_new=lambda:" in repairs_text
+        and "restored_closed = await _async_resolve_restoration(deletion_event)" in integration_text
+        and "await _async_resolve_restoration(latest)" in integration_text
+        and "not await _async_resolve_restoration(timeline_event)" in integration_text
+        and "ENTITY RESTORATION" in integration_text,
+        "Restoration reconciles old, live and late deletion issues; stale approvals guarded",
+    )
+    for key, title in (
+        ("history_conflict", "Migrator — Resolve history conflict"),
+        ("entity_deleted", "Migrator — Resolve deleted entity history"),
+        ("orphanic_detection", "Orphanic — Resolve orphaned entity history"),
+    ):
+        check(strings["issues"][key]["fix_flow"]["step"]["init"]["title"] == title,
+              f"Consistent Repair dialog title: {key}")
+
+    import runpy
+
+    navigation_tests = runpy.run_path(str(ROOT / "scripts" / "test_entity_navigation.py"))
+    navigation_tests["run_tests"](COMPONENT)
+    check(True, "Recursive navigation and isolated Repairs flow tests passed")
+
+    restoration_tests = runpy.run_path(str(ROOT / "scripts" / "test_restoration.py"))
+    restoration_tests["run_tests"](COMPONENT)
+    check(True, "Restoration lifecycle, approval race, stale dialog and history scope tests passed")
+
+    history_tests = runpy.run_path(str(ROOT / "scripts" / "test_history_synchronization.py"))
+    history_tests["run_tests"](COMPONENT)
+    check(True, "History synchronization and cancellation tests passed")
 
     python_files = sorted(COMPONENT.rglob("*.py")) + [Path(__file__)]
     for path in python_files:

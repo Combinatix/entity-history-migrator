@@ -1,34 +1,106 @@
-# Contributing
+# Contributing and project conventions
 
-Thank you for helping improve Entity History Migrator.
+These rules apply to human and AI-assisted development, including new chats.
 
-## Before making changes
+## Repository language policy
 
-- Do not commit Home Assistant secrets, InfluxDB tokens, credentials, `.storage` files, database exports, runtime logs, journal/timeline snapshots, or production entity identifiers.
-- Use a disposable InfluxDB bucket for write-operation testing.
-- Keep migration-engine changes separate from Repairs wording changes where possible.
+English is mandatory for all GitHub content across the owner's projects: documentation, checkpoints, diagrams, code comments, docstrings, UI strings, logs, commits, issues and pull requests. Private discussions may use Czech or another language. Preserve identifiers, proper names and literal evidence; explain non-English evidence in English. Historical checkpoints may be translated without changing facts, dates, status, references or decisions.
 
-## Repairs text and translations
+## 1. Document responsibilities
 
-- `strings.json` is the source English text.
-- `translations/en.json` must remain byte-identical to `strings.json`.
-- Existing named placeholders such as `{source_label}` are supplied by Python. You may reorder existing placeholders in text, but do not rename or invent them without changing and reviewing the corresponding Python flow.
-- In JSON strings, encode line breaks as `\n`. Validate the rendered Markdown in Home Assistant Repairs; JSON validity alone does not prove that the layout is correct.
+| Document | Responsibility |
+|---|---|
+| [README](README.md) | User overview, installation, configuration, usage and safety |
+| [CONTRIBUTING](CONTRIBUTING.md) | Development, documentation, approvals and handover |
+| [ROADMAP](ROADMAP.md) | Agreed milestones and provisional plans |
+| [Developer Guide](docs/DEVELOPER_GUIDE.md) | Source structure, component responsibilities, current behavior, ownership rules and planned technical design |
+| [CHANGELOG](CHANGELOG.md) | Historical changes per build, newest first |
+| [TESTS](TESTS.md) | Test scenarios, evidence, failures, limitations and regressions |
+| `docs/checkpoints/` | Dated historical handovers |
+| Other `docs/` files | Focused design notes with explicit status and links |
+| [GitHub Issues](https://github.com/Combinatix/entity-history-migrator/issues) | Bugs, ideas, enhancements and open decisions |
 
-## Version and release housekeeping
+Maintain one authoritative location per topic. Update living documents in place; remove obsolete statements and link related documents instead of repeating specifications. Distinguish implemented, agreed planned and proposed behavior. Record implemented changes in CHANGELOG at the corresponding build.
 
-When changing the integration version, update both:
+Checkpoints record the version, exact source commit, branch, scope, test evidence, limitations, open questions, agreed direction and next steps. Use descriptive dated filenames; distinguish multiple checkpoints on the same date. Preserve historical checkpoints and CHANGELOG entries. A later plan may supersede them; do not rewrite history to match it. Documentation moves, merges and broken historical links may be annotated with dated footnotes linking to the replacement, without changing original facts, decisions or evidence.
+
+## 2. Starting or resuming development (including a new chat)
+
+1. Verify repository `Combinatix/entity-history-migrator`, working branch, HEAD and manifest version. Do not rely on chat history.
+2. Read CONTRIBUTING, ROADMAP, Developer Guide, the applicable checkpoint linked from ROADMAP, relevant CHANGELOG/TESTS entries and open issues.
+3. Inspect the relevant source at the verified commit before proposing or implementing a functional change. Code defines current behavior; Developer Guide and ROADMAP describe current and planned rules. Report discrepancies.
+4. Summarize the state, unresolved decisions and proposed scope. Reuse agreed rules; obtain explicit owner approval for the concrete change and build.
+5. After approved work, update the relevant living documents, issues and TESTS. Create a checkpoint at major handovers.
+
+Working branch at adoption: `feature/orphanic-0.8.0`. Preserve stable `main` until a separately approved release merge. Verify both each session.
+
+## 3. Change approval and development workflow
+
+- No source build, code commit, push, merge, tag or release without explicit owner approval. Approval of a proposal, issue, roadmap or checkpoint is not implementation approval. A request to save documentation authorizes only the described documentation changes and their commit on the working branch.
+- Before a build, confirm version and scope, inspect HEAD and relevant code, and identify affected data formats and regression tests.
+- Work on the agreed branch. Verify HEAD before updating a ref; never force-push or overwrite concurrent work.
+- Keep commits focused and descriptive. Separate migration-engine and Repairs wording changes where possible; avoid unrelated functional changes or refactoring outside approved scope.
+- Verify committed content, changed files, HEAD and CI. Report version, commit, evidence, untested scenarios and blockers. A commit is not a release.
+- Preserve unique IDs, device identifiers, storage keys, schemas, Repair IDs, backend abstraction and existing behavior unless approved otherwise. Design upgrades and recovery before changing persisted formats.
+- Use native HA UI and English text. Share code only where genuinely shared; avoid unnecessary folders, abstractions and duplication. Preserve the Migrator/Orphanic boundary and shared infrastructure.
+
+## 4. Issues, ideas and roadmap
+
+Use Issues as the backlog. Search for duplicates; record the problem, expected behavior, reproduction, evidence, alternatives, safety and acceptance criteria as applicable. Separate facts from hypotheses. Use existing labels and link related design, tests, checkpoints and commits. Follow the privacy rules below.
+
+ROADMAP contains agreed milestones and clearly marked provisional plans, not every suggestion. Update ROADMAP and related issues when milestones change; update Developer Guide when design changes. Close issues after the fix or agreed disposition and relevant verification, not merely after documentation or code changes. Preserve historical discussion.
+
+## 5. Version and release housekeeping
+
+Use `MAJOR.MINOR.PATCH`. Before 1.0.0, minor versions identify agreed milestones; patch versions identify individual builds. The owner approves the exact next version. Follow ROADMAP, not historical plans.
+
+For a new integration version, update:
+
 - `custom_components/entity_history_migrator/manifest.json`
 - `custom_components/entity_history_migrator/const.py`
+- CHANGELOG, TESTS, README source version and affected Developer Guide sections.
 
-Also update `CHANGELOG.md` and add or update entries in `TESTS.md`. Keep previous failures and accepted limitations in the test register; do not silently rewrite history.
+Distinguish test builds, stable packaged baselines and public releases. Never reuse a version for materially different source. Record the exact source commit and link the ZIP and CI run for an approved build. Documentation-only commits and issue changes do not increment the version or add CHANGELOG build entries.
 
-## Validation
+Before public release, verify runtime acceptance, installation/upgrade, limitations, safety, dependencies, packaging and repository state. Main merge, release tag, publication and HACS submission each require explicit approval.
 
-Run:
+## 6. Data safety and privacy
+
+- Never commit secrets, credentials, InfluxDB tokens, `.storage` files, database exports, runtime logs, journal/timeline snapshots or production entity identifiers.
+- Use sanitized examples and summaries; keep private diagnostic exports out of Git.
+- Test writes in a disposable InfluxDB bucket. Back up the target before testing production history.
+- Review approved scope, storage identity, ownership, revalidation, verification and recovery before destructive changes. No wildcard or unbounded delete shortcuts. Do not claim atomic protection against external writers.
+
+## 7. Repairs text and translations
+
+- `strings.json` is the English source; `translations/en.json` must be byte-identical.
+- Python supplies named placeholders (e.g. `{source_label}`). Reordering is allowed; renaming or adding requires corresponding Python changes and review.
+- Encode JSON line breaks as `\n`. Verify rendered Markdown in HA Repairs; valid JSON does not establish correct rendering.
+
+## 8. Validation and test reporting
+
+Use Python 3.12 or newer:
 
 ```bash
 python scripts/validate.py
 ```
 
-This is static validation only. It does not replace Home Assistant runtime testing or verification against InfluxDB.
+Validation checks Python syntax, JSON, translation equality, version consistency and isolated regressions. CI also runs native HA compatibility checks. Report the actual workflow outcome for the exact commit. Neither static, isolated nor native compatibility checks replace HA runtime and InfluxDB tests.
+
+Keep TESTS version-specific. Distinguish direct trace/database evidence, user confirmation, static/isolated checks, native compatibility, partial results and untested scenarios. Preserve failures and accepted limitations. Test destructive operations in disposable buckets, including scope verification, failures, reload and recovery.
+
+### Test register entries
+
+1. Assign an unused stable ID (EH, ST or FUT); never recycle IDs.
+2. Record integration version, test date, initial state and action.
+3. Record expected and actual results, with record/measurement counts where relevant.
+4. Link or identify the evidence (log, export, screenshot or user report).
+5. Preserve failures; record fixes separately. Use NOT TESTED without evidence; source inspection alone is not runtime PASS.
+
+#### New test entry template
+
+```markdown
+| ID | Scenario | Version | Status | Result / evidence |
+|---|---|---:|---|---|
+| EH-XXX | Reproducible scenario | 0.x.x | NOT TESTED | Expected and actual result; evidence and timestamp. |
+```

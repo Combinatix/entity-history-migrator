@@ -2,6 +2,194 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.8.23 — 2026-12-04 — Lifecycle timing
+
+- Trace integration SETUP START/DONE and UNLOAD START/DONE, with monotonic durations; UNLOAD FAILED for an unsuccessful platform unload. Move the session separator from Worker to setup. Preserve independent Worker START/STOP and existing trace options.
+- Measure the integration callbacks rather than full HA startup or HA-managed background-task shutdown. No migration behavior, persistent storage, Settings or service changes.
+- Record 0.8.22 verification and add isolated unload and static setup trace checks.
+
+## 0.8.22 — 2026-12-04 — Pre-ownership cleanup
+
+- Index Journal startup reconciliation by registry identity in RAM; preserve persisted rows and recovery behavior.
+- Read completion evidence once per registry identity during startup. Skip expensive deletion metadata reconstruction only with recorded deletion and completed decision, and no admitted request; retain recovery otherwise.
+- Recheck custom archive ID against live Registry and State Machine before archive writes and target deletion. No atomic guarantee against changes during database requests.
+- Stop synthetic suite after FAIL/ERROR and mark remaining tests SKIP. Keep current Settings and log behavior.
+- Update CI actions to Node 24 versions, add focused isolated/native checks and record 0.8.21 runtime evidence. No ownership revision or Orphanic Delete yet.
+
+## 0.8.21 — 2026-12-04 — Synchronization regression suite
+
+- Extend `run_test` with `all`, lock waiter cancellation, holder cancellation, exception, 200-operation stress and repeated executor cancellation. Run sequentially, report individual outcomes and timings plus aggregate PASS/FAIL/SKIP/ERROR. Keep existing individual contention result and parameters.
+- Suppress routine production LOCK ACQUIRED/RELEASED messages without changing locking, operation context or Ledger trace. Retain WAIT, CANCELLED and abnormal releases. Diagnostic tests retain verbose tracing except stress iterations, which are measured in memory and summarized.
+- Continue safely after an individual failure; skip tests when the real history lock is busy. No database or persistent-store mutation, new settings, entities or Doctor module. Live migration/recovery tests remain separate.
+
+## 0.8.20 — 2026-12-04 — Runtime lock contention diagnostics
+
+- Add administrator-only Action `entity_history_migrator.run_test` when Trace logging is enabled, with native service description, validated test name and bounded parameters.
+- Run synthetic participants against the existing shared history lock; synchronize their attempts, verify exclusion and waiting, return structured PASS/FAIL and emit correlated trace. No history data, storage schema, entity IDs or migration algorithms change.
+- Reject parallel diagnostic runs or an already-held history lock; cancel and drain the diagnostic on integration unload. The test does not simulate real COPY/DELETE or guarantee external-writer atomicity.
+- Extend isolated synchronization tests and native HA service compatibility checks. Runtime acceptance pending.
+
+## 0.8.19 — 2026-12-04 — History operation synchronization and trace
+
+- Add a shared, reload-stable history lock around each Worker analysis/write/decision and deletion metadata preparation in startup, Registry Listener and Repairs. The existing Worker lifetime lock, Journal/Timeline locks, scheduling priorities and delays remain separate; lifecycle facts and rename revisions do not wait for the history lock.
+- Drain executor mutations before releasing the lock on cancellation, including repeated cancellation. Revalidate claimed Worker jobs and loaded Repair/Registry contexts after waiting. Preserve existing storage schemas, ownership rules, migration algorithms and Orphanic scan behavior.
+- Trace lock acquisition, contention, release, cancellation and Ledger append/duplicate-skip/error with operation IDs; serialize trace file rotation across executor threads. No new history queue or single-writer refactor.
+- Isolated concurrency tests and existing CI checks are required; live HA/InfluxDB regression and recovery tests remain pending.
+
+## 0.8.18 — 2026-12-04 — Compact General settings
+
+- Settings → General shows the inherited connection notice first and the database type, URL, organization, bucket and SSL verification in one native read-only multiline field, followed by the trace checkbox. The frontend renders ConstantSelector labels as plain text with a fixed 24 px margin between fields, so a native multiline text selector is used instead of custom frontend styling.
+- Connection values are informational only, contain no credentials, and are not saved as options. An unavailable linked connection is reported explicitly.
+- No changes to worker, migrations, restoration, Orphanic navigation, scan behavior, deletion, storage or backend connection handling.
+
+## 0.8.17 — 2026-12-04 — Entity Restoration and shared navigation
+
+- Entity Restoration automatically resolves a previously unapproved Deletion Repair when the same stable registry identity is restored. The exact Delete–Restore pair remains in Timeline; no new persistent schema, deletion decision or history write is introduced by restoration.
+- Apply the same rule to startup reconciliation, live restores and late deletion Repair publication. A stale confirmation cannot admit a new approval after restoration; already admitted queued/review/failed decisions and interrupted Ledger decisions remain actionable. Completed decisions remain final. If the Ledger cannot be read, retain the Repair conservatively.
+- Trace successful restoration reconciliation. Preserve existing physical ownership boundaries and post-deletion history protection.
+- Share domain/prefix navigation, snapshots, Select All, Back, leaf preselection and submission validation in EntitySelectionFlow; keep concrete actions and HA form schemas in their original flows.
+- Standardize initial Repair headers: Migrator — Resolve history conflict; Migrator — Resolve deleted entity history; Orphanic — Resolve orphaned entity history. HA supplies the native subtitle.
+- Existing Worker, migration algorithms, history queries, persistent storage keys, devices, entity IDs, scan policy and five-second polling remain unchanged.
+
+## 0.8.16 — 2026-12-04 — Module restructuring and shared helpers
+
+- Move Migrator-specific Timeline, Journal, Ledger, ownership, status and Repairs into migrator/; split Orphanic into orphanic/manager.py and orphanic/repairs.py. Keep HA platform entry points and shared Worker in the integration root, with a thin Repairs dispatcher.
+- Extract TraceLog into trace.py and preserve original logger names and trace file behavior.
+- Use HA split_entity_id, ConfigEntries.async_entries(include_disabled=False) and UNIT_CONVERTERS; share unit_classes and display timestamp formatting in helpers.py. Invalid timestamp display is consistently Unavailable; missing remains an em dash. Native split rejects IDs with an empty domain or object ID.
+- Share the per-flow history bounds cache helper without sharing data between flows, and reuse Journal.current_conflicts.
+- Retain all entity/device IDs, storage keys/versions, ledger measurement, issue IDs, existing navigation, five-second polling and manual scan policy. No migration algorithm, backend query, or history operation changes.
+- Preserve existing isolated tests and add a separate native HA 2026.11.0 compatibility job for units, timestamps, entity IDs, config entry filtering, imports and identifiers. Runtime validation against the user's HA and InfluxDB remains necessary.
+
+## 0.8.15 — 2026-12-04 — Session-local Orphanic inventory and Scope labels
+
+- Keep Orphanic scan records and last successful scan only in RAM. Every HA restart or integration reload starts with an empty inventory, not_scanned status and no Orphanic Repair; only Ignore List and database identity are persisted.
+- Ignore legacy stored scan results and remove the legacy cache fields from the matching store on load. The existing Ignore List and storage key/version are preserved; a failed legacy cleanup is logged but does not restore stale results.
+- Clear Scan and partial Clear selected no longer write the scan cache to storage. Preserve generation invalidation, shared lock, manual scan policy and existing Migrator scan gate.
+- Orphaned entities returns unknown until a valid scan exists, then the actual cached count including zero. Last scan remains unknown when no successful scan exists in this session.
+- Use wildcard Scope labels (sensor.*, sensor.esp_*, *) in both Orphanic Repairs and Ignore List; selection logic is unchanged.
+- No changes to migration algorithms, history operations, existing unique IDs or source directory layout.
+
+## 0.8.14 — 2026-12-04 — Clear Scan and registry invalidation
+
+- Add Orphanic Clear Scan diagnostic button with an English description excluded from Recorder. It clears all cached records, Last scan, blocked/error status and the aggregated Repair; preserves the Ignore List and does not change database history.
+- Migrator invalidates the cache for Entity Registry create, remove and actual Entity ID rename events; ordinary metadata changes do not clear it. Also invalidate after detected startup reconciliation or existing Migrator blocking work. A transient gate prevents scans while a lifecycle event is being recorded.
+- Generation token and a shared state lock serialize cache changes and persistence. An in-flight query is allowed to finish; invalidated results and errors are discarded, then Scan status is not_scanned. Repeated scan requests cannot overlap. No automatic new scan is started by Clear Scan.
+- If clearing persistent storage fails, stale in-memory findings stay invalidated and the failure is logged/reported; a subsequent clear retries persistence. A restart before a successful save may recover the old persisted snapshot.
+- No changes to migration algorithms, persistent schemas, existing unique IDs, backend queries, or directory structure.
+
+## 0.8.13 — 2026-12-04 — Scan feedback and entity help
+
+- Scan status reports blocked when a scan is refused or discarded because of Migrator. The result remains until the next accepted scan request; restart restores the existing persisted last-scan information, not transient blocked/error status.
+- Rename Orphanic actions to Add to Ignore List and Delete history of selected entities from DB; shorten both selection dialog descriptions while retaining the field-record count explanation and conditional destructive warning. Delete remains informational only.
+- Add English description attributes to all ten entities; exclude description from HA Recorder while retaining the dynamic reason attribute on Blocked by Migrator.
+- No changes to migration logic, scan gate criteria, database operations, Settings navigation, or persistent formats.
+
+## 0.8.12 — 2026-12-03 — Diagnostics, scan gate and Settings
+
+- Configure opens Settings or Orphanic — Manage Ignore List. Settings displays backend-supplied read-only connection details; connection editing is not supported.
+- Migrator diagnostics: Queued (pending/analyzing/retry/ready/migrating/approved), Completed (retained completed revisions), Skipped (retained ignored/no-source revisions), Failed (current failed revisions). Queued and Failed count current revisions, not time windows. Retired Ready, Conflicts, Approved, Ignored and No source entities are removed from the registry; ordinary deletion handling applies.
+- Clear selected until next scan is the first/default Orphanic action; removes only checked active cached IDs, not history or ignored entries.
+- Orphanic Blocked by Migrator exposes reason attribute. Manual scans are refused during unfinished, conflict or failed current migrations, open Migrator issues, or queued/review/failed deletion decisions. Gate checked before and after querying. No auto-retry or history deletion added. Failed migrations may require recovery before a scan can run.
+
+
+## 0.8.11 — 2026-12-03 — Separate devices, unified settings and clear Orphanic issue
+
+- Separate Migrator and Orphanic devices, keeping the original Migrator device identifier and all entity unique IDs.
+- Consolidate Configure into General, Migrator and Orphanic sections. Manage Ignore List opens existing navigation without saving other settings edits.
+- Add Clear issue until next scan to the Repairs Action dropdown; clear the entire stored scan cache, preserve Ignore List and last scan timestamp, sync the issue and trace the action. Reject clearing during an active scan; restore cache on save failure when no newer result owns it.
+- No changes to Migrator algorithms, Worker, backend writes, storage schema or actual Orphanic history deletion.
+
+## 0.8.10 — 2026-12-03 — Module terminology and shared trace
+
+- Prefix Migrator diagnostic names and Repairs titles; standardize Orphanic diagnostic names. Preserve existing entity unique IDs, storage and issue identifiers.
+- Add General settings for the existing trace option, keeping Migrator settings and all saved options.
+- Share the existing TraceLog instance with Orphanic; prefix EHM, Migrator and Orphanic messages; log scan outcomes and Ignore List changes. Preserve log path and rotation.
+- Record user-confirmed 0.8.9 Select All / Ignore List test coverage as partial.
+- No migration algorithm, scheduling, file layout, scan blocking or history deletion changes.
+
+## 0.8.9 — 2026-12-03 — Orphanic Select All and record counts
+
+- Add Select All (n) at the root and every grouped level in Repairs and Ignored entities; flatten the current branch, including all domains at root.
+- All flat-list IDs start checked; Back returns exactly one visible level. No redundant Select All on checkbox leaves.
+- Show last successful scan field-record counts in labels, keeping actual Entity IDs unchanged. Missing cached counts are marked unknown.
+- Reject stale menu snapshots and out-of-scope selections; keep existing actions and native Close unchanged.
+- Actual deletion, deletion revalidation, verification, logging and coordination remain planned, not implemented.
+
+## 0.8.8 — 2026-11-29 — Orphanic warning and final dialog polish
+
+- Replace the disabled text field with the user-tested native ConstantSelector, conditionally displayed for Delete selected.
+- Warning: "⚠️ All historical data for the selected entities will be permanently deleted."
+- Delete placeholder ends the flow with the standard HA Close button, like the existing Ignore and Remove completion notices. No final Back or Domains menus.
+- Keep navigation, direct Submit, older-HA warning fallback, scan logic and database behavior unchanged.
+- Update isolated flow tests and translations. Actual Delete remains unimplemented.
+
+## 0.8.7 — 2026-11-29 — Direct Orphanic actions
+
+- Ignore selected and Remove from Ignore List apply immediately on Submit; remove the extra confirmation steps.
+- Add a conditional read-only destructive-operation warning beneath Action on HA 2026.11+; older versions show the warning in the Delete option itself.
+- Delete remains informational only; no historical data changes. Back and prefix navigation are unchanged.
+- Record Action dropdown → Back as a future Migrator UI improvement.
+- Update isolated flow tests to cover immediate actions, stale selections, and both warning schema paths.
+
+## 0.8.6 — 2026-11-29 — Live entity detection and shared Ignore List navigation
+
+- Compare database history with the union of the current Entity Registry and live State Machine, including unregistered entities such as sun.sun.
+- Initially check all leaf Entity IDs; preserve the exact edited selection on review Back and validation errors.
+- Add Delete selected as an informational-only action, with no database or Ignore List modification.
+- Reuse EntityPrefixNavigator in Configure → Orphanic — Ignored entities, with domain/prefix navigation, Back, checked leaves and explicit Remove confirmation.
+- Request a scan through the existing unignore operation after confirmation. Migration engine and database write behavior unchanged.
+- Add isolated flow and live entity set tests; HA runtime tests pending.
+
+## 0.8.5 — 2026-11-29 — Recursive Orphanic prefix navigation (feature branch)
+
+- Replace group checkboxes with native recursive prefix menus, with Individual entities only at mixed levels.
+- Skip redundant single-group levels; show unchecked individual IDs directly at leaves.
+- Back on menus and through the leaf Action selector returns one visible level. Back from review retains checked IDs.
+- Introduce reusable database- and HA-independent entity_navigation module; keep Ignore List settings unchanged until Repairs is validated.
+- Add isolated navigation and actual flow-class tests, including stale selections and exact coverage of leaf IDs.
+- No migration, inventory backend, or historical-data write changes. HA runtime validation remains pending.
+
+## 0.8.4 — 2026-11-29 — Prefix-grouped Orphanic selection (feature branch)
+
+- Added disjoint checkbox groups for two or more Entity IDs sharing complete underscore-delimited prefixes, followed by individual ungrouped IDs.
+- No rows selected initially; no artificial Other group. Action remains below the list.
+- Restored Submit → Confirm / ← Back / ← Domains; the review lists exact expanded Entity IDs. Only Confirm updates the Ignore List.
+- Preserved selections on Back when group membership is unchanged; stale selections cannot silently add IDs.
+- No changes to the inventory backend, migration engine or historical data operations. Runtime UI verification remains pending.
+
+## 0.8.3 — 2026-11-29 — Checkbox-list Orphanic selection (feature branch)
+
+- Replaced the cumbersome dropdown multi-select with a visible Home Assistant LIST-mode multi-select, with all orphaned Entity IDs checked initially.
+- Placed the **Action** selector after the entity list; only **Ignore selected** is offered until safe deletion is implemented.
+- **Submit** now immediately adds the selected IDs to the Orphanic Ignore List, without the confusing extra confirmation dialog. The action is reversible through Configure.
+- Kept the compact domain-grouped primary Repairs menu and the database-neutral backend scan unchanged.
+- Updated translations and static validation. Checkbox rendering and default selection still require a Home Assistant UI test.
+
+## 0.8.2 — 2026-11-29 — Domain-grouped Orphanic Repairs (feature branch)
+
+- Replaced the original 20-record listing on Orphanic's primary Repairs screen with one menu entry per orphaned entity domain, showing its count in descending order.
+- Added a secondary domain-scoped, searchable multi-select of orphaned Entity IDs.
+- Added a Migrator-style tertiary confirmation menu with **Confirm**, **← Back** (preserves the selection), and **← Domains** (returns to the primary menu).
+- Ignore List updates happen only after **Confirm**. Existing read-only scan results, database backend isolation, and the migration Worker are unchanged.
+- Added static checks for dynamic domain options, confirmation navigation and translation consistency; Home Assistant runtime UI validation is pending.
+
+## 0.8.1 — 2026-11-29 — Orphanic test build (feature branch)
+
+- Fixed the initial Orphanic scan failure from InfluxDB Flux `unsupported aggregate column type time`: record counts now aggregate numeric values instead of the `_time` column.
+- Routed the full physical-entity inventory through the existing `HistoryBackend` abstraction; the optimized single-query Flux implementation now lives only in `backends/influxdb_flux.py`.
+- Orphanic now reuses the backend's storage identity and has no direct database client or query-language dependency.
+- Preserved independent Orphanic ignore state and the existing migration Worker, Timeline, Journal and Ledger behavior.
+- Static GitHub Actions checks are available; the revised inventory query still requires live InfluxDB/HA verification before release.
+
+## 0.8.0 — Orphanic preview (feature branch)
+
+- Added isolated Orphanic read-only inventory of InfluxDB physical entity IDs compared with current HA Entity Registry.
+- Added a manual Orphanic Scan button and three diagnostic sensors on a Home Assistant device.
+- Added one aggregated Orphan Detection Repairs issue with Recheck again and Ignore selected.
+- Added a persistent, storage-target-scoped Ignore List and management through Options → Orphanic — Ignored entities.
+- No automatic deletion, migration write, bulk delete, or periodic scanning. Existing migration Worker, Timeline, Journal and Ledger algorithms are unchanged.
+- Initial Home Assistant startup and entity registration were observed working, but the first live Orphanic scan failed on a Flux time-column aggregation. Follow-up correction is part of 0.8.1.
+
 ## 0.7.13 — 2026-11-08
 
 - Unified all Repairs date/time displays in the Home Assistant configured local timezone.

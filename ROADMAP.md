@@ -1,0 +1,54 @@
+# Roadmap
+
+**Current source:** 0.8.23 (development baseline, not released)  
+**Last stable packaged baseline:** 0.7.13  
+**Updated:** 2026-12-05
+
+Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
+
+| Version | Scope | Status |
+|---|---|---|
+| 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | Baseline accepted; end-to-end safety tests pending |
+| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | Agreed scope; detailed design pending |
+| 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
+| 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
+| 1.x | Maintenance and incremental improvements | Future |
+| 2.0.0 | Reference Inspector as a separate module and HA Device | Future |
+
+## 0.9.x — History ownership
+
+- [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2): detect foreign or unknown history on Create, Rename and Restore, including non-overlapping and target-only history. Proven same-identity history may migrate automatically only when safe.
+- [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3): aggregate Migrator Repairs by problem type with individual and bulk resolution in the native HA UI.
+- [Issue #4](https://github.com/Combinatix/entity-history-migrator/issues/4): Ledger terminology change deferred beyond the next build; exact version and compatibility design require approval.
+- Retain the database-only Ledger and shared history lock. Resolve ownership transfer, legacy evidence, Merge, Ignore, archive, recovery and upgrade rules before implementation.
+- Verify ownership and migration/deletion/restoration regressions. Orphanic remains read-only.
+
+Technical requirements and open decisions: [Developer Guide](docs/DEVELOPER_GUIDE.md#planned-architecture-changes).
+
+## 0.10.x — Orphanic Deletion (provisional)
+
+- Implement actual deletion of explicitly selected orphaned Entity IDs through the shared Worker, with Migrator priority and global gate. Scan remains an independent read-only task.
+- Review the earlier [Orphanic deletion design](docs/DEVELOPER_GUIDE.md#010x--orphanic-deletion) against the revised Ledger. Queue persistence, pause/abort, recovery and exact approval semantics remain open.
+- Validate destructive operations in an isolated bucket before release.
+
+## 1.0.0 — First stable public release
+
+Requires verified 0.9.x and 0.10.x, installation/upgrade/safety documentation, supported HA version, packaging checks, test register and known limitations. Follow the release approval rules in [CONTRIBUTING](CONTRIBUTING.md#5-version-and-release-housekeeping).
+
+## 1.x — Maintenance
+
+Bug fixes, optimization and incremental improvements. Doctor (failure diagnostics, health checks) and additional Developer Action tests are deferred; not prerequisites for Orphanic Deletion. No new Settings or logger levels planned. Schedule issues only after agreement.
+
+## 2.0.0 — Reference Inspector
+
+Separate module and HA device to detect broken Entity ID references after lifecycle changes. Read-only discovery; explicit approval for repairs; no blanket configuration rewrite. Detailed design deferred; not a 1.0.0 prerequisite.
+
+## Related documents
+
+- [Developer Guide](docs/DEVELOPER_GUIDE.md)
+- [Current development checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.8.23_handover_2026-12-04.md) — 0.8.23 handover, runtime evidence and remaining verification.
+- [0.8.22 cleanup checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_end_of_v0.8.x_2026-12-04.md) — historical pre-timing candidate.
+- [Ownership revision checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) — baseline, open design questions and test matrix.
+- [Previous checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md) — historical 0.8.18 baseline and original Orphanic Deletion design, now deferred to 0.10.x.
+- [GitHub Issues](https://github.com/Combinatix/entity-history-migrator/issues) — individual bugs, ideas, enhancements and questions.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — project management and change approval rules.
