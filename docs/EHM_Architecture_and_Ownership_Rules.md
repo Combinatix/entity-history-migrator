@@ -376,7 +376,7 @@ Preserve this serialization in 0.9.x while extending ownership rules. Do not int
 
 ### 3.4 Conflict resolution
 
-Retain the existing History Conflict Repair and its dialogs. Do not create a parallel mechanism.
+Retain the existing History Conflict Repair mechanism. Its UI will be revised as part of aggregated Migrator Repairs (section 3.5); do not create a parallel mechanism.
 
 The following rules still require final decisions:
 
@@ -392,6 +392,14 @@ The following rules still require final decisions:
 Ownership transfer requires particular care. If history passes from entity A to entity B, entity A must not later reclaim it.
 
 EHM also cannot prevent the HA InfluxDB integration itself from writing new values under an already used Entity ID. It can detect a conflict and prevent unsafe automatic migration.
+
+### 3.5 Aggregated Migrator Repairs (planned for 0.9.x)
+
+[Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3): the current per-entity Repairs create repetitive work when several related entities are removed. The owner reported 12 pending deletion Repairs. The agreed direction is aggregation by problem type, not by entity, with individual and bulk resolution.
+
+Proposed UI, pending detailed approval: one Entity Deletion Repair and a separate History Conflicts Repair, each with a pending count. Reuse native HA and Orphanic selection/navigation where appropriate, including group selection, Select All and explicit subsets. Consider device grouping only where reliable evidence is available. For deletion, allow a shared Keep/Delete decision on selected entries. For conflicts, retain individual details and restrict bulk actions to independently eligible entries; exact conflict categories, Merge/Ignore semantics and archive target selection remain open.
+
+The aggregation must be presentation-only: preserve individual identity/event/revision, approved scope, durable processing, storage identity, ownership checks and outcomes. New or changed entries must not inherit stale approval. Revalidate each entry before approval and execution, preserve restoration behavior and the global Orphanic gate, and retain unresolved or failed items. Close the aggregate Repair only when no unresolved items of its type remain. Upgrade must reconcile legacy per-entity Repairs without losing work or creating duplicate approvals. Exact job admission and UI design require approval before implementation.
 
 ---
 

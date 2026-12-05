@@ -2,14 +2,14 @@
 
 **Current source:** 0.8.23 (feature branch, verified development baseline; not released)  
 **Last stable packaged baseline:** 0.7.13  
-**Updated:** 2026-12-04
+**Updated:** 2026-12-05
 
 This is the single authoritative plan of future versions. It is a living document: update the relevant milestone in place rather than appending competing plans. Dates and exact patch/build numbers are not committed unless explicitly agreed. A planned milestone is not authorization to implement, build, merge or release it.
 
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | 0.8.23 development baseline accepted for handover; remaining end-to-end safety tests tracked in TESTS |
-| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) | Agreed direction; design and implementation pending |
+| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | Agreed direction; design and implementation pending |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -18,7 +18,8 @@ This is the single authoritative plan of future versions. It is a living documen
 ## 0.9.x — History ownership
 
 - Proven same stable registry identity: safe automatic migration; foreign or unknown ownership: Conflict Repair, even without temporal overlap.
-- Detect conflicts on Create, Rename and Restore, including target-only history. Reuse existing conflict dialogs.
+- Detect conflicts on Create, Rename and Restore, including target-only history. Reuse the existing conflict resolution mechanism.
+- Aggregate Migrator Repairs by problem type rather than per entity, with individual and bulk resolution in the native HA UI ([Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3)). Final grouping, navigation, bulk-action eligibility and approval details remain open; see the architecture document.
 - Retain the separate database-only Ledger and extend ownership lookup across registry identities; record interval/event metadata, not attributes on every sample.
 - Preserve the shared history-operation lock introduced in 0.8.19: Worker, Registry Listener, startup reconciliation and Repairs serialize history mutations without adding a persistent queue. Preserve Timeline and Journal in HA storage, auditability, legacy data compatibility and recovery.
 - Resolve Merge eligibility, Ignore scope, ownership transfer, archive and upgrade semantics before implementation; do not treat these open proposals as approved.
