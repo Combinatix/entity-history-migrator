@@ -1,18 +1,16 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-05 (documentation consolidation; test evidence unchanged)  
+**Last updated:** 2026-12-05 (documentation review; test evidence unchanged)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
 **Feature-branch test build:** `0.8.23` (CI, idle reload and synthetic runtime synchronization PASS; remaining DB scenarios open)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
-**Last runtime-validated migration baseline:** `0.7.7`  
+**Historical migration write-test baseline:** `0.7.7` (broader write workflows; later individual results below)  
 **Integration:** `entity_history_migrator`  
 **Backend:** InfluxDB Flux  
 **Runtime target in the recorded tests:** private production bucket (name redacted)  
 **InfluxDB environment:** InfluxDB OSS 2.9.1; organization name omitted
 
-This document is the persistent register of manual, runtime and static tests. It is not an automated test suite. The repository includes isolated regression tests and native Home Assistant compatibility CI, but not a full pytest or Home Assistant integration test suite. See [CONTRIBUTING](CONTRIBUTING.md) for validation instructions.
-
-The register deliberately distinguishes a test that was observed in a runtime log from a result confirmed by the user or checked only by static analysis. Do not promote a test to PASS merely because the corresponding feature exists in the source code.
+Test evidence register, not an automated suite. Distinguishes direct runtime evidence, user reports, static/isolated checks and native HA compatibility. No full pytest/HA integration suite. See [CONTRIBUTING](CONTRIBUTING.md) for validation and recording rules.
 
 ## Status legend
 
@@ -26,7 +24,7 @@ The register deliberately distinguishes a test that was observed in a runtime lo
 | **FAIL** | The test exposed a defect in the listed version. Keep the failure in the history even if a later version fixes it. |
 | **NOT TESTED** | No supporting test evidence is currently available. |
 | **ACCEPTED LIMITATION** | The behavior is understood and intentionally not addressed in the current architecture. |
-| **DEFERRED — ORPHANIK** | Detection is intentionally assigned to the future independent Orphanik process, not the migration Worker. |
+| **DEFERRED — ORPHANIK** | Historical status: detection assigned to the independent scanner rather than Worker. |
 | **COVERED — EH-XXX** | A formerly open follow-up scenario has now been exercised; see the linked runtime-test entry. |
 
 ## Runtime tests
@@ -117,14 +115,14 @@ These are gaps in test evidence, accepted limitations, historical audit findings
 | FUT-007 | Entity Registry deletion/restore racing with a write already in progress | **NOT TESTED** | Audit identified a possible journal-state consistency race; no runtime reproduction is recorded. |
 | FUT-008 | Revalidate a custom archive entity ID if Home Assistant claims it after approval but before writing | **NOT TESTED** | Historical audit identified a missing Registry check. 0.8.22 added Registry and State Machine revalidation before archive writes and target deletion (see CHANGELOG); the live race regression remains untested. External changes during database requests cannot be atomically prevented. |
 | FUT-009 | User-facing recovery flow for a persisted failed write | **NOT TESTED** | Failed writes are not automatically retried; no dedicated recovery Repair exists yet. |
-| FUT-010 | Trace-file failure (disk full / open error) must not interrupt a database operation | **NOT TESTED** | Audit identified that trace I/O errors are not fully isolated. |
+| FUT-010 | Trace-file failure (disk full / open error) must not interrupt a database operation | **NOT TESTED** | Earlier audit identified incomplete isolation. In 0.8.23, `TraceLog` catches and logs file-write exceptions in sync/async paths; live disk-failure behavior remains untested. |
 | FUT-011 | Malformed individual timeline or journal rows | **NOT TESTED** | Top-level storage validation exists, but per-row schema validation is incomplete. |
 | FUT-012 | Enforce all declared backend capabilities before using a backend operation | **NOT TESTED** | The engine checks only some declared capabilities. |
 | FUT-013 | Display temporal overlap between history ranges | **NOT TESTED** | Not included in the 0.7.8 UI scope. First seen / Last seen display is implemented in 0.7.8; overlap visualization remains a separate possible enhancement. |
 | FUT-014 | Detect orphaned history left by entity deletion during downtime | **IMPLEMENTED SCANNER — scenario NOT TESTED** | Orphanic now compares physical history IDs with Registry and State Machine. Verify the specific downtime-deletion scenario; the scanner does not reconstruct missed lifecycle events. |
 | FUT-015 | Orphanic: Recheck again (original per-issue proposal) | **IMPLEMENTED — aggregated issue; full runtime edge-case coverage pending** | Original 0.7.12 proposal superseded by a single aggregated Repair. Recheck requests a fresh inventory vs Registry and live State Machine subject to the Migrator gate; unsuccessful scans retain confirmed findings unless independently invalidated. See [`docs/ORPHANIC.md`](docs/ORPHANIC.md). |
 | FUT-016 | Rename historical data: fixed Entity ID domain in Archive Entity ID field | **PROPOSED — no version assigned** | Match the standard Home Assistant entity-ID editor style: display the domain (e.g. `sensor.`) as a non-editable prefix and allow editing only the object ID. Pre-fill the current suggested archive name; combine the fixed domain and entered object ID before running all existing full-ID, domain, Registry, Timeline and InfluxDB availability checks. Use a native Home Assistant selector if it supports this in a Repairs form, without a custom frontend. Copy / Restore icons are optional polish, not a functional requirement. |
-| FUT-017 | Migrator Action dropdown navigation | **PLANNED** | Reuse the Orphanic native Action dropdown with ← Back followed by Submit in suitable Migrator forms. Preserve in-progress selection and form values when navigating back; avoid custom frontend changes. Do not alter existing Migrator flows until separately agreed. |
+| FUT-017 | Migrator Action dropdown navigation | **PROPOSED — no version assigned** | Reuse the Orphanic native Action dropdown with ← Back followed by Submit in suitable Migrator forms. Preserve in-progress selection and form values when navigating back; avoid custom frontend changes. Do not alter existing Migrator flows until separately agreed. |
 | FUT-018 | Aggregated Migrator Repairs and bulk resolution ([Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3)) | **PLANNED — 0.9.x** | Multiple deletions, individual/subset/Select All, mixed Keep/Delete decisions, new entries or restoration during an open dialog, independently eligible conflict actions, stale approvals, partial failure, reload/restart, legacy per-entity Repair reconciliation, ownership and Orphanic gate regressions. Real destructive tests only in an isolated bucket. Detailed design pending approval. |
 
 ## Version 0.7.9 — Repairs UI refinement build
@@ -273,11 +271,11 @@ User report, 2026-12-04: Existing restored-entity Repair disappeared after Core 
 
 ### Ownership revision — Issue #2 (2026-12-04)
 
-**USER-REPORTED FAILURE (0.8.18):** Delete counter.aaaa3 → Keep history → create counter.aaa → rename to counter.aaaa3; no conflict Repair appeared. Expected distinct registry identities; exact IDs, counts, time boundaries and trace evidence remain to be verified. Source inspection confirms the current analysis can miss target history outside the analyzed ownership windows and that normal Create does not queue analysis. The 0.9.x revision is planned, not implemented or tested. See the [current checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) for the full planned acceptance matrix and [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2). Actual Orphanic Deletion is provisionally deferred to 0.10.x; it remains a prerequisite for 1.0.0.
+**USER-REPORTED FAILURE (0.8.18):** Delete counter.aaaa3 → Keep history → create counter.aaa → rename to counter.aaaa3; no conflict Repair appeared. Expected distinct registry identities; exact IDs, counts, time boundaries and trace evidence remain to be verified. Source inspection confirms incomplete target-window analysis and no ordinary Create analysis. The 0.9.x revision is unimplemented and untested. See the [historical ownership checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) for the full planned acceptance matrix and [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2). Milestones: [ROADMAP](ROADMAP.md).
 
 ### 0.8.19 — History synchronization and trace (test candidate)
 
-- Automated isolated tests: shared history lock across callers, no overlap, release on exception, cancellation while waiting, repeated cancellation during real executor work, trace operation correlation, current revision checks and Worker dispatch coverage. CI outcome must be checked against the exact build commit.
+- Automated isolated tests: shared history lock across callers, no overlap, release on exception, cancellation while waiting, repeated cancellation during real executor work, trace operation correlation, current revision checks and Worker dispatch coverage. See verification below for the exact CI run.
 - Runtime **NOT TESTED**: rapid rename of a queued entity during a large queue; Delete/Restore and Repair preparation during active migration; reload during COPY/DELETE/metadata write; DB outage; startup reconciliation; Ready, Merge, conflict Delete, Archive, Ignore, deletion Keep/Delete and Orphanic regression. Use a disposable bucket and check exact source/target counts, owned intervals and persistent state.
 - Trace acceptance: match operation IDs for LOCK ACQUIRED/RELEASED and Ledger APPEND/SKIP/ERROR; protected intervals must not overlap. Check cancellation while waiting and during executor writes, file rotation and diagnostic failures. The lock does not provide external-writer atomicity or new crash-recovery semantics.
 - Issue #2 and the existing ownership behavior are unchanged; ownership revision remains deferred to 0.9.x.
@@ -286,7 +284,7 @@ User report, 2026-12-04: Existing restored-entity Repair disappeared after Core 
 
 ### 0.8.20 — Runtime diagnostic Action (test candidate)
 
-- Isolated checks: real shared helper, three synthetic tasks, exclusion and wait measurement, cancellation drains all participants, intentionally unprotected helper produces FAIL. Native HA compatibility: admin-service registration API, schema bounds and service cleanup. CI outcome pending.
+- Isolated checks: real shared helper, three synthetic tasks, exclusion and wait measurement, cancellation drains all participants, intentionally unprotected helper produces FAIL. Native HA compatibility: admin-service registration API, schema bounds and service cleanup. See verification below.
 - Runtime acceptance: enable Trace logging, reload, run `entity_history_migrator.run_test` in Developer Tools → Actions with `test: lock_contention`. Expect PASS, matching lock acquisition/release, WAIT for contenders and no overlap; repeat with five tasks. Confirm no history or persistent metadata mutation caused by test, normal migration resumes, duplicate calls and invalid parameters rejected, disabled trace removes Action, unload during test drains participants. Do not run alongside intentional production work.
 - This exercises the actual shared lock in HA Core, not concurrent real Registry Listener, Worker or Repairs database writes. Those runtime races and recovery cases remain separate tests.
 
@@ -295,7 +293,7 @@ User report, 2026-12-04: Existing restored-entity Repair disappeared after Core 
 ### 0.8.21 — Runtime synchronization regression suite (test candidate)
 
 - `run_test` with `test: all` runs contention, waiter cancellation, holder cancellation, exception, stress (200 operations), and repeated executor cancellation; each test can also run individually. PASS requires successful assertions, fresh probe entry where applicable, no overlapping critical sections, and executor drain before follower entry. No database or persistent metadata writes.
-- CI: existing isolated regressions plus explicit quiet-mode check, native suite execution using a real executor, failure continuation and busy-lock SKIP. CI outcome pending.
+- CI scope: isolated regressions, quiet-mode check, native suite with a real executor, continuation after failure and busy-lock SKIP. See verification below.
 - Runtime acceptance: enable Trace logging, run `test: all` while Migrator is idle, verify 6/6 PASS, no leaked lock, and later ordinary migration. Verify normal acquisition/release no longer spam the log, WAIT/CANCELLED and abnormal releases remain, and diagnostics retain detailed traces except stress summary. Reload during tests and real write races remain separate runtime tests.
 - Future regression coverage: actual migrations (rename, rapid revisions, bulk, restore, conflict actions, recovery), Orphanic gate and scan, consistency/ownership checks and disposable-bucket integration scenarios. Doctor deferred; no new tests for ownership policy or real DB mutations in this build.
 
@@ -310,7 +308,18 @@ User report, 2026-12-04: Existing restored-entity Repair disappeared after Core 
 
 ### 0.8.23 — Lifecycle timing (test candidate)
 
-- Isolated unload success/false-return trace tests and static setup ordering checks. CI pending.
+- Isolated unload success/false-return trace tests and static setup ordering checks. See verification below.
 - Runtime: with Trace logging enabled, run native HA Reload config entry Action for EHM while idle. Expect separator at setup, SETUP START/DONE and UNLOAD START/DONE with nonnegative monotonic durations, separate WORKER START/STOP; HA may stop background tasks outside the unload callback. No new diagnostic service. Run existing suite and verify normal startup. Callback timing does not measure total Core restart or CPU.
 
-**0.8.23 verification, 2026-12-04:** [CI run 47429614478](https://github.com/Combinatix/entity-history-migrator/actions/runs/47429614478), both validate and native-ha-compatibility PASS. Runtime log: suite 6/6 PASS, 0 FAIL/ERROR/SKIP, 10.017 s. Core restart setup 3.054 s; two idle native Reload config entry Actions: setup 2.319 s and 2.391 s (mean 2.355 s), unload callbacks 0.002 s each. Full measured unload-start to setup-done spans 2.324 s and 2.395 s. Both reloads show UNLOAD START → UNLOAD DONE → WORKER STOP → SETUP START → WORKER START → SETUP DONE, with the three Restoration messages before Worker startup. No error outside deliberate diagnostic exception/cancellation observed in these cycles. Worker stop is outside unload callback; no assertion of that ordering during all failure/busy cases. Trace demonstrates lifecycle timing, not CPU use, exact DB-query counts or full Repairs acceptance. Previous 0.8.20 only logged a 4.607 s visible restoration-to-worker span, not a comparable setup benchmark. Preserve the outstanding recovery, real database concurrency, archive race, full Orphanic and ownership tests. See [handover checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.8.23_handover_2026-12-04.md).
+**0.8.23 verification, 2026-12-04:** [CI 47429614478](https://github.com/Combinatix/entity-history-migrator/actions/runs/47429614478): validate and native-ha-compatibility PASS. Runtime suite: 6/6 PASS, 0 FAIL/ERROR/SKIP, 10.017 s.
+
+| Timing | Result |
+|---|---|
+| Core restart setup | 3.054 s |
+| Idle reload setup | 2.319 / 2.391 s (mean 2.355 s) |
+| Unload callback | 0.002 s each |
+| Unload start → setup done | 2.324 / 2.395 s |
+
+Both reload traces: UNLOAD START → UNLOAD DONE → WORKER STOP → SETUP START → three Restoration messages → WORKER START → SETUP DONE. No errors apart from deliberate diagnostic exception/cancellation. Worker stops outside the unload callback in these observations; busy/failure ordering unverified.
+
+Not measured: CPU, exact DB query counts, full Repairs acceptance. The 0.8.20 restoration-to-worker span (4.607 s) is not a comparable setup measurement. Recovery, real DB concurrency, archive races, full Orphanic and ownership tests remain open. See [handover checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.8.23_handover_2026-12-04.md).

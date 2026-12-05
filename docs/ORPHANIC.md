@@ -1,43 +1,46 @@
 # Orphanic — scanner and orphaned history management
 
-**Current implemented baseline:** 0.8.23 (feature branch, not released). This is the authoritative detailed specification of Orphanic. The original 0.7.12 Orphanik per-issue Recheck proposal is superseded by this aggregated model. Historical implementation changes remain in [CHANGELOG](../CHANGELOG.md); test evidence and incomplete acceptance in [TESTS](../TESTS.md). Architecture and future milestones are governed by [architecture and ownership rules](EHM_Architecture_and_Ownership_Rules.md) and [ROADMAP](../ROADMAP.md).
+**Implemented:** 0.8.23. Read-only history access. See [TESTS](../TESTS.md) for verification and [ROADMAP](../ROADMAP.md) for milestones. This specification supersedes the original per-issue Recheck proposal.
 
 ## Definition and boundaries
 
-An orphaned physical Entity ID is present in the configured history bucket as a physical domain/entity_id pair but absent from both the current Home Assistant Entity Registry and live State Machine. This is a snapshot observation, not proof of deletion or ownership. Orphanic does not use Timeline, Journal, Ledger or previous migration decisions to classify an orphan. The shared Migrator gate is a separate safety precondition, not part of orphan classification.
+An orphan is a stored physical Entity ID absent from both Entity Registry (including disabled entities) and State Machine. The Ignore List filters active findings; it does not change classification. Absence is a snapshot observation, not proof of deletion or ownership.
 
-Orphanic shares the configured HistoryBackend and calls its read-only list_physical_history() method. Flux queries stay in the InfluxDB backend; counts are field records, and first/last timestamps are actual stored timestamps. No historical COPY, DELETE or Ledger writes are initiated by Orphanic in 0.8.23. Scanner runs independently of Worker.
+The independent Scanner calls `HistoryBackend.list_physical_history()`, not Worker, Timeline, Journal or Ledger. The Flux backend inventories nonempty `domain`/`entity_id` pairs from the Unix epoch, returning field-record counts and first/last sample timestamps. Incomplete results fail the scan. No history or Ledger writes.
 
 ## Manual scan and Recheck again
 
-- Use the **Scan** diagnostic button on the separate Orphanic HA device, or **Recheck again** in the single aggregated Repairs issue.
-- A recheck requests a fresh full database inventory, not a change to an issue based on old findings. Compare dynamically with current Registry and State Machine after the database query.
-- No automatic startup or periodic scan, and no overlapping scans. A database failure or gate refusal must not be interpreted as a successful empty inventory or close a valid previous issue; independent lifecycle/cache invalidation is allowed.
-- Global **Blocked by Migrator** gate: unfinished/current failed or conflicting migrations, open Migrator Repairs, queued/review/failed deletion decisions and transient lifecycle recording. Check before querying and again before publication. Discard invalidated or blocked results. No automatic retry.
-- A successful scan with zero nonignored orphans closes the aggregated issue. Clear Scan, explicit selection clearing and ignoring may also remove the issue when no active items remain, without claiming that the physical history disappeared.
+- **Scan** on the Orphanic device or **Recheck again** in Repairs requests a full background inventory. No startup or periodic scan; no overlapping scans.
+- Check **Blocked by Migrator** before querying and before publishing: unfinished, conflicting or failed current migrations; open Migrator Repairs; queued/review/failed deletion requests for this storage identity; lifecycle processing in progress.
+- Compare inventory against live Registry and State Machine after the query. Publish only results from the current scan generation when the gate permits.
+- Failed or blocked scans retain prior confirmed findings unless independently invalidated. No automatic retry.
+- Maintain one aggregated Repair while active findings exist. A successful empty scan, Clear Scan, selection clearing or ignoring the last active items removes the issue without deleting data.
 
 ## Session-local inventory and Ignore List
 
-- Since 0.8.15, findings and last successful scan are RAM only. Restart or reload begins with empty inventory, not_scanned and no Orphanic Repair. Orphaned entities and Last scan are unknown before a successful scan.
-- Persist only Ignore List and storage identity using the existing HA Store key/version. Ignore legacy persisted cache fields. Scope to backend.storage_identity (currently URL, organization, bucket); never mix distinct backends.
-- Clear Scan clears the entire cached inventory, timestamp, transient blocked/error status and issue; retain Ignore List and all database data.
-- **Clear selected until next scan** is first/default action; remove exactly the selected active cached IDs. Retain the timestamp and other cached findings, Ignore List and DB history. Reject stale or running-scan selections.
-- Registry create/remove/actual Entity ID changes invalidate scan findings; ordinary metadata updates do not. Generation token and state lock reject stale in-flight results. Cache clearing does not automatically request a scan.
-- Adding IDs to Ignore List persists only the selected current IDs, without another confirmation. Removing ignored IDs requests a new scan, subject to the gate. Ignore is a detector filter, not an ownership transfer or deletion decision.
+- Findings and last successful scan are RAM-only. Reload/restart starts unscanned, with no Orphanic Repair; Orphaned entities and Last scan are unknown.
+- HA Store `entity_history_migrator.orphanic` (version 1) persists only Ignore List and backend storage identity. Load only a matching identity (hash of URL, organization and bucket). Ignore legacy cache fields.
+- **Clear Scan:** clear inventory, timestamp, transient blocked/error status and issue; retain ignored IDs and history.
+- **Clear selected until next scan:** remove selected active cached IDs; retain timestamp, other findings, ignored IDs and history. Reject stale selections or a running scan.
+- Registry create/remove/rename invalidates results; ordinary metadata changes do not. Generation token and state lock reject stale in-flight results. Cache clearing does not request another scan.
+- **Add to Ignore List:** persist selected active IDs; rollback on save failure. **Remove from Ignore List:** persist removal, update active findings and request a scan subject to gate/availability. Ignore is a detector filter, not an ownership decision.
+
+Scan status reports scanning, blocked, error, complete or not_scanned. Blocked reflects the last refused/discarded request; the separate Blocked by Migrator diagnostic reports the current gate.
 
 ## Native Repairs and navigation
 
-- Separate HA devices Migrator and Orphanic; Orphanic diagnostics: Orphaned entities, Ignored entities, Last scan, Scan status, Scan, Clear Scan and Blocked by Migrator (reason).
-- One issue **Orphanic — Resolve orphaned entity history**, representing active nonignored IDs.
-- Root groups by domain (descending count); recursively group common prefixes of at least two IDs. Mixed levels provide Individual entities; redundant single-group levels are skipped. Scope labels use wildcards. Groups are native menu entries, not selectable checkboxes.
-- Select All (n) at root and grouped menus opens a flat list of IDs in scope, prechecked; Back returns to the originating menu. Leaf IDs initially checked. Cached field-record counts in labels, unknown if unavailable; no DB query for navigation.
-- Leaf Actions: Clear selected until next scan; Add to Ignore List; Delete history of selected entities from DB; Back. Back does not require selected IDs. Terminal notices use native Close.
-- Delete displays the destructive warning (ConstantSelector on supported HA, dropdown fallback) and only the not-implemented notice. It cannot change history.
-- Configure → Orphanic — Manage Ignore List uses the same EntitySelectionFlow navigation, preselection, Select All and direct Submit for removing selected ignored IDs.
-- Settings and shared TraceLog remain unchanged; Orphanic traces use [Orphanic] prefix. Existing unique IDs and entity registry IDs are retained; use Recreate entity IDs only if desired after checking device assignments.
+Orphanic diagnostics: Orphaned entities, Ignored entities, Last scan, Scan status, Scan, Clear Scan, Blocked by Migrator (reason).
+
+- One **Orphanic — Resolve orphaned entity history** issue for active nonignored IDs.
+- Root groups by domain (descending count); recursively group common prefixes of at least two IDs. Mixed levels provide Individual entities; skip redundant single-group levels. Wildcard Scope labels; groups are menu entries, not checkboxes.
+- Select All (n) opens a flat checked list for the current scope; Back returns to the originating menu. New leaf lists start checked; stale or newly added IDs cannot inherit a prior selection. Labels show cached field-record counts (unknown if absent); navigation does not query DB.
+- Leaf Actions: Clear selected until next scan (default), Add to Ignore List, Delete history of selected entities from DB, Back. Back accepts an empty selection. Submit applies clear/ignore directly; terminal notices use native Close.
+- Delete shows a destructive warning (conditional ConstantSelector when supported, otherwise warning in dropdown) but Submit only reports unavailability. No deletion.
+- Configure → Orphanic — Manage Ignore List uses the same `EntitySelectionFlow` navigation and direct Submit for removing selected ignored IDs.
+- Shared TraceLog uses [Orphanic]. Unique IDs and registry IDs are retained; Recreate entity IDs is optional after checking device assignments.
 
 ## Planned deletion — not implemented
 
-Orphanic Deletion is provisionally planned for 0.10.x after the 0.9.x ownership revision. Preserve explicit selected IDs, existing warning and shared Worker coordination with Migrator priority/global gate. Recheck storage identity, Registry, State Machine and eligibility immediately before each deletion; verify exact deletion scope and outcome, rescan, and never rely on stale open flows. The original plan proposed per-entity continuation, systemic-failure stop and no automatic retry; validate these choices against the new ownership model and explicitly settle durability, recovery and approval rules before implementation. No authority to implement or release is implied by this note.
+Provisional 0.10.x, after ownership revision. Execute explicitly selected IDs through shared Worker, with Migrator priority/global gate. Preserve warning and reviewed scope; revalidate storage identity, Registry, State Machine and eligibility immediately before deletion. Verify outcome and rescan.
 
-Use the current handover and ownership checkpoint linked from [ROADMAP](../ROADMAP.md), not historical release numbers in old proposals.
+Earlier proposals (per-entity continuation, stop on systemic failure, no automatic retry) require review against the new ownership model. Durability, recovery, queue persistence, pause/abort and approval semantics remain open. See [ROADMAP](../ROADMAP.md) for the applicable checkpoints.

@@ -1,8 +1,6 @@
 # Entity History Migrator
 
-A [Home Assistant](https://www.home-assistant.io/) integration that automatically renames historical data in InfluxDB when an entity ID changes.
-
-Keep historical data connected to the same entity after a rename, instead of leaving its earlier measurements under the old Entity ID.
+A [Home Assistant](https://www.home-assistant.io/) integration that automatically renames historical data in InfluxDB when an Entity ID changes, keeping its history under the new ID.
 
 **Current source version: 0.8.23 (development baseline, not released).**
 
@@ -10,7 +8,7 @@ Keep historical data connected to the same entity after a rename, instead of lea
 
 ### Migrator
 
-- Automatically migrates proven historical data after an entity is renamed.
+- Migrates history within recorded ownership intervals after a rename.
 - Uses native Home Assistant Repairs to resolve history conflicts: Merge, Delete, Rename historical data (archive), or Ignore.
 - Offers a Keep/Delete decision for historical data when an entity is deleted, if enabled.
 
@@ -18,18 +16,18 @@ Current conflict detection is limited to the analyzed migration windows. Foreign
 
 ### Orphanic
 
-- Detects stored history whose Entity ID no longer exists in Home Assistant.
+- Detects stored history whose Entity ID is absent from both the Entity Registry and State Machine.
 - Provides a manual scan, an aggregated Repairs issue and a persistent Ignore List.
 - **Read-only in 0.8.23:** actual Orphanic history deletion is not implemented.
 
-Open **Settings → Devices & services → Devices → Orphanic** and press **Scan**. Review findings in Repairs. Use **Recheck again** for a fresh scan or **Clear Scan** to clear findings without affecting database history or ignored entities. Migrator work or unresolved Repairs may block scanning. Restart or reload clears scan findings but retains the Ignore List.
+Open **Settings → Devices & services → Devices → Orphanic → Scan**. Review findings in Repairs. **Recheck again** rescans; **Clear Scan** clears only the scan results. Migrator work or unresolved Repairs can block scans. Reload or restart clears results but retains the Ignore List.
 
 ## Requirements
 
-- Home Assistant with exactly one enabled InfluxDB v2 integration connection.
+- At installation, exactly one enabled Home Assistant InfluxDB v2 config entry with URL, organization, bucket and token.
 - Credentials permitting access to the configured organization and bucket, including the operations you intend to use.
 
-EHM reuses the Home Assistant InfluxDB configuration; no additional token is required. Home Assistant installs the Python dependency declared in the manifest.
+EHM links to the existing InfluxDB config entry and reuses its token. Home Assistant installs the declared Python dependency.
 
 ## Installation
 
@@ -44,9 +42,9 @@ For an upgrade involving a changed module layout, remove the previous integratio
 
 ## Configuration
 
-- **Configure → General** — inherited connection information and optional Trace logging to `/config/entity_history_migrator.log`.
-- **Configure → Migrator** — rename settling delay (0–3600 seconds, default 60) and optional deletion Repairs.
-- **Configure → Orphanic — Manage Ignore List** — remove ignored Entity IDs and request a fresh scan.
+- **Configure → Settings → General** — inherited connection information and optional Trace logging to `/config/entity_history_migrator.log`.
+- **Configure → Settings → Migrator** — rename settling delay (0–3600 seconds, default 60) and optional deletion Repairs.
+- **Configure → Orphanic — Manage Ignore List** — remove ignored Entity IDs; a scan is requested subject to the gate.
 
 See [architecture and ownership rules](docs/EHM_Architecture_and_Ownership_Rules.md) for diagnostic Actions and [Orphanic](docs/ORPHANIC.md) for scan and navigation details.
 
@@ -58,7 +56,7 @@ See [architecture and ownership rules](docs/EHM_Architecture_and_Ownership_Rules
 - Test first against a dedicated disposable bucket.
 - Review Entity IDs, counts, units and time ranges in Repairs before confirming an operation.
 
-Merge is offered only when the integration considers the physical quantities and units compatible. Delete and archive require confirmation. Successful validation does not guarantee that a particular database operation is safe. See [TESTS.md](TESTS.md) for verified behavior, known failures and outstanding runtime checks.
+Merge eligibility includes a unit check (unitless current entities are exempt). Delete and archive require confirmation. Migration verifies record counts, not full data equality. Validation does not guarantee database-operation safety. See [TESTS.md](TESTS.md) for verified behavior, known failures and outstanding runtime checks.
 
 ## Project documentation
 
