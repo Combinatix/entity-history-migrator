@@ -360,6 +360,8 @@ Do not add metadata to each measurement or create a second persistent copy of Le
 
 In particular, extend the ability to look up history owners by physical Entity ID across all registry identities.
 
+Agreed terminology for a later build ([Issue #4](https://github.com/Combinatix/entity-history-migrator/issues/4)): rename `logical_entity_id` to `original_entity_id` (the alias used when the segment originated) and `physical_entity_id` to `stored_entity_id` (the alias under which the segment is currently stored in the database). The existing field names remain implemented. This change is explicitly deferred beyond the next build, with no exact version assigned. Preserve historical metadata, deterministic identifiers and ownership semantics; agree on backward-compatible reading and any persisted schema migration before implementation.
+
 New rules:
 
 - A historical record must not have two owners.
