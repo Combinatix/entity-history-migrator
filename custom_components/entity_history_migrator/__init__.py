@@ -8,7 +8,7 @@ from time import monotonic
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import entity_registry as er
 
@@ -114,122 +114,99 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         DEFAULT_CREATE_DELETION_REPAIR,
     )
     entity_registry = er.async_get(hass)
-    setup_timestamp = datetime.now(UTC).isoformat()
     registry_changes_in_progress = 0
     orphanic_manager: OrphanicManager | None = None
 
-    # Reconcile lifecycle facts that may have changed while this integration was
-    # unloaded. The registry remains authoritative for the current entry; the
-    # timeline only records the missing historical transition.
-    for registry_entry in tuple(entity_registry.entities.values()):
+    # Capture event-time entry snapshots while startup awaits store/DB work.
+    # No direct access to HA's internal files or deleted-entity retention.
+    pending_registry_events: list[tuple[Event, Any]] = []
+    registry_dispatch_ready = False
+    registry_listener_closed = False
+
+    @callback
+    def _capture_registry_event(event: Event[dict[str, Any]]) -> None:
+        if registry_listener_closed:
+            return
+        entity_id = event.data.get("entity_id")
+        snapshot = entity_registry.async_get(entity_id) if isinstance(entity_id, str) else None
+        if not registry_dispatch_ready:
+            pending_registry_events.append((event, snapshot))
+        else:
+            entry.async_create_task(
+                hass, async_entity_registry_updated(event, snapshot),
+                "Record Entity Registry lifecycle change",
+            )
+
+    remove_registry_listener = hass.bus.async_listen(
+        er.EVENT_ENTITY_REGISTRY_UPDATED, _capture_registry_event,
+    )
+
+    @callback
+    def unsubscribe_registry() -> None:
+        nonlocal registry_listener_closed
+        if not registry_listener_closed:
+            registry_listener_closed = True
+            remove_registry_listener()
+
+    entry.async_on_unload(unsubscribe_registry)
+    active_entries = tuple(entity_registry.entities.values())
+    active_ids = {item.id for item in active_entries}
+    setup_timestamp = datetime.now(UTC).isoformat()
+
+    # Only the first observation of an otherwise unknown identity is a baseline.
+    # A single batch save avoids one disk write per pre-existing entity.
+    baselines = await timeline.async_append_baselines(
+        tuple((item.id, item.entity_id) for item in active_entries), setup_timestamp,
+    )
+    if baselines:
+        await trace.async_write(f"REGISTRY BASELINE count={baselines} timestamp={setup_timestamp}")
+
+    # Reconcile the current registry snapshot, not mutable deleted-entry storage.
+    # Observation times are conservative boundaries, not exact event times.
+    for registry_entry in active_entries:
         latest = timeline.latest_event(registry_entry.id)
         if latest is None:
             continue
-
-        latest_timestamp = str(latest["event_timestamp"])
-        modified_timestamp = registry_entry.modified_at.isoformat()
-        if datetime.fromisoformat(modified_timestamp) <= datetime.fromisoformat(
-            latest_timestamp
-        ):
-            modified_timestamp = setup_timestamp
-
         if latest["event_type"] == "delete":
             restored = await timeline.async_append_restore(
-                registry_entry.id,
-                registry_entry.entity_id,
-                modified_timestamp,
+                registry_entry.id, registry_entry.entity_id, setup_timestamp,
+                boundary_estimated=True,
             )
-            if restored is not None and restored["event_type"] == "restore":
-                _LOGGER.info(
-                    "Reconciled restored entity %s [registry entry %s, timestamp %s]",
-                    registry_entry.entity_id,
-                    registry_entry.id,
-                    restored["event_timestamp"],
-                )
+            if restored is not None:
                 await trace.async_write(
                     "REGISTRY RESTORE RECONCILED "
                     f"registry={registry_entry.id} entity={registry_entry.entity_id} "
-                    f"timestamp={restored['event_timestamp']}"
+                    f"timestamp={setup_timestamp} boundary=estimated"
                 )
             continue
-
-        # A different current alias proves that at least one rename occurred
-        # while the integration was unloaded. modified_at is the safest
-        # available boundary; intermediate renames cannot be reconstructed.
         if latest["entity_id"] != registry_entry.entity_id:
             reconciled_rename = await timeline.async_append_rename(
-                registry_entry.id,
-                latest["entity_id"],
-                registry_entry.entity_id,
-                modified_timestamp,
-                ownership_start=latest_timestamp,
+                registry_entry.id, latest["entity_id"], registry_entry.entity_id,
+                setup_timestamp, ownership_start=latest["event_timestamp"],
+                boundary_estimated=True,
             )
             await journal.async_register_rename_revision(reconciled_rename)
-            _LOGGER.warning(
-                "Reconciled an entity rename missed while unloaded: %s -> %s "
-                "[registry entry %s, timestamp %s]",
-                latest["entity_id"],
-                registry_entry.entity_id,
-                registry_entry.id,
-                modified_timestamp,
-            )
             await trace.async_write(
                 "REGISTRY RENAME RECONCILED "
                 f"registry={registry_entry.id} old={latest['entity_id']} "
-                f"new={registry_entry.entity_id} timestamp={modified_timestamp}"
+                f"new={registry_entry.entity_id} timestamp={setup_timestamp} boundary=estimated"
             )
 
-    # Recover deletions that happened while the integration was unloaded.
-    # Only reconcile deleted entries whose stable ID is already known to our
-    # timeline; unrelated historical deletions must not create surprise issues.
-    for deleted_entry in getattr(entity_registry, "deleted_entities", {}).values():
-        latest = timeline.latest_event(deleted_entry.id)
-        if latest is None or latest["event_type"] == "delete":
+    # Previously observed active identities that are no longer in the registry
+    # are known to be absent, but their exact deletion times are not known.
+    for registry_id, events in timeline.grouped().items():
+        latest = events[-1]
+        if registry_id in active_ids or latest["event_type"] == "delete":
             continue
-        if latest["entity_id"] != deleted_entry.entity_id:
-            _LOGGER.warning(
-                "Could not reconstruct deletion of %s [registry entry %s]: "
-                "the last known alias was %s",
-                deleted_entry.entity_id,
-                deleted_entry.id,
-                latest["entity_id"],
-            )
-            continue
-
-        deleted_timestamp = deleted_entry.modified_at.isoformat()
-        if datetime.fromisoformat(deleted_timestamp) <= datetime.fromisoformat(
-            latest["event_timestamp"]
-        ):
-            _LOGGER.warning(
-                "Skipped stale deleted-registry record for %s [registry entry %s]",
-                deleted_entry.entity_id,
-                deleted_entry.id,
-            )
-            continue
-
-        ownership_start = timeline.current_alias_start(
-            deleted_entry.id,
-            deleted_entry.entity_id,
-            deleted_entry.created_at.isoformat(),
-        )
         reconciled_delete = await timeline.async_append_delete(
-            deleted_entry.id,
-            deleted_entry.entity_id,
-            deleted_timestamp,
-            ownership_start=ownership_start,
+            registry_id, latest["entity_id"], setup_timestamp,
+            ownership_start=setup_timestamp, boundary_estimated=True,
         )
-        await journal.async_close_registry_entry(deleted_entry.id)
-        _LOGGER.info(
-            "Reconciled deletion missed while unloaded: %s "
-            "[registry entry %s, timeline event %s]",
-            deleted_entry.entity_id,
-            deleted_entry.id,
-            reconciled_delete["id"],
-        )
+        await journal.async_close_registry_entry(registry_id)
         await trace.async_write(
             "REGISTRY DELETE RECONCILED "
-            f"registry={deleted_entry.id} entity={deleted_entry.entity_id} "
-            f"event={reconciled_delete['id']} timestamp={deleted_timestamp}"
+            f"registry={registry_id} entity={latest['entity_id']} "
+            f"event={reconciled_delete['id']} timestamp={setup_timestamp} boundary=estimated"
         )
 
     # The event payload for remove contains only entity_id. This small cache is
@@ -244,7 +221,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 registry_entry.created_at.isoformat(),
             ),
         )
-        for registry_entry in entity_registry.entities.values()
+        for registry_entry in active_entries
     }
 
     async def _async_resolve_restoration(deletion: dict[str, Any]) -> bool:
@@ -329,7 +306,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if create_deletion_repair and not restored_closed:
                 async_create_deletion_issue(hass, entry, deletion_event)
 
-    async def _async_record_registry_change(event: Event[dict[str, Any]]) -> None:
+    async def _async_record_registry_change(event: Event[dict[str, Any]], registry_entry) -> None:
         """Record Entity Registry lifecycle changes relevant to ownership."""
         data = event.data
         action = data.get("action")
@@ -339,45 +316,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return
 
         if action == "create":
-            registry_entry = entity_registry.async_get(current_entity_id)
             if registry_entry is not None:
-                latest = timeline.latest_event(registry_entry.id)
-                if latest is not None and latest["event_type"] == "delete":
-                    restored = await timeline.async_append_restore(
-                        registry_entry.id,
-                        current_entity_id,
-                        event.time_fired.isoformat(),
+                timestamp = event.time_fired.isoformat()
+                cached = registry_identity.get(current_entity_id)
+                ownership_start = cached[1] if cached and cached[0] == registry_entry.id else timestamp
+                # Update the event-time cache before awaiting storage, so a
+                # following rename or remove can still resolve the identity.
+                registry_identity[current_entity_id] = (registry_entry.id, ownership_start)
+                recorded = await timeline.async_record_creation(
+                    registry_entry.id, current_entity_id, timestamp,
+                )
+                if recorded is not None:
+                    await trace.async_write(
+                        f"REGISTRY {recorded['event_type'].upper()} "
+                        f"registry={registry_entry.id} entity={current_entity_id} "
+                        f"event={recorded['id']} timestamp={timestamp}"
                     )
-                    if restored is not None:
-                        _LOGGER.info(
-                            "Recorded restored entity %s [registry entry %s, "
-                            "timeline event %s]",
-                            current_entity_id,
-                            registry_entry.id,
-                            restored["id"],
+                    if recorded["event_type"] == "restore":
+                        lifecycle = timeline.lifecycle_events_through(
+                            registry_entry.id, recorded["id"],
                         )
-                        await trace.async_write(
-                            "REGISTRY RESTORE "
-                            f"registry={registry_entry.id} entity={current_entity_id} "
-                            f"event={restored['id']} timestamp={restored['event_timestamp']}"
-                        )
-                ownership_start = timeline.current_alias_start(
-                    registry_entry.id,
-                    current_entity_id,
-                    registry_entry.created_at.isoformat(),
-                )
-                registry_identity[current_entity_id] = (
-                    registry_entry.id,
-                    ownership_start,
-                )
-                await trace.async_write(
-                    "REGISTRY CREATE "
-                    f"registry={registry_entry.id} entity={current_entity_id} "
-                    f"created_at={registry_entry.created_at.isoformat()} "
-                    f"ownership_start={ownership_start}"
-                )
-                if latest is not None and latest["event_type"] == "delete":
-                    await _async_resolve_restoration(latest)
+                        latest = lifecycle[-2]
+                        await _async_resolve_restoration(latest)
             return
 
         if action == "remove":
@@ -456,7 +416,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return
 
         previous_entity_id = data.get("old_entity_id")
-        registry_entry = entity_registry.async_get(current_entity_id)
 
         # Keep the identity cache current even for non-rename registry updates,
         # but preserve the start of the current ownership generation.
@@ -466,7 +425,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 timeline.current_alias_start(
                     registry_entry.id,
                     current_entity_id,
-                    registry_entry.created_at.isoformat(),
+                    event.time_fired.isoformat(),
                 ),
             )
 
@@ -494,12 +453,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             else timeline.current_alias_start(
                 registry_entry.id,
                 previous_entity_id,
-                registry_entry.created_at.isoformat(),
+                event.time_fired.isoformat(),
             )
         )
         registry_identity[current_entity_id] = (
             registry_entry.id,
-            generation_start,
+            event.time_fired.isoformat(),
         )
 
         timeline_event = await timeline.async_append_rename(
@@ -539,11 +498,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return "Migrator is processing Entity Registry changes"
         return blocking_reason(hass, journal, timeline, backend.storage_identity)
 
-    async def async_entity_registry_updated(event: Event[dict[str, Any]]) -> None:
+    async def async_entity_registry_updated(event: Event[dict[str, Any]], registry_entry) -> None:
         """Invalidate Orphanic on lifecycle changes, without delaying Migrator."""
         nonlocal registry_changes_in_progress
         if not _registry_change_affects_orphanic(event.data):
-            await _async_record_registry_change(event)
+            await _async_record_registry_change(event, registry_entry)
             return
         registry_changes_in_progress += 1
         clear_task = None
@@ -553,7 +512,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     hass, _async_clear_orphanic(orphanic_manager),
                     "Invalidate Orphanic scan cache",
                 )
-            await _async_record_registry_change(event)
+            await _async_record_registry_change(event, registry_entry)
         finally:
             try:
                 if clear_task is not None:
@@ -561,10 +520,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             finally:
                 registry_changes_in_progress -= 1
 
-    unsubscribe_registry = hass.bus.async_listen(
-        er.EVENT_ENTITY_REGISTRY_UPDATED,
-        async_entity_registry_updated,
-    )
     unsubscribe_update = entry.add_update_listener(_async_reload_entry)
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
@@ -577,6 +532,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "registry_identity": registry_identity,
         "trace": trace,
     }
+
+    # Replay captured events before starting the Worker. While awaiting the
+    # replay, new events remain buffered in their delivery order.
+    while pending_registry_events:
+        event, registry_snapshot = pending_registry_events.pop(0)
+        await async_entity_registry_updated(event, registry_snapshot)
+    registry_dispatch_ready = True
 
     async_sync_conflict_issues(hass, entry, journal, timeline)
 

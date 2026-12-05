@@ -2,13 +2,14 @@
 
 A [Home Assistant](https://www.home-assistant.io/) integration that automatically renames historical data in InfluxDB when an Entity ID changes, keeping its history under the new ID.
 
-**Current source version: 0.8.23 (development baseline, not released).**
+**Current source version: 0.9.0 (lifecycle tracking test build, not released).**
 
 ## Features
 
 ### Migrator
 
 - Migrates history within recorded ownership intervals after a rename.
+- Records Create, Rename, Delete, Restore and the initial observation of existing entities. A new baseline does not claim older history; uncertain intervals missed while unloaded are not automatically migrated. Legacy ownership and broader conflicts remain under development.
 - Uses native Home Assistant Repairs to resolve history conflicts: Merge, Delete, Rename historical data (archive), or Ignore.
 - Offers a Keep/Delete decision for historical data when an entity is deleted, if enabled.
 
@@ -18,7 +19,7 @@ Current conflict detection is limited to the analyzed migration windows. Foreign
 
 - Detects stored history whose Entity ID is absent from both the Entity Registry and State Machine.
 - Provides a manual scan, an aggregated Repairs issue and a persistent Ignore List.
-- **Read-only in 0.8.23:** actual Orphanic history deletion is not implemented.
+- **Read-only in 0.9.0:** actual Orphanic history deletion is not implemented.
 
 Open **Settings → Devices & services → Devices → Orphanic → Scan**. Review findings in Repairs. **Recheck again** rescans; **Clear Scan** clears only the scan results. Migrator work or unresolved Repairs can block scans. Reload or restart clears results but retains the Ignore List.
 

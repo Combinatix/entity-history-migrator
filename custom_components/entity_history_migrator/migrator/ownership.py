@@ -44,12 +44,16 @@ def derive_ownership_intervals(
         active_entity_id = str(first.get("entity_id", ""))
         active_start = str(first.get("ownership_start") or EPOCH)
         baseline = False
+    elif first_type in {"create", "baseline"}:
+        active_entity_id = None
+        active_start = None
+        baseline = False
     else:
         raise OwnershipTimelineError(
             f"Timeline cannot start with lifecycle event {first_type!r}"
         )
 
-    if not active_entity_id:
+    if first_type not in {"create", "baseline"} and not active_entity_id:
         raise OwnershipTimelineError("Timeline does not identify its initial entity")
 
     intervals: list[OwnershipInterval] = []
@@ -65,7 +69,16 @@ def derive_ownership_intervals(
                 "Lifecycle timestamps are not chronological"
             )
 
-        if event_type == "rename":
+        if event_type in {"create", "baseline"}:
+            if previous_event is not None or active_entity_id is not None:
+                raise OwnershipTimelineError("Initial observation is not the first lifecycle event")
+            active_entity_id = str(event["entity_id"])
+            if not active_entity_id:
+                raise OwnershipTimelineError("Initial observation has no entity ID")
+            active_start = timestamp
+            baseline = event_type == "baseline"
+
+        elif event_type == "rename":
             previous_entity_id = str(
                 event.get("previous_entity_id", event.get("old_entity_id", ""))
             )
@@ -77,14 +90,17 @@ def derive_ownership_intervals(
                 )
             if active_start > timestamp:
                 raise OwnershipTimelineError("Ownership interval starts after rename")
-            intervals.append(
-                {
-                    "entity_id": active_entity_id,
-                    "start": active_start,
-                    "stop": timestamp,
-                    "baseline": baseline,
-                }
-            )
+            # The end of an interval missed while unloaded is not proven.
+            # Do not claim or migrate its data using an observation timestamp.
+            if not event.get("boundary_estimated", False):
+                intervals.append(
+                    {
+                        "entity_id": active_entity_id,
+                        "start": active_start,
+                        "stop": timestamp,
+                        "baseline": baseline,
+                    }
+                )
             active_entity_id = new_entity_id
             active_start = timestamp
             baseline = False
@@ -98,14 +114,17 @@ def derive_ownership_intervals(
                 )
             if active_start > timestamp:
                 raise OwnershipTimelineError("Ownership interval starts after deletion")
-            intervals.append(
-                {
-                    "entity_id": active_entity_id,
-                    "start": active_start,
-                    "stop": timestamp,
-                    "baseline": baseline,
-                }
-            )
+            # The end of an interval missed while unloaded is not proven.
+            # Do not claim or migrate its data using an observation timestamp.
+            if not event.get("boundary_estimated", False):
+                intervals.append(
+                    {
+                        "entity_id": active_entity_id,
+                        "start": active_start,
+                        "stop": timestamp,
+                        "baseline": baseline,
+                    }
+                )
             active_entity_id = None
             active_start = None
             baseline = False

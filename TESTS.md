@@ -1,8 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-05 (documentation review; test evidence unchanged)  
+**Last updated:** 2026-12-05 (0.9.0 test plan; historical evidence retained)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.8.23` (CI, idle reload and synthetic runtime synchronization PASS; remaining DB scenarios open)  
+**Feature-branch test build:** `0.9.0` (lifecycle tracking; runtime verification pending)  
+**Previous development baseline:** `0.8.23` (CI, idle reload and synthetic runtime synchronization PASS; remaining DB scenarios open)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
 **Historical migration write-test baseline:** `0.7.7` (broader write workflows; later individual results below)  
 **Integration:** `entity_history_migrator`  
@@ -323,3 +324,11 @@ User report, 2026-12-04: Existing restored-entity Repair disappeared after Core 
 Both reload traces: UNLOAD START → UNLOAD DONE → WORKER STOP → SETUP START → three Restoration messages → WORKER START → SETUP DONE. No errors apart from deliberate diagnostic exception/cancellation. Worker stops outside the unload callback in these observations; busy/failure ordering unverified.
 
 Not measured: CPU, exact DB query counts, full Repairs acceptance. The 0.8.20 restoration-to-worker span (4.607 s) is not a comparable setup measurement. Recovery, real DB concurrency, archive races, full Orphanic and ownership tests remain open. See [handover checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.8.23_handover_2026-12-04.md).
+
+
+### 0.9.0 — Lifecycle tracking (test candidate)
+
+- Isolated and native checks execute five production Timeline diagnostics: lifecycle, identity reuse, baseline, intervals and persistence. The injected JSON round-trip store is in memory; no production Registry, persistent store or InfluxDB changes. CI results are recorded separately by commit; no HA runtime PASS claimed.
+- **Runtime acceptance — NOT TESTED:** run Developer Action `entity_history_migrator.run_test` with `test: all` while idle and Trace logging enabled; expect 11/11 PASS. Existing six synchronization invariants remain required.
+- **Runtime acceptance — NOT TESTED:** use disposable data to verify actual initial batch, Create/Rename/Delete/Restore with reused alias, duplicate-free reload/restart, changes during startup, missed rename/delete observation boundaries, and migration/deletion scope. History predating a new baseline and uncertain closed intervals must remain untouched. Existing legacy Journal/Timeline/Ledger rows must remain readable and pending approvals must not be silently expanded. Verify Orphanic gate and ordinary migration regressions. Back up metadata; no reset authorized.
+- Full foreign/unknown conflict detection, legacy ownership decisions and recovery policy remain open (#2, #6–#11); test suite does not establish real concurrent DB safety.

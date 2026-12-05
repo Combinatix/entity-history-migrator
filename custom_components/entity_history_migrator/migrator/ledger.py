@@ -216,6 +216,9 @@ def ensure_deletion_ledger_entry(
     entity_id = str(event["entity_id"])
     start = str(event.get("ownership_start", ""))
     stop = str(event["event_timestamp"])
+    if event.get("boundary_estimated", False):
+        # Zero-length audit marker, not a claim to the unobserved interval.
+        start = stop
     if not start:
         raise ValueError("Deletion timeline event has no ownership_start")
     if datetime.fromisoformat(start) > datetime.fromisoformat(stop):
@@ -633,7 +636,8 @@ def ensure_ledger(
     # Preserve the explicit baseline kind for legacy timelines whose first
     # observed fact is a rename. A timeline that starts with deletion has its
     # first closed interval recorded by the deletion ledger entry instead.
-    if rename_events and ordered[0]["id"] == rename_events[0]["id"]:
+    if (rename_events and ordered[0]["id"] == rename_events[0]["id"]
+            and not rename_events[0].get("boundary_estimated", False)):
         first = rename_events[0]
         baseline_start = str(first.get("ownership_start", EPOCH))
         baseline_key = (baseline_start, first["event_timestamp"])

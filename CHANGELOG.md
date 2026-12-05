@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.0 — 2026-12-05 — Lifecycle tracking
+
+- Record live Create and initial Baseline observations alongside Rename, Delete and Restore in the append-only Timeline. Baselines are batched and apply only to previously unknown active identities; no automatic claim on earlier history.
+- Use current Registry API snapshots, not deleted-entry retention or internal HA files. Buffer lifecycle notifications during startup and capture entry snapshots at delivery. Missed transitions use explicitly estimated observation boundaries; do not claim a closed interval with an unknown end. Estimated deletions use a zero-length Ledger audit marker.
+- Keep existing persisted facts, rename revisions, Ledger field names, shared synchronization, Repairs and Orphanic behavior. No metadata reset, new conflict algorithm or historical data rewrite. Existing legacy intervals are retained; history before a new baseline remains outside automatic migration until ownership policy is agreed.
+- Add five isolated Timeline Developer Action tests (11 total with synchronization), including JSON round-trip and save-failure checks; extend isolated/native CI and enable CI on the ownership branch. Runtime verification pending.
+
 ## 0.8.23 — 2026-12-04 — Lifecycle timing
 
 - Trace integration SETUP START/DONE and UNLOAD START/DONE, with monotonic durations; UNLOAD FAILED for an unsuccessful platform unload. Move the session separator from Worker to setup. Preserve independent Worker START/STOP and existing trace options.

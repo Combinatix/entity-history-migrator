@@ -257,20 +257,21 @@ async def test_diagnostics_service():
     assert schema({"test": "all"})["test"] == "all"
     result = await diagnostic.async_run_diagnostics(hass, fake_trace, "all", 1, 5)
     assert result["result"] == "PASS", result
-    assert result["passed"] == result["total"] == 6
+    assert result["passed"] == result["total"] == 11
     assert result["tests"]["lock_stress"]["operations"] == 200
     assert result["tests"]["executor_cancellation"]["follower_after_executor"]
+    assert all(result["tests"][name]["isolated"] for name in diagnostic.TEST_NAMES if name.startswith("timeline_"))
     assert not hass.data[f"{const.DOMAIN}.history_lock"].locked()
     # Stop the suite after a failed synchronization invariant.
     async def failing(*args):
         raise diagnostic.DiagnosticFailure("intentional_test_failure")
     with patch.object(diagnostic, "async_test_lock_exception", failing):
         result = await diagnostic.async_run_diagnostics(hass, fake_trace, "all", 1, 2)
-    assert result["result"] == "FAIL" and result["failed"] == 1 and result["passed"] == 3 and result["skipped"] == 2
+    assert result["result"] == "FAIL" and result["failed"] == 1 and result["passed"] == 3 and result["skipped"] == 7
     assert result["tests"]["lock_exception"]["reason"] == "intentional_test_failure"
     async with helpers.async_history_operation(hass, None, "source=busy"):
         skipped = await diagnostic.async_run_diagnostics(hass, fake_trace, "all", 1, 2)
-        assert skipped["result"] == "SKIP" and skipped["skipped"] == 6
+        assert skipped["result"] == "SKIP" and skipped["skipped"] == 11
     print("PASS  Runtime diagnostic suite, fail-stop and busy-lock skip")
 
 

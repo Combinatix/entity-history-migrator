@@ -32,7 +32,7 @@ Checkpoints record the version, exact source commit, branch, scope, test evidenc
 4. Summarize the state, unresolved decisions and proposed scope. Reuse agreed rules; obtain explicit owner approval for the concrete change and build.
 5. After approved work, update the relevant living documents, issues and TESTS. Create a checkpoint at major handovers.
 
-Working branch at adoption: `feature/orphanic-0.8.0`. Preserve stable `main` until a separately approved release merge. Verify both each session.
+Working branch for 0.9.x: `feature/ownership-0.9.0` (branched from the 0.8.23 documentation baseline). Preserve stable `main` until a separately approved release merge. Verify both each session.
 
 ## 3. Change approval and development workflow
 

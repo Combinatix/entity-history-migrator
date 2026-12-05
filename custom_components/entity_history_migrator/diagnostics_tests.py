@@ -1,8 +1,9 @@
-"""Explicit, non-destructive runtime diagnostics for the shared history lock."""
+"""Explicit, non-destructive runtime diagnostics for synchronization and lifecycle tracking."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable
 from threading import Event as ThreadEvent
 from time import monotonic
@@ -17,11 +18,15 @@ from homeassistant.helpers.service import async_register_admin_service
 from .const import DOMAIN
 from .helpers import async_history_operation, async_run_write
 from .trace import TraceLog
+from .migrator.timeline import EntityTimeline
+from .migrator.ownership import derive_ownership_intervals
 
 SERVICE_RUN_TEST = "run_test"
 TEST_NAMES = (
     "lock_contention", "lock_cancellation", "lock_holder_cancellation",
     "lock_exception", "lock_stress", "executor_cancellation",
+    "timeline_lifecycle", "timeline_identity_reuse", "timeline_baseline",
+    "timeline_intervals", "timeline_persistence",
 )
 
 
@@ -329,6 +334,142 @@ async def async_test_executor_cancellation(hass, trace, label: str) -> dict:
     return {"cancellation_requests": 2, "executor_finished": True, "follower_after_executor": True}
 
 
+class _DiagnosticTimelineStore:
+    """Isolated JSON round-trip store: never touches Home Assistant storage."""
+
+    def __init__(self):
+        self.payload = None
+        self.saves = 0
+        self.fail = False
+
+    async def async_load(self):
+        return json.loads(self.payload) if self.payload is not None else None
+
+    async def async_save(self, events):
+        if self.fail:
+            raise OSError("synthetic_store_failure")
+        self.payload = json.dumps(events)
+        self.saves += 1
+
+
+def _timeline_timestamp(hour: int) -> str:
+    return f"2026-01-01T{hour:02d}:00:00+00:00"
+
+
+async def async_test_timeline_lifecycle(hass, trace, label: str) -> dict:
+    store = _DiagnosticTimelineStore()
+    timeline = EntityTimeline(hass, store=store)
+    ts = _timeline_timestamp
+    created = await timeline.async_record_creation("a", "counter.aaa", ts(1))
+    _require(created is not None and created["event_type"] == "create", "create_missing")
+    _require(await timeline.async_record_creation("a", "counter.aaa", ts(1)) is None,
+             "duplicate_create")
+    rename = await timeline.async_append_rename("a", "counter.aaa", "counter.bbb", ts(2),
+                                               ownership_start=ts(1))
+    duplicate = await timeline.async_append_rename("a", "counter.aaa", "counter.bbb", ts(2),
+                                                  ownership_start=ts(1))
+    _require(duplicate["id"] == rename["id"], "duplicate_rename")
+    deletion = await timeline.async_append_delete("a", "counter.bbb", ts(3), ownership_start=ts(2))
+    restore = await timeline.async_record_creation("a", "counter.bbb_2", ts(4))
+    _require(restore is not None and restore["event_type"] == "restore", "restore_missing")
+    _require(timeline.restoration_for_deletion(deletion) == restore, "restore_pair_mismatch")
+    _require(await timeline.async_record_creation("a", "counter.bbb_2", ts(4)) is None,
+             "duplicate_restore")
+    _require([e["event_type"] for e in timeline.entries()] == ["create", "rename", "delete", "restore"],
+             "lifecycle_order")
+    _require(timeline.latest_rename_revision("a") == rename["id"], "journal_revision_changed")
+    _require(timeline.current_alias_start("a", "counter.bbb_2", ts(0)) == ts(4), "restore_boundary")
+    return {"events": len(timeline.entries()), "isolated": True}
+
+
+async def async_test_timeline_identity_reuse(hass, trace, label: str) -> dict:
+    timeline = EntityTimeline(hass, store=_DiagnosticTimelineStore())
+    ts = _timeline_timestamp
+    await timeline.async_record_creation("a", "counter.aaa", ts(1))
+    await timeline.async_append_delete("a", "counter.aaa", ts(2), ownership_start=ts(1))
+    await timeline.async_record_creation("b", "counter.aaa", ts(3))
+    await timeline.async_record_creation("a", "counter.aaa_2", ts(4))
+    groups = timeline.grouped()
+    alias_a, intervals_a = derive_ownership_intervals(groups["a"])
+    alias_b, intervals_b = derive_ownership_intervals(groups["b"])
+    _require(alias_a == "counter.aaa_2" and alias_b == "counter.aaa", "identity_alias_mismatch")
+    _require(intervals_a[0]["stop"] == ts(2) and intervals_b[0]["start"] == ts(3),
+             "alias_reuse_boundary")
+    _require(intervals_a[1]["start"] == ts(4), "restored_gap_claimed")
+    _require(len(intervals_a) == 2 and len(intervals_b) == 1, "identity_intervals_mixed")
+    return {"identities": len(groups), "isolated": True}
+
+
+async def async_test_timeline_baseline(hass, trace, label: str) -> dict:
+    store = _DiagnosticTimelineStore()
+    timeline = EntityTimeline(hass, store=store)
+    ts = _timeline_timestamp
+    await timeline.async_record_creation("known", "counter.known", ts(1))
+    before = timeline.entries()
+    identities = (("known", "counter.known"), ("a", "counter.aaa"), ("b", "counter.bbb"),
+                  ("a", "counter.aaa"))
+    _require(await timeline.async_append_baselines(identities, ts(2)) == 2, "baseline_count")
+    _require(store.saves == 2, "baseline_not_batched")
+    _require(await timeline.async_append_baselines(identities, ts(3)) == 0, "duplicate_baseline")
+    _require(store.saves == 2 and timeline.entries()[:1] == before, "existing_facts_changed")
+    _require(timeline.rename_grouped() == {}, "baseline_created_rename_job")
+    _, intervals = derive_ownership_intervals(timeline.grouped()["a"])
+    _require(intervals[0]["start"] == ts(2) and intervals[0]["stop"] is None,
+             "baseline_claimed_earlier_history")
+    return {"baselines": 2, "batch_saves": 1, "isolated": True}
+
+
+async def async_test_timeline_intervals(hass, trace, label: str) -> dict:
+    timeline = EntityTimeline(hass, store=_DiagnosticTimelineStore())
+    ts = _timeline_timestamp
+    await timeline.async_append_baselines((("a", "counter.aaa"),), ts(1))
+    await timeline.async_append_rename("a", "counter.aaa", "counter.bbb", ts(2), ownership_start=ts(1))
+    await timeline.async_append_rename("a", "counter.bbb", "counter.ccc", ts(3),
+                                      boundary_estimated=True, ownership_start=ts(2))
+    await timeline.async_append_delete("a", "counter.ccc", ts(4), ownership_start=ts(3))
+    await timeline.async_append_restore("a", "counter.ddd", ts(5), boundary_estimated=True)
+    estimated = await timeline.async_append_delete("a", "counter.ddd", ts(6),
+                                                  ownership_start=ts(5), boundary_estimated=True)
+    alias, intervals = derive_ownership_intervals(timeline.entries())
+    _require(alias is None and len(intervals) == 2, "uncertain_intervals_claimed")
+    _require([(i["entity_id"], i["start"], i["stop"]) for i in intervals] == [
+        ("counter.aaa", ts(1), ts(2)), ("counter.ccc", ts(3), ts(4)),
+    ], "interval_bounds")
+    _require(estimated["ownership_start"] == estimated["event_timestamp"], "estimated_delete_scope")
+    return {"proven_closed_intervals": len(intervals), "isolated": True}
+
+
+async def async_test_timeline_persistence(hass, trace, label: str) -> dict:
+    store = _DiagnosticTimelineStore()
+    ts = _timeline_timestamp
+    # Retain supported legacy rename rows; no metadata reset or conversion.
+    await store.async_save([{"id": "legacy", "registry_entry_id": "old",
+                            "rename_timestamp": ts(2), "old_entity_id": "counter.old",
+                            "new_entity_id": "counter.new", "ownership_start": ts(1)}])
+    timeline = EntityTimeline(hass, store=store)
+    await timeline.async_load()
+    await timeline.async_append_baselines((("a", "counter.aaa"),), ts(3))
+    await timeline.async_record_creation("b", "counter.bbb", ts(4))
+    before = timeline.entries()
+    reloaded = EntityTimeline(hass, store=store)
+    await reloaded.async_load()
+    _require(reloaded.entries() == before, "json_roundtrip_mismatch")
+    _require(reloaded.latest_rename_revision("old") == "legacy", "legacy_revision_lost")
+    _require(await reloaded.async_append_baselines((("a", "counter.aaa"),), ts(5)) == 0,
+             "baseline_duplicated_after_reload")
+    store.fail = True
+    try:
+        await reloaded.async_record_creation("failed", "counter.failed", ts(6))
+    except OSError:
+        pass
+    else:
+        raise DiagnosticFailure("save_failure_not_propagated")
+    _require(reloaded.entries() == before and reloaded.latest_event("failed") is None,
+             "unsaved_fact_published")
+    _require(await store.async_load() == list(before), "persisted_facts_changed")
+    return {"events": len(before), "json_roundtrip": True, "isolated": True}
+
+
 async def async_run_diagnostics(hass, trace, test: str, hold_seconds: int, concurrent_tasks: int) -> ServiceResponse:
     """Execute predefined tests sequentially; retain single contention response."""
     routines = {
@@ -337,6 +478,11 @@ async def async_run_diagnostics(hass, trace, test: str, hold_seconds: int, concu
         "lock_exception": async_test_lock_exception,
         "lock_stress": async_test_lock_stress,
         "executor_cancellation": async_test_executor_cancellation,
+        "timeline_lifecycle": async_test_timeline_lifecycle,
+        "timeline_identity_reuse": async_test_timeline_identity_reuse,
+        "timeline_baseline": async_test_timeline_baseline,
+        "timeline_intervals": async_test_timeline_intervals,
+        "timeline_persistence": async_test_timeline_persistence,
     }
     run_id = uuid4().hex[:12]
     started = monotonic()
@@ -380,7 +526,7 @@ async def async_run_diagnostics(hass, trace, test: str, hold_seconds: int, concu
         result.setdefault("elapsed_seconds", round(monotonic() - begin, 3))
         results[name] = result
         if result["result"] in {"FAIL", "ERROR"}:
-            stop_reason = "previous_synchronization_failure"
+            stop_reason = "previous_diagnostic_failure"
         await trace.async_write(
             f"{prefix} RUNNER {result['result']} elapsed={result['elapsed_seconds']}s "
             f"reason={result.get('reason', '-')}"

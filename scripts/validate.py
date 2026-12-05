@@ -340,6 +340,10 @@ def main() -> int:
     history_tests["run_tests"](COMPONENT)
     check(True, "History synchronization and cancellation tests passed")
 
+    timeline_tests = runpy.run_path(str(ROOT / "scripts" / "test_timeline.py"))
+    timeline_tests["run_tests"](COMPONENT)
+    check(True, "Lifecycle and isolated Timeline diagnostics passed")
+
     python_files = sorted(COMPONENT.rglob("*.py")) + [Path(__file__)]
     for path in python_files:
         source = path.read_text(encoding="utf-8")

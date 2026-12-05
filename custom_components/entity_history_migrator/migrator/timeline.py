@@ -17,11 +17,12 @@ class TimelineEvent(TypedDict, total=False):
 
     id: str
     registry_entry_id: str
-    event_type: Literal["rename", "delete", "restore"]
+    event_type: Literal["baseline", "create", "rename", "delete", "restore"]
     event_timestamp: str
     entity_id: str
     previous_entity_id: NotRequired[str]
     ownership_start: NotRequired[str]
+    boundary_estimated: NotRequired[bool]
 
     # Legacy 0.7.1-and-earlier rename storage fields.
     rename_timestamp: NotRequired[str]
@@ -33,18 +34,78 @@ class EntityTimeline:
     """Persistent append-only lifecycle facts keyed by stable registry ID.
 
     The Home Assistant Entity Registry is authoritative for the current state.
-    This timeline only retains lifecycle facts that cannot be reconstructed
-    from the current registry after names change or entries are removed.
+    This timeline retains observed lifecycle facts and initial observations.
+    Estimated boundaries are observations, not proof of earlier ownership.
     """
 
-    def __init__(self, hass: HomeAssistant) -> None:
-        self._store = Store[list[TimelineEvent]](
+    def __init__(self, hass: HomeAssistant, *, store=None) -> None:
+        # Store injection is used only by isolated diagnostics.
+        self._store = store if store is not None else Store[list[TimelineEvent]](
             hass,
             TIMELINE_STORAGE_VERSION,
             TIMELINE_STORAGE_KEY,
         )
         self._events: list[TimelineEvent] = []
+        self._by_registry: dict[str, list[TimelineEvent]] = {}
         self._lock = asyncio.Lock()
+
+    def _set_events(self, events: list[TimelineEvent]) -> None:
+        self._events = sorted(events, key=lambda item: item["event_timestamp"])
+        index: dict[str, list[TimelineEvent]] = {}
+        for event in self._events:
+            index.setdefault(event["registry_entry_id"], []).append(event)
+        self._by_registry = index
+
+    async def _async_save_events_locked(self, events: list[TimelineEvent]) -> None:
+        """Publish the new in-memory snapshot only after the save succeeds."""
+        ordered = sorted(events, key=lambda item: item["event_timestamp"])
+        await self._store.async_save(ordered)
+        self._set_events(ordered)
+
+    @staticmethod
+    def _opening_event(
+        registry_entry_id: str, entity_id: str, timestamp: str, event_type: str,
+    ) -> TimelineEvent:
+        return {
+            "id": uuid4().hex,
+            "registry_entry_id": registry_entry_id,
+            "event_type": event_type,
+            "event_timestamp": timestamp,
+            "entity_id": entity_id,
+            "ownership_start": timestamp,
+        }
+
+    async def async_append_baselines(
+        self, identities: tuple[tuple[str, str], ...], timestamp: str,
+    ) -> int:
+        """Record previously unknown active identities with one store save."""
+        async with self._lock:
+            known = set(self._by_registry)
+            added = []
+            for registry_id, entity_id in identities:
+                if registry_id in known:
+                    continue
+                known.add(registry_id)
+                added.append(self._opening_event(registry_id, entity_id, timestamp, "baseline"))
+            if added:
+                await self._async_save_events_locked([*self._events, *added])
+            return len(added)
+
+    async def async_record_creation(
+        self, registry_entry_id: str, entity_id: str, timestamp: str,
+    ) -> TimelineEvent | None:
+        """Classify a live create as a new identity, restore or duplicate."""
+        async with self._lock:
+            latest = self.latest_event(registry_entry_id)
+            if latest is not None:
+                if latest["event_type"] != "delete":
+                    return None
+                return await self._async_restore_locked(
+                    latest, entity_id, timestamp, boundary_estimated=False,
+                )
+            event = self._opening_event(registry_entry_id, entity_id, timestamp, "create")
+            await self._async_save_events_locked([*self._events, event])
+            return dict(event)
 
     @staticmethod
     def _normalize_event(raw: TimelineEvent) -> TimelineEvent:
@@ -60,8 +121,7 @@ class EntityTimeline:
     async def async_load(self) -> None:
         """Load persisted lifecycle facts and normalize legacy rename rows."""
         raw_events = await self._store.async_load() or []
-        self._events = [self._normalize_event(item) for item in raw_events]
-        self._events.sort(key=lambda item: item["event_timestamp"])
+        self._set_events([self._normalize_event(item) for item in raw_events])
 
     async def async_append_rename(
         self,
@@ -71,6 +131,7 @@ class EntityTimeline:
         event_timestamp: str,
         *,
         ownership_start: str | None = None,
+        boundary_estimated: bool = False,
     ) -> TimelineEvent:
         """Append one rename fact without rewriting previous lifecycle facts."""
         event: TimelineEvent = {
@@ -87,8 +148,9 @@ class EntityTimeline:
         }
         if ownership_start:
             event["ownership_start"] = ownership_start
-        await self._async_append(event)
-        return dict(event)
+        if boundary_estimated:
+            event["boundary_estimated"] = True
+        return await self._async_append(event)
 
     async def async_append_delete(
         self,
@@ -97,6 +159,7 @@ class EntityTimeline:
         event_timestamp: str,
         *,
         ownership_start: str,
+        boundary_estimated: bool = False,
     ) -> TimelineEvent:
         """Append one deletion fact and close the current ownership interval."""
         event: TimelineEvent = {
@@ -105,50 +168,53 @@ class EntityTimeline:
             "event_type": "delete",
             "event_timestamp": event_timestamp,
             "entity_id": entity_id,
-            "ownership_start": ownership_start,
+            "ownership_start": event_timestamp if boundary_estimated else ownership_start,
         }
-        await self._async_append(event)
-        return dict(event)
+        if boundary_estimated:
+            event["boundary_estimated"] = True
+        return await self._async_append(event)
 
     async def async_append_restore(
         self,
         registry_entry_id: str,
         entity_id: str,
         event_timestamp: str,
+        *,
+        boundary_estimated: bool = False,
     ) -> TimelineEvent | None:
-        """Record restoration only when the same registry entry was deleted.
-
-        Returning the existing restore event makes startup reconciliation and a
-        live ``create`` event idempotent if both paths observe the same restore.
-        """
+        """Record restoration only when the same registry entry was deleted."""
         async with self._lock:
-            lifecycle = self.grouped().get(registry_entry_id, ())
-            if lifecycle and lifecycle[-1]["event_type"] == "restore":
-                last = lifecycle[-1]
-                if last["entity_id"] == entity_id:
-                    return dict(last)
+            latest = self.latest_event(registry_entry_id)
+            if latest is None:
                 return None
-            if not lifecycle or lifecycle[-1]["event_type"] != "delete":
+            if latest["event_type"] == "restore":
+                return latest if latest["entity_id"] == entity_id else None
+            if latest["event_type"] != "delete":
                 return None
-            event: TimelineEvent = {
-                "id": uuid4().hex,
-                "registry_entry_id": registry_entry_id,
-                "event_type": "restore",
-                "event_timestamp": event_timestamp,
-                "entity_id": entity_id,
-                "previous_entity_id": lifecycle[-1]["entity_id"],
-                "ownership_start": event_timestamp,
-            }
-            self._events.append(event)
-            self._events.sort(key=lambda item: item["event_timestamp"])
-            await self._store.async_save(self._events)
+            return await self._async_restore_locked(
+                latest, entity_id, event_timestamp, boundary_estimated=boundary_estimated,
+            )
+
+    async def _async_restore_locked(
+        self, deletion: TimelineEvent, entity_id: str, timestamp: str, *,
+        boundary_estimated: bool,
+    ) -> TimelineEvent:
+        event = self._opening_event(deletion["registry_entry_id"], entity_id, timestamp, "restore")
+        event["previous_entity_id"] = deletion["entity_id"]
+        if boundary_estimated:
+            event["boundary_estimated"] = True
+        await self._async_save_events_locked([*self._events, event])
+        return dict(event)
+
+    async def _async_append(self, event: TimelineEvent) -> TimelineEvent:
+        async with self._lock:
+            latest = self.latest_event(event["registry_entry_id"])
+            if latest is not None and {k: v for k, v in latest.items() if k != "id"} == {
+                k: v for k, v in event.items() if k != "id"
+            }:
+                return latest
+            await self._async_save_events_locked([*self._events, event])
             return dict(event)
-
-    async def _async_append(self, event: TimelineEvent) -> None:
-        async with self._lock:
-            self._events.append(event)
-            self._events.sort(key=lambda item: item["event_timestamp"])
-            await self._store.async_save(self._events)
 
     def entries(self) -> tuple[TimelineEvent, ...]:
         """Return a detached snapshot of all lifecycle events."""
@@ -168,7 +234,7 @@ class EntityTimeline:
 
     def latest_event(self, registry_entry_id: str) -> TimelineEvent | None:
         """Return the latest lifecycle fact for one registry entry."""
-        events = self.grouped().get(registry_entry_id, ())
+        events = self._by_registry.get(registry_entry_id, ())
         return dict(events[-1]) if events else None
 
     def restoration_for_deletion(self, deletion: TimelineEvent) -> TimelineEvent | None:
@@ -201,7 +267,7 @@ class EntityTimeline:
         timeline_event_id: str,
     ) -> tuple[TimelineEvent, ...]:
         """Return all lifecycle facts through one immutable rename revision."""
-        lifecycle = self.grouped().get(registry_entry_id, ())
+        lifecycle = self._by_registry.get(registry_entry_id, ())
         through: list[TimelineEvent] = []
         for item in lifecycle:
             through.append(dict(item))
@@ -228,8 +294,8 @@ class EntityTimeline:
 
     def latest_rename_revision(self, registry_entry_id: str) -> str | None:
         """Return the latest rename event ID for one registry entry."""
-        items = self.rename_grouped().get(registry_entry_id, ())
-        return items[-1]["id"] if items else None
+        return next((event["id"] for event in reversed(self._by_registry.get(registry_entry_id, ()))
+                     if event["event_type"] == "rename"), None)
 
     def deletion_events(self) -> tuple[TimelineEvent, ...]:
         """Return all recorded deletions in chronological order."""
@@ -244,15 +310,10 @@ class EntityTimeline:
         fallback_start: str,
     ) -> str:
         """Return the start of the currently active ownership interval."""
-        lifecycle = self.grouped().get(registry_entry_id, ())
-        for event in reversed(lifecycle):
-            event_type = event["event_type"]
-            if event_type == "delete":
-                break
-            if event_type in {"rename", "restore"}:
-                if event["entity_id"] == entity_id:
-                    return event["event_timestamp"]
-                break
+        latest = self.latest_event(registry_entry_id)
+        if latest and latest["event_type"] in {"baseline", "create", "rename", "restore"}:
+            if latest["entity_id"] == entity_id:
+                return latest["event_timestamp"]
         return fallback_start
 
     def known_entity_ids(self) -> set[str]:
