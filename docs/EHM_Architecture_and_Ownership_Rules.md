@@ -150,7 +150,7 @@ Current priority order:
 5. Approved resolution of deleted entity history.
 6. Analysis of new requests.
 
-Worker polls the queue every 5 seconds. There is a 10-second delay between jobs. The default settling delay after renaming is 60 seconds.
+Worker polls the queue every 5 seconds. There is a 10-second delay between jobs. The rename settling delay is configurable from 0 to 3600 seconds (default 60). Migrator diagnostics expose Queued, Completed, Skipped and Failed; see the status implementation for their exact counting rules.
 
 Worker is not the sole Ledger writer. Since 0.8.19 it shares a common `history_lock` with Registry Listener, startup reconciliation and Repairs for entire database operations. The lock is not held while waiting for the next job. The existing `worker_lock` continues to protect the Worker lifecycle.
 
@@ -182,7 +182,7 @@ An independent detector of historical data whose Entity ID no longer exists in H
 
 Has its own Scanner, Ignore List, RAM cache and Repairs.
 
-Scanner is a separate background task. It does not use Worker or examine history ownership.
+Scanner is a separate background task. It does not use Worker or examine history ownership. See [Orphanic](ORPHANIC.md) for the authoritative scan, cache, Ignore List, Repairs and navigation rules.
 
 ### 1.10 TraceLog
 
@@ -201,7 +201,7 @@ Since 0.8.19, logs LOCK WAIT/ACQUIRED/RELEASED/CANCELLED and LEDGER APPEND/SKIP/
 
 **Location:** `diagnostics_tests.py`, `services.yaml`
 
-Since 0.8.20, the administrative Action `entity_history_migrator.run_test` is available when Trace logging is enabled. Since 0.8.21, it accepts `all` or six predefined synchronization tests: `lock_contention`, `lock_cancellation`, `lock_holder_cancellation`, `lock_exception`, `lock_stress`, `executor_cancellation`. Contention parameters remain bounded (1–10 seconds, 2–5 tasks including the holder). Synthetic tasks use the actual shared history_lock and executor, measure waiting and mutual exclusion, and return PASS/FAIL/SKIP/ERROR, durations and a summary. Tests run sequentially; a busy lock causes a test to be skipped. Since 0.8.22, after FAIL/ERROR the remaining tests receive SKIP. The stress test performs 200 operations without individual log lines. Tests perform no database writes or Timeline, Journal or Ledger changes. Concurrent diagnostic runs are rejected; on unload the run is cancelled and tasks are drained. Run tests while Migrator is idle; they do not replace testing actual concurrent database operations.
+Since 0.8.20, the administrative Action `entity_history_migrator.run_test` is available when Trace logging is enabled. Since 0.8.21, it accepts `all` or six predefined synchronization tests: `lock_contention`, `lock_cancellation`, `lock_holder_cancellation`, `lock_exception`, `lock_stress`, `executor_cancellation`. Contention parameters remain bounded (1–10 seconds, 2–5 tasks including the holder). Synthetic tasks use the actual shared history_lock and executor, measure waiting and mutual exclusion, and return PASS/FAIL/SKIP/ERROR, durations and a summary. Tests run sequentially; a busy lock causes a test to be skipped. Since 0.8.22, after FAIL/ERROR the remaining tests receive SKIP. The stress test performs 200 operations without individual log lines. Tests perform no database writes or Timeline, Journal or Ledger changes. Concurrent diagnostic runs are rejected; on unload the run is cancelled and tasks are drained. Run tests while Migrator is idle; they do not replace testing actual concurrent database operations. In Developer Tools → Actions, select `entity_history_migrator.run_test` with `test: all` or an individual routine; optional `hold_seconds: 10` and `concurrent_tasks: 2` apply to lock contention. Disabling Trace logging removes the diagnostic Action. Use the native Reload config entry Action to benchmark setup/unload callbacks without restarting Core. See [TESTS](../TESTS.md) for measured results.
 
 ## 2. Current rules — 0.8.23
 
@@ -298,22 +298,7 @@ Approved deletion may apply only to the relevant history before the original ent
 
 ### 2.7 Orphanic
 
-Calculation of orphaned entities:
-
-```text
-  All physical Entity IDs in the database
-− Entity Registry (including disabled)
-− State Machine
-− Ignore List
-──────────────────────────────────────
-= Orphaned entities (active findings)
-```
-
-Scan runs manually (Scan, Recheck again or a scan requested after removal from Ignore List). Results are held only in RAM; Ignore List is persistent.
-
-Orphanic is globally blocked by unresolved conflicts, unfinished migrations, relevant failures and open Migrator Repairs.
-
-Orphanic cannot yet physically delete historical data.
+Orphanic identifies physical Entity IDs absent from both Registry and State Machine, excluding the Ignore List. The independent manual scanner is read-only and subject to the global Migrator gate. Detailed classification, gate, cache, storage and UI rules are maintained in [Orphanic](ORPHANIC.md).
 
 ---
 
@@ -321,7 +306,7 @@ Orphanic cannot yet physically delete historical data.
 
 During startup reconciliation, Journal uses a local RAM index by Registry ID. Persistent format is unchanged. For startup Delete checks, positive completion evidence is loaded once per Registry identity; only an existing `deleted` marker and completed Keep/Delete without a Journal request permit skipping reconstruction. Missing or incomplete evidence and read errors retain recovery. The cache is neither persistent nor authoritative for later operations. Archive rechecks Registry and State Machine before writes; external writes are not atomically blocked.
 
-Doctor and further diagnostic expansion are deferred; the priority is the ownership revision and Orphanic Deletion. Settings and logger model are unchanged.
+Settings and logger model are unchanged. See [ROADMAP](../ROADMAP.md) for deferred development.
 
 ## 3. Agreed rules for 0.9.x
 
@@ -431,4 +416,4 @@ The exact implementation of the new model and the Merge and Ignore rules are not
 - [Previous 0.8.18 checkpoint](https://github.com/Combinatix/entity-history-migrator/blob/8809036e4dc8cda8b92b024619ff202c98f88c2c/docs/checkpoints/Entity_History_Migrator_checkpoint_before_v0.9.0_2026-12-04.md) — implemented baseline, historical tests; the original roadmap has been superseded.
 - [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) — ownership conflicts on Entity ID reuse.
 
-**Document maintenance:** This is the living architecture documentation. For approved changes, update the relevant sections and remove obsolete information rather than appending addenda. Project management rules: [CONTRIBUTING.md](../CONTRIBUTING.md). Current version plan: [ROADMAP.md](../ROADMAP.md). Saving this document does not approve a new build or source code change.
+**Document maintenance:** Follow [CONTRIBUTING](../CONTRIBUTING.md); milestone scope is maintained in [ROADMAP](../ROADMAP.md).

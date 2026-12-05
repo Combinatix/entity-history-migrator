@@ -4,7 +4,7 @@
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-05
 
-This is the single authoritative plan of future versions. It is a living document: update the relevant milestone in place rather than appending competing plans. Dates and exact patch/build numbers are not committed unless explicitly agreed. A planned milestone is not authorization to implement, build, merge or release it.
+This is the authoritative plan of future versions. See [CONTRIBUTING](CONTRIBUTING.md) for milestone maintenance and approval rules.
 
 | Version | Scope | Status |
 |---|---|---|
@@ -17,24 +17,23 @@ This is the single authoritative plan of future versions. It is a living documen
 
 ## 0.9.x — History ownership
 
-- Proven same stable registry identity: safe automatic migration; foreign or unknown ownership: Conflict Repair, even without temporal overlap.
-- Detect conflicts on Create, Rename and Restore, including target-only history. Reuse the existing conflict resolution mechanism.
-- Aggregate Migrator Repairs by problem type rather than per entity, with individual and bulk resolution in the native HA UI ([Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3)). Final grouping, navigation, bulk-action eligibility and approval details remain open; see the architecture document.
-- Retain the separate database-only Ledger and extend ownership lookup across registry identities; record interval/event metadata, not attributes on every sample.
-- Clarify Ledger terminology: `logical_entity_id` → `original_entity_id`, `physical_entity_id` → `stored_entity_id` ([Issue #4](https://github.com/Combinatix/entity-history-migrator/issues/4)). Deferred to a later build, explicitly not the next build; exact version and backward-compatible migration design require approval.
-- Preserve the shared history-operation lock introduced in 0.8.19: Worker, Registry Listener, startup reconciliation and Repairs serialize history mutations without adding a persistent queue. Preserve Timeline and Journal in HA storage, auditability, legacy data compatibility and recovery.
-- Resolve Merge eligibility, Ignore scope, ownership transfer, archive and upgrade semantics before implementation; do not treat these open proposals as approved.
-- Verify Issue #2 and existing migration/deletion/restoration workflows against the acceptance matrix in the checkpoint. Orphanic remains a read-only detector; no actual Orphanic Delete in 0.9.x.
+- [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2): detect foreign or unknown history on Create, Rename and Restore, including non-overlapping and target-only history. Proven same-identity history may migrate automatically only when safe.
+- [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3): aggregate Migrator Repairs by problem type with individual and bulk resolution in the native HA UI.
+- [Issue #4](https://github.com/Combinatix/entity-history-migrator/issues/4): Ledger terminology change deferred beyond the next build; exact version and compatibility design require approval.
+- Retain the database-only Ledger and shared history lock. Resolve ownership transfer, legacy evidence, Merge, Ignore, archive, recovery and upgrade rules before implementation.
+- Complete the ownership acceptance matrix and existing migration/deletion/restoration regressions. Orphanic remains read-only.
+
+Technical requirements and open decisions: [architecture and ownership rules](docs/EHM_Architecture_and_Ownership_Rules.md).
 
 ## 0.10.x — Orphanic Deletion (provisional)
 
 - Implement actual deletion of explicitly selected orphaned Entity IDs through the shared Worker, with Migrator priority and global gate. Scan remains an independent read-only task.
-- Review the earlier deletion design against the revised Ledger, including metadata consequences, stale approvals, exact scope, verification, failure and restart behavior.
-- Validate destructive operations in an isolated bucket before release. Queue persistence, pause/abort, recovery and exact approval semantics remain open.
+- Review the earlier [Orphanic deletion design](docs/ORPHANIC.md#planned-deletion--not-implemented) against the revised Ledger. Queue persistence, pause/abort, recovery and exact approval semantics remain open.
+- Validate destructive operations in an isolated bucket before release.
 
 ## 1.0.0 — First stable public release
 
-Release only after 0.9.x and 0.10.x are complete and verified. Complete installation/upgrade/safety documentation, supported HA version and packaging checks, test register and known limitations. Main merge, tag and release require explicit approval; HACS submission/publication is a separate action.
+Release only after 0.9.x and 0.10.x are complete and verified. Complete installation/upgrade/safety documentation, supported HA version and packaging checks, test register and known limitations. Follow the release approval rules in [CONTRIBUTING](CONTRIBUTING.md#5-version-and-release-housekeeping).
 
 ## 1.x — Maintenance
 

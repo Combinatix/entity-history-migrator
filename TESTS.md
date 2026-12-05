@@ -1,6 +1,6 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-04 (0.8.23 handover baseline)  
+**Last updated:** 2026-12-05 (documentation consolidation; test evidence unchanged)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
 **Feature-branch test build:** `0.8.23` (CI, idle reload and synthetic runtime synchronization PASS; remaining DB scenarios open)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
@@ -10,7 +10,7 @@
 **Runtime target in the recorded tests:** private production bucket (name redacted)  
 **InfluxDB environment:** InfluxDB OSS 2.9.1; organization name omitted
 
-This document is the persistent register of manual, runtime and static tests. It is not an automated test suite. The integration package currently contains no pytest or Home Assistant test suite.
+This document is the persistent register of manual, runtime and static tests. It is not an automated test suite. The repository includes isolated regression tests and native Home Assistant compatibility CI, but not a full pytest or Home Assistant integration test suite. See [CONTRIBUTING](CONTRIBUTING.md) for validation instructions.
 
 The register deliberately distinguishes a test that was observed in a runtime log from a result confirmed by the user or checked only by static analysis. Do not promote a test to PASS merely because the corresponding feature exists in the source code.
 
@@ -104,26 +104,26 @@ The register deliberately distinguishes a test that was observed in a runtime lo
 
 ## Follow-up regression tests
 
-These are intentionally not marked as failures. They are gaps in the current test evidence or future capabilities. A row marked `COVERED` has since been exercised and points to its completed runtime-test entry above.
+These are gaps in test evidence, accepted limitations, historical audit findings or proposed capabilities. Implementation alone does not establish a runtime PASS. Unscheduled ideas are backlog candidates, not approved milestones; see [GitHub Issues](https://github.com/Combinatix/entity-history-migrator/issues) and [ROADMAP](ROADMAP.md).
 
 | ID | Scenario | Status | Notes |
 |---|---|---|---|
-| FUT-001 | Orphanik: enumerate every physical `domain/entity_id` in InfluxDB and compare it with the current Entity Registry | **NOT TESTED** | Orphanik is only a proposal; no implementation exists yet. |
-| FUT-002 | Orphanik: retrieve actual first and last sample timestamps for each physical entity | **NOT TESTED** | Must use actual Influx `_time` values, not ownership boundaries or ledger `created_at`. |
+| FUT-001 | Orphanic: enumerate every physical `domain/entity_id` in InfluxDB and compare it with the current Entity Registry and State Machine | **PARTIAL — EH-037** | Originally a proposal; implemented scanner displayed 111 orphans in 0.8.1. Independent inventory completeness and numeric accuracy checks remain pending. |
+| FUT-002 | Orphanic: retrieve actual first and last sample timestamps for each physical entity | **NOT TESTED** | Must use actual Influx `_time` values, not ownership boundaries or ledger `created_at`. |
 | FUT-003 | Storage identity mismatch between an existing journal and a newly selected InfluxDB target | **NOT TESTED** | Rename journal entries are not yet bound to the selected storage identity. This is an audit finding and requires a future fix/test. |
 | FUT-004 | Multiple different renames while the integration is unloaded | **ACCEPTED LIMITATION** | Tested A → B → A while unloaded. The final Registry state cannot reveal the intermediate alias. The user explicitly chose to retain this limitation and not complicate the main Worker. |
 | FUT-005 | Merge blocked for incompatible physical units | **COVERED — EH-021** | Confirmed in 0.7.7: Current (`A`) versus Voltage (`V`) blocked Merge; rename-back preserved the conflicting history unchanged. |
 | FUT-006 | Restart recovery during Delete, conflict Delete and Archive writes | **NOT TESTED** | Historical restart recovery evidence covers Ready and Merge only. |
 | FUT-007 | Entity Registry deletion/restore racing with a write already in progress | **NOT TESTED** | Audit identified a possible journal-state consistency race; no runtime reproduction is recorded. |
-| FUT-008 | Revalidate a custom archive entity ID if Home Assistant claims it after approval but before writing | **NOT TESTED** | Audit identified that the worker rechecks Influx emptiness but not Registry ownership immediately before the first archive write. |
+| FUT-008 | Revalidate a custom archive entity ID if Home Assistant claims it after approval but before writing | **NOT TESTED** | Historical audit identified a missing Registry check. 0.8.22 added Registry and State Machine revalidation before archive writes and target deletion (see CHANGELOG); the live race regression remains untested. External changes during database requests cannot be atomically prevented. |
 | FUT-009 | User-facing recovery flow for a persisted failed write | **NOT TESTED** | Failed writes are not automatically retried; no dedicated recovery Repair exists yet. |
 | FUT-010 | Trace-file failure (disk full / open error) must not interrupt a database operation | **NOT TESTED** | Audit identified that trace I/O errors are not fully isolated. |
 | FUT-011 | Malformed individual timeline or journal rows | **NOT TESTED** | Top-level storage validation exists, but per-row schema validation is incomplete. |
 | FUT-012 | Enforce all declared backend capabilities before using a backend operation | **NOT TESTED** | The engine checks only some declared capabilities. |
 | FUT-013 | Display temporal overlap between history ranges | **NOT TESTED** | Not included in the 0.7.8 UI scope. First seen / Last seen display is implemented in 0.7.8; overlap visualization remains a separate possible enhancement. |
-| FUT-014 | Detect orphaned history left by entity deletion during downtime | **DEFERRED — ORPHANIK** | The main Worker will not be changed to reconstruct missed lifecycle events. The future independent Orphanik process will compare InfluxDB entity IDs against the current Entity Registry and report orphaned history. |
-| FUT-015 | Orphanic: Recheck again (original per-issue proposal) | **IMPLEMENTED — aggregated issue; full runtime edge-case coverage pending** | Original 0.7.12 proposal superseded by a single aggregated Repair. Recheck requests a fresh inventory vs Registry and live State Machine subject to the Migrator gate; unsuccessful scans retain confirmed findings unless independently invalidated. See [`docs/ORPHANIC_RECHECK.md`](docs/ORPHANIC_RECHECK.md). |
-| FUT-016 | Rename historical data: fixed Entity ID domain in Archive Entity ID field | **PLANNED — NEXT VERSION** | Match the standard Home Assistant entity-ID editor style: display the domain (e.g. `sensor.`) as a non-editable prefix and allow editing only the object ID. Pre-fill the current suggested archive name; combine the fixed domain and entered object ID before running all existing full-ID, domain, Registry, Timeline and InfluxDB availability checks. Use a native Home Assistant selector if it supports this in a Repairs form, without a custom frontend. Copy / Restore icons are optional polish, not a functional requirement. |
+| FUT-014 | Detect orphaned history left by entity deletion during downtime | **IMPLEMENTED SCANNER — scenario NOT TESTED** | Orphanic now compares physical history IDs with Registry and State Machine. Verify the specific downtime-deletion scenario; the scanner does not reconstruct missed lifecycle events. |
+| FUT-015 | Orphanic: Recheck again (original per-issue proposal) | **IMPLEMENTED — aggregated issue; full runtime edge-case coverage pending** | Original 0.7.12 proposal superseded by a single aggregated Repair. Recheck requests a fresh inventory vs Registry and live State Machine subject to the Migrator gate; unsuccessful scans retain confirmed findings unless independently invalidated. See [`docs/ORPHANIC.md`](docs/ORPHANIC.md). |
+| FUT-016 | Rename historical data: fixed Entity ID domain in Archive Entity ID field | **PROPOSED — no version assigned** | Match the standard Home Assistant entity-ID editor style: display the domain (e.g. `sensor.`) as a non-editable prefix and allow editing only the object ID. Pre-fill the current suggested archive name; combine the fixed domain and entered object ID before running all existing full-ID, domain, Registry, Timeline and InfluxDB availability checks. Use a native Home Assistant selector if it supports this in a Repairs form, without a custom frontend. Copy / Restore icons are optional polish, not a functional requirement. |
 | FUT-017 | Migrator Action dropdown navigation | **PLANNED** | Reuse the Orphanic native Action dropdown with ← Back followed by Submit in suitable Migrator forms. Preserve in-progress selection and form values when navigating back; avoid custom frontend changes. Do not alter existing Migrator flows until separately agreed. |
 | FUT-018 | Aggregated Migrator Repairs and bulk resolution ([Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3)) | **PLANNED — 0.9.x** | Multiple deletions, individual/subset/Select All, mixed Keep/Delete decisions, new entries or restoration during an open dialog, independently eligible conflict actions, stale approvals, partial failure, reload/restart, legacy per-entity Repair reconciliation, ownership and Orphanic gate regressions. Real destructive tests only in an isolated bucket. Detailed design pending approval. |
 
@@ -210,27 +210,13 @@ Some historical write tests used a production bucket rather than a disposable te
 
 The register was prepared from private runtime logs, journal/timeline snapshots, project audit notes and the user's test reports. Those evidence files are intentionally not included in this public repository because they may contain installation-specific identifiers and operational data.
 
-## How to add future test results
+## Adding test results
 
-1. Assign the next unused stable ID (`EH-027`, `ST-013`, `FUT-016`, etc.). Do not recycle old IDs.
-2. Record the exact integration version and test date.
-3. Describe the initial state and action, not just the feature name.
-4. Record expected and actual results, including record and measurement counts where relevant.
-5. Link or name the supporting log, JSON export, screenshot or user confirmation.
-6. Keep previous failures in the register and add a separate row for the version that fixes them.
-7. Use **NOT TESTED** when there is no evidence. Do not infer a PASS from static code inspection.
-
-### New test entry template
-
-```markdown
-| ID | Scenario | Version | Status | Result / evidence |
-|---|---|---:|---|---|
-| EH-XXX | Short, reproducible scenario | 0.x.x | NOT TESTED | Expected result; actual result; evidence filename and timestamp. |
-```
+See [CONTRIBUTING — validation and test reporting](CONTRIBUTING.md#8-validation-and-test-reporting) for the entry format and evidence rules.
 
 ---
 
-**Current conclusion:** Version 0.7.7 remains the last runtime-validated migration baseline. Version 0.7.11's Repairs terminology and Rename historical data cleanup were visually reviewed by the user (partial coverage in EH-027). Version 0.7.12 shortens Repairs dialogs and corrects custom archive Back navigation. Version 0.7.13 unifies user-facing Repairs timestamps in the Home Assistant local timezone; runtime review is pending (EH-031). The migration Worker, Timeline, Journal, Ledger, backend write workflows and startup reconciliation remain unchanged. Orphanik and storage-identity protection are not implemented.
+**Historical conclusion (0.7.13 period):** Version 0.7.7 remains the last runtime-validated migration baseline. Version 0.7.11's Repairs terminology and Rename historical data cleanup were visually reviewed by the user (partial coverage in EH-027). Version 0.7.12 shortens Repairs dialogs and corrects custom archive Back navigation. Version 0.7.13 unifies user-facing Repairs timestamps in the Home Assistant local timezone; runtime review is pending (EH-031). The migration Worker, Timeline, Journal, Ledger, backend write workflows and startup reconciliation remain unchanged. Orphanik and storage-identity protection are not implemented.
 
 ### 0.8.11 runtime checks (NOT TESTED)
 
@@ -240,62 +226,37 @@ The register was prepared from private runtime logs, journal/timeline snapshots,
 
 ### 0.8.12
 
-- Configure opens Settings or Orphanic — Manage Ignore List. Settings displays backend-supplied read-only connection details; connection editing is not supported.
-- Migrator diagnostics: Queued (pending/analyzing/retry/ready/migrating/approved), Completed (retained completed revisions), Skipped (retained ignored/no-source revisions), Failed (current failed revisions). Queued and Failed count current revisions, not time windows. Retired Ready, Conflicts, Approved, Ignored and No source entities are removed from the registry; ordinary deletion handling applies.
-- Clear selected until next scan is the first/default Orphanic action; removes only checked active cached IDs, not history or ignored entries.
-- Orphanic Blocked by Migrator exposes reason attribute. Manual scans are refused during unfinished, conflict or failed current migrations, open Migrator issues, or queued/review/failed deletion decisions. Gate checked before and after querying. No auto-retry or history deletion added. Failed migrations may require recovery before a scan can run.
+Implementation changes: see [CHANGELOG — 0.8.12](CHANGELOG.md).
 
 HA runtime checks pending: native menu and ConstantSelector rendering, registry cleanup and ordinary deletion Repairs, counters and blocked sensor, partial clear persistence, blocked scan and recheck.
 
 ### 0.8.13 runtime checks (NOT TESTED)
 
-- Scan status reports blocked when a scan is refused or discarded because of Migrator. The result remains until the next accepted scan request; restart restores the existing persisted last-scan information, not transient blocked/error status.
-- Rename Orphanic actions to Add to Ignore List and Delete history of selected entities from DB; shorten both selection dialog descriptions while retaining the field-record count explanation and conditional destructive warning. Delete remains informational only.
-- Add English description attributes to all ten entities; exclude description from HA Recorder while retaining the dynamic reason attribute on Blocked by Migrator.
-- No changes to migration logic, scan gate criteria, database operations, Settings navigation, or persistent formats.
+Implementation changes: see [CHANGELOG — 0.8.13](CHANGELOG.md).
 
 Verify the blocked status after pressing Scan, retention after gate clears, successful retry, all ten descriptions in entity Details, reason retention, shortened dialogs and conditional warning. User confirmed 0.8.12 five deletion Repairs and working Orphanic scan blocking/unblocking; this does not establish full migration regression coverage.
 
 ### 0.8.14 runtime checks (NOT TESTED)
 
-- Add Orphanic Clear Scan diagnostic button with an English description excluded from Recorder. It clears all cached records, Last scan, blocked/error status and the aggregated Repair; preserves the Ignore List and does not change database history.
-- Migrator invalidates the cache for Entity Registry create, remove and actual Entity ID rename events; ordinary metadata changes do not clear it. Also invalidate after detected startup reconciliation or existing Migrator blocking work. A transient gate prevents scans while a lifecycle event is being recorded.
-- Generation token and a shared state lock serialize cache changes and persistence. An in-flight query is allowed to finish; invalidated results and errors are discarded, then Scan status is not_scanned. Repeated scan requests cannot overlap. No automatic new scan is started by Clear Scan.
-- If clearing persistent storage fails, stale in-memory findings stay invalidated and the failure is logged/reported; a subsequent clear retries persistence. A restart before a successful save may recover the old persisted snapshot.
-- No changes to migration algorithms, persistent schemas, existing unique IDs, backend queries, or directory structure.
+Implementation changes: see [CHANGELOG — 0.8.14](CHANGELOG.md).
 
 Test manual Clear Scan with active and ignored findings; restart and confirm persisted empty cache and retained Ignore List. Trigger rename, create, remove and metadata-only update. Trigger Clear Scan during database query and scan persistence; verify no stale Repair returns. Verify a fresh manual scan works after Migrator unblocks.
 
 ### 0.8.15 runtime checks (NOT TESTED)
 
-- Keep Orphanic scan records and last successful scan only in RAM. Every HA restart or integration reload starts with an empty inventory, not_scanned status and no Orphanic Repair; only Ignore List and database identity are persisted.
-- Ignore legacy stored scan results and remove the legacy cache fields from the matching store on load. The existing Ignore List and storage key/version are preserved; a failed legacy cleanup is logged but does not restore stale results.
-- Clear Scan and partial Clear selected no longer write the scan cache to storage. Preserve generation invalidation, shared lock, manual scan policy and existing Migrator scan gate.
-- Orphaned entities returns unknown until a valid scan exists, then the actual cached count including zero. Last scan remains unknown when no successful scan exists in this session.
-- Use wildcard Scope labels (sensor.*, sensor.esp_*, *) in both Orphanic Repairs and Ignore List; selection logic is unchanged.
-- No changes to migration algorithms, history operations, existing unique IDs or source directory layout.
+Implementation changes: see [CHANGELOG — 0.8.15](CHANGELOG.md).
 
 Check old Ignore List survives upgrade and restart; old Repair disappears; scan status not_scanned, Last scan and Orphaned entities unknown. Confirm zero after a successful empty scan, Clear Scan and rename reset, partial clear keeps valid timestamp, both wildcard Scope dialogs, and no scan-cache disk writes. Automated isolated tests cover storage migration, Ignore List writes and rollback, count projection, wildcard labels and generation races.
 
 ### 0.8.16 automated and runtime checks
 
-- Move Migrator-specific Timeline, Journal, Ledger, ownership, status and Repairs into migrator/; split Orphanic into orphanic/manager.py and orphanic/repairs.py. Keep HA platform entry points and shared Worker in the integration root, with a thin Repairs dispatcher.
-- Extract TraceLog into trace.py and preserve original logger names and trace file behavior.
-- Use HA split_entity_id, ConfigEntries.async_entries(include_disabled=False) and UNIT_CONVERTERS; share unit_classes and display timestamp formatting in helpers.py. Invalid timestamp display is consistently Unavailable; missing remains an em dash. Native split rejects IDs with an empty domain or object ID.
-- Share the per-flow history bounds cache helper without sharing data between flows, and reuse Journal.current_conflicts.
-- Retain all entity/device IDs, storage keys/versions, ledger measurement, issue IDs, existing navigation, five-second polling and manual scan policy. No migration algorithm, backend query, or history operation changes.
-- Preserve existing isolated tests and add a separate native HA 2026.11.0 compatibility job for units, timestamps, entity IDs, config entry filtering, imports and identifiers. Runtime validation against the user's HA and InfluxDB remains necessary.
+Implementation changes: see [CHANGELOG — 0.8.16](CHANGELOG.md).
 
 Manual upgrade: remove the previous integration directory before copying the new one; do not remove .storage files. Verify startup, persisted Journal/Timeline and Ignore List, all existing entity and device IDs, conflict/deletion Repairs, trace logging, Orphanic Scan/Clear Scan and Settings. Use a disposable history target for migration write tests.
 
 ### 0.8.17 runtime tests (partially user-verified)
 
-- Entity Restoration automatically resolves a previously unapproved Deletion Repair when the same stable registry identity is restored. The exact Delete–Restore pair remains in Timeline; no new persistent schema, deletion decision or history write is introduced by restoration.
-- Apply the same rule to startup reconciliation, live restores and late deletion Repair publication. A stale confirmation cannot admit a new approval after restoration; already admitted queued/review/failed decisions and interrupted Ledger decisions remain actionable. Completed decisions remain final. If the Ledger cannot be read, retain the Repair conservatively.
-- Trace successful restoration reconciliation. Preserve existing physical ownership boundaries and post-deletion history protection.
-- Share domain/prefix navigation, snapshots, Select All, Back, leaf preselection and submission validation in EntitySelectionFlow; keep concrete actions and HA form schemas in their original flows.
-- Standardize initial Repair headers: Migrator — Resolve history conflict; Migrator — Resolve deleted entity history; Orphanic — Resolve orphaned entity history. HA supplies the native subtitle.
-- Existing Worker, migration algorithms, history queries, persistent storage keys, devices, entity IDs, scan policy and five-second polling remain unchanged.
+Implementation changes: see [CHANGELOG — 0.8.17](CHANGELOG.md).
 
 Upgrade with the user's existing unresolved restored-entity Repair still open. Verify it disappears, Orphanic unblocks if no other work exists, and all history remains. Restart again; no recurrence. Test Delete → Restore before/after issue publication, rapid Delete → Restore → Rename, repeated delete/restore of same registry ID, distinct registry IDs sharing an alias, stale confirmation, and approved queued/active decisions on disposable data only. Test both shared navigation flows, stale selections, Select All, Back, warnings, Ignore List and unchanged Scope labels.
 

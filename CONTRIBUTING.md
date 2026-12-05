@@ -19,6 +19,7 @@ English is mandatory for all GitHub content across the owner's projects: documen
 | [CHANGELOG.md](CHANGELOG.md) | Historical changes in each integration build/version | Add a new version section, newest first; preserve previous entries |
 | [TESTS.md](TESTS.md) | Test scenarios, evidence, status, failures, limitations and regressions | Add or update test results while retaining version-specific history and previous failures |
 | docs/checkpoints/ | Dated snapshots of development state and handover context | Create a new dated, descriptive Markdown file; preserve earlier checkpoints as historical records |
+| [Orphanic](docs/ORPHANIC.md) | Detailed scanner, cache, Ignore List, Repairs and scan gate behavior | Update in place; architecture contains only the module overview |
 | Other docs/ files | Focused design notes when needed | Maintain clear status and link the relevant authoritative document/issue |
 | [GitHub Issues](https://github.com/Combinatix/entity-history-migrator/issues) | Bugs, ideas, enhancements, open design questions and actionable work | Create or update individual issues; link related design, roadmap, commits and tests |
 
@@ -84,12 +85,31 @@ Before a public release, verify runtime acceptance, installation/upgrade, docume
 
 ## 8. Validation and test reporting
 
-Run:
+Run the static validation script using Python 3.12 or newer:
 
 ```bash
 python scripts/validate.py
 ```
 
-This is static validation only. The repository also contains isolated regression tests and a native Home Assistant compatibility CI job. Check the actual workflow and report its observed outcome. These checks do not replace Home Assistant runtime testing or verification against InfluxDB.
+This checks Python syntax, JSON validity, byte equality of `strings.json` and `translations/en.json`, and consistency between the manifest and Python version constants. This is static validation only. The repository also contains isolated regression tests and a native Home Assistant compatibility CI job. Check the actual workflow and report its observed outcome. These checks do not replace Home Assistant runtime testing or verification against InfluxDB.
 
 Keep TESTS evidence version-specific. Distinguish static/isolated checks, native HA compatibility, user-confirmed runtime results, direct trace/database evidence, partial results and not-tested scenarios. Keep previous failures and accepted limitations in the test register; do not silently rewrite history or promote untested behavior to PASS. For destructive workflows, test in a disposable bucket and include failure/reload/recovery and scope-verification cases.
+
+### Test register entries
+
+1. Assign the next unused stable ID (`EH-027`, `ST-013`, `FUT-016`, etc.). Do not recycle old IDs.
+2. Record the exact integration version and test date.
+3. Describe the initial state and action, not just the feature name.
+4. Record expected and actual results, including record and measurement counts where relevant.
+5. Link or name the supporting log, JSON export, screenshot or user confirmation.
+6. Keep previous failures in the register and add a separate row for the version that fixes them.
+7. Use **NOT TESTED** when there is no evidence. Do not infer a PASS from static code inspection.
+
+#### New test entry template
+
+```markdown
+| ID | Scenario | Version | Status | Result / evidence |
+|---|---|---:|---|---|
+| EH-XXX | Short, reproducible scenario | 0.x.x | NOT TESTED | Expected result; actual result; evidence filename and timestamp. |
+```
+
