@@ -13,8 +13,7 @@ English is mandatory for all GitHub content across the owner's projects: documen
 | [README](README.md) | User overview, installation, configuration, usage and safety |
 | [CONTRIBUTING](CONTRIBUTING.md) | Development, documentation, approvals and handover |
 | [ROADMAP](ROADMAP.md) | Agreed milestones and provisional plans |
-| [Architecture](docs/EHM_Architecture_and_Ownership_Rules.md) | Component responsibilities, current behavior and ownership rules |
-| [Orphanic](docs/ORPHANIC.md) | Scanner, cache, Ignore List, scan gate and Repairs |
+| [Developer Guide](docs/DEVELOPER_GUIDE.md) | Source structure, component responsibilities, current behavior, ownership rules and planned technical design |
 | [CHANGELOG](CHANGELOG.md) | Historical changes per build, newest first |
 | [TESTS](TESTS.md) | Test scenarios, evidence, failures, limitations and regressions |
 | `docs/checkpoints/` | Dated historical handovers |
@@ -23,13 +22,13 @@ English is mandatory for all GitHub content across the owner's projects: documen
 
 Maintain one authoritative location per topic. Update living documents in place; remove obsolete statements and link related documents instead of repeating specifications. Distinguish implemented, agreed planned and proposed behavior. Record implemented changes in CHANGELOG at the corresponding build.
 
-Checkpoints record the version, exact source commit, branch, scope, test evidence, limitations, open questions, agreed direction and next steps. Use descriptive dated filenames; distinguish multiple checkpoints on the same date. Preserve historical checkpoints and CHANGELOG entries. A later plan may supersede them; do not rewrite history to match it.
+Checkpoints record the version, exact source commit, branch, scope, test evidence, limitations, open questions, agreed direction and next steps. Use descriptive dated filenames; distinguish multiple checkpoints on the same date. Preserve historical checkpoints and CHANGELOG entries. A later plan may supersede them; do not rewrite history to match it. Documentation moves, merges and broken historical links may be annotated with dated footnotes linking to the replacement, without changing original facts, decisions or evidence.
 
 ## 2. Starting or resuming development (including a new chat)
 
 1. Verify repository `Combinatix/entity-history-migrator`, working branch, HEAD and manifest version. Do not rely on chat history.
-2. Read CONTRIBUTING, ROADMAP, Architecture, the applicable checkpoint linked from ROADMAP, relevant CHANGELOG/TESTS entries and open issues.
-3. Inspect the relevant source at the verified commit before proposing or implementing a functional change. Code defines current behavior; architecture and roadmap describe current and planned rules. Report discrepancies.
+2. Read CONTRIBUTING, ROADMAP, Developer Guide, the applicable checkpoint linked from ROADMAP, relevant CHANGELOG/TESTS entries and open issues.
+3. Inspect the relevant source at the verified commit before proposing or implementing a functional change. Code defines current behavior; Developer Guide and ROADMAP describe current and planned rules. Report discrepancies.
 4. Summarize the state, unresolved decisions and proposed scope. Reuse agreed rules; obtain explicit owner approval for the concrete change and build.
 5. After approved work, update the relevant living documents, issues and TESTS. Create a checkpoint at major handovers.
 
@@ -49,7 +48,7 @@ Working branch at adoption: `feature/orphanic-0.8.0`. Preserve stable `main` unt
 
 Use Issues as the backlog. Search for duplicates; record the problem, expected behavior, reproduction, evidence, alternatives, safety and acceptance criteria as applicable. Separate facts from hypotheses. Use existing labels and link related design, tests, checkpoints and commits. Follow the privacy rules below.
 
-ROADMAP contains agreed milestones and clearly marked provisional plans, not every suggestion. Update ROADMAP and related issues when milestones change; update Architecture when design changes. Close issues after the fix or agreed disposition and relevant verification, not merely after documentation or code changes. Preserve historical discussion.
+ROADMAP contains agreed milestones and clearly marked provisional plans, not every suggestion. Update ROADMAP and related issues when milestones change; update Developer Guide when design changes. Close issues after the fix or agreed disposition and relevant verification, not merely after documentation or code changes. Preserve historical discussion.
 
 ## 5. Version and release housekeeping
 
@@ -59,7 +58,7 @@ For a new integration version, update:
 
 - `custom_components/entity_history_migrator/manifest.json`
 - `custom_components/entity_history_migrator/const.py`
-- CHANGELOG, TESTS, README source version and affected architecture sections.
+- CHANGELOG, TESTS, README source version and affected Developer Guide sections.
 
 Distinguish test builds, stable packaged baselines and public releases. Never reuse a version for materially different source. Record the exact source commit and link the ZIP and CI run for an approved build. Documentation-only commits and issue changes do not increment the version or add CHANGELOG build entries.
 

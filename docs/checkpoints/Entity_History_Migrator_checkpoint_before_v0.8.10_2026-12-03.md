@@ -250,9 +250,11 @@ scripts/validate.py
 scripts/test_entity_navigation.py
 .github/workflows/validate.yml
 README.md, CHANGELOG.md, TESTS.md, CONTRIBUTING.md
-docs/ORPHANIC_RECHECK.md       current Orphanic design
-docs/ORPHANIK_RECHECK.md       old proposal, not current spec
+docs/ORPHANIC_RECHECK.md       current Orphanic design (*)
+docs/ORPHANIK_RECHECK.md       old proposal, not current spec (*)
 ```
+
+(*) Documentation note (2026-12-05): the standalone Orphanic specifications have been superseded and consolidated into [DEVELOPER_GUIDE.md — Orphanic](../DEVELOPER_GUIDE.md#orphanic). Original names and historical descriptions are retained above; the old files are available in Git history.
 
 After explicit approval: fetch branch HEAD/tree and exact source files; create atomic Git tree/commit with parent HEAD; update feature ref with expected SHA, no force; check GitHub Actions for exact commit. No main modifications. Validate using `python scripts/validate.py` (CI Python 3.12). Keep user informed of actual CI result, link ZIP and commit. If CI not yet complete do not claim PASS. Existing AST tests use stub Manager/Flow/selectors, will require adaptation for new coordinator/queue; add focused pure tests rather than deleting coverage. Update docs to reflect newest architecture, replacing outdated standalone-worker and global-blocking plans.
 

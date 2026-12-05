@@ -6,7 +6,7 @@
 - Version **0.8.23**, exact source commit [6df884b32633f492e8a910dd59eae8028d35f170](https://github.com/Combinatix/entity-history-migrator/commit/6df884b32633f492e8a910dd59eae8028d35f170), tree `6b28c2109d33daa58cdafd02119ccc99feb2a42a`.
 - [Build ZIP](https://github.com/Combinatix/entity-history-migrator/archive/6df884b32633f492e8a910dd59eae8028d35f170.zip), [CI 47429614478](https://github.com/Combinatix/entity-history-migrator/actions/runs/47429614478) — validate and native-ha-compatibility PASS.
 - Documentation handover does not change the source build, version, main, tag or release. Last stable packaged baseline: 0.7.13.
-- Continue from [0.8.22 cleanup](Entity_History_Migrator_checkpoint_end_of_v0.8.x_2026-12-04.md) and the [ownership revision](Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md); historical checkpoints are immutable. The living plan is [ROADMAP](../../ROADMAP.md), conventions [CONTRIBUTING](../../CONTRIBUTING.md) and [architecture](../EHM_Architecture_and_Ownership_Rules.md).
+- Continue from [0.8.22 cleanup](Entity_History_Migrator_checkpoint_end_of_v0.8.x_2026-12-04.md) and the [ownership revision](Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md); historical checkpoints are immutable. The living plan is [ROADMAP](../../ROADMAP.md), conventions [CONTRIBUTING](../../CONTRIBUTING.md) and [architecture](../DEVELOPER_GUIDE.md)[^guide-move].
 
 ## Completed development baseline
 
@@ -44,6 +44,10 @@ Runtime log confirms UNLOAD START → UNLOAD DONE → WORKER STOP → SETUP STAR
 
 ## Handover and documentation cleanup
 
-- Obsolete `docs/ORPHANIK_RECHECK.md` from 0.7.12 replaced by the single current [ORPHANIC_RECHECK.md](../ORPHANIC_RECHECK.md). Original proposal remains in Git history and historical checkpoints. FUT-015 link updated, original context preserved. No source files or historical checkpoints removed.
+- Obsolete `docs/ORPHANIK_RECHECK.md` from 0.7.12 replaced by the single current [ORPHANIC_RECHECK.md](../DEVELOPER_GUIDE.md#orphanic)[^orphanic-move]. Original proposal remains in Git history and historical checkpoints. FUT-015 link updated, original context preserved. No source files or historical checkpoints removed.
 - Repo inventory contains no obvious runtime logs, temporary build artifacts or redundant additional copies of living documentation. Full unused-function audit not completed; assets, HA entrypoints, translations, test scripts and historical snapshots are not candidates for blind deletion.
 - Moving to 0.9.x design does not approve any particular build. Always confirm scope/version according to CONTRIBUTING before changes. Priority: ownership → Orphanic Deletion, not additional unrelated diagnostics.
+
+[^guide-move]: Documentation note (2026-12-05): `docs/EHM_Architecture_and_Ownership_Rules.md` was consolidated into [DEVELOPER_GUIDE.md](../DEVELOPER_GUIDE.md).
+
+[^orphanic-move]: Documentation note (2026-12-05): the historical Orphanik proposal and the later `docs/ORPHANIC_RECHECK.md` and `docs/ORPHANIC.md` have been superseded by [DEVELOPER_GUIDE.md — Orphanic](../DEVELOPER_GUIDE.md#orphanic). The original documents remain in Git history; the statement above records the earlier consolidation.

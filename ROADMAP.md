@@ -23,12 +23,12 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 - Retain the database-only Ledger and shared history lock. Resolve ownership transfer, legacy evidence, Merge, Ignore, archive, recovery and upgrade rules before implementation.
 - Verify ownership and migration/deletion/restoration regressions. Orphanic remains read-only.
 
-Technical requirements and open decisions: [architecture and ownership rules](docs/EHM_Architecture_and_Ownership_Rules.md).
+Technical requirements and open decisions: [Developer Guide](docs/DEVELOPER_GUIDE.md#planned-architecture-changes).
 
 ## 0.10.x — Orphanic Deletion (provisional)
 
 - Implement actual deletion of explicitly selected orphaned Entity IDs through the shared Worker, with Migrator priority and global gate. Scan remains an independent read-only task.
-- Review the earlier [Orphanic deletion design](docs/ORPHANIC.md#planned-deletion--not-implemented) against the revised Ledger. Queue persistence, pause/abort, recovery and exact approval semantics remain open.
+- Review the earlier [Orphanic deletion design](docs/DEVELOPER_GUIDE.md#010x--orphanic-deletion) against the revised Ledger. Queue persistence, pause/abort, recovery and exact approval semantics remain open.
 - Validate destructive operations in an isolated bucket before release.
 
 ## 1.0.0 — First stable public release
@@ -45,7 +45,7 @@ Separate module and HA device to detect broken Entity ID references after lifecy
 
 ## Related documents
 
-- [Architecture and ownership rules](docs/EHM_Architecture_and_Ownership_Rules.md)
+- [Developer Guide](docs/DEVELOPER_GUIDE.md)
 - [Current development checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.8.23_handover_2026-12-04.md) — 0.8.23 handover, runtime evidence and remaining verification.
 - [0.8.22 cleanup checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_end_of_v0.8.x_2026-12-04.md) — historical pre-timing candidate.
 - [Ownership revision checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) — baseline, open design questions and test matrix.

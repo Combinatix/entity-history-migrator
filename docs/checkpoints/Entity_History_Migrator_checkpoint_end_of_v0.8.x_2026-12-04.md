@@ -25,9 +25,11 @@
 
 ## Further direction and known gaps
 
-The authoritative [ROADMAP](../../ROADMAP.md), [architecture](../EHM_Architecture_and_Ownership_Rules.md), [test register](../../TESTS.md) and [ownership revision checkpoint](Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) remain applicable. This does not change the agreed 0.9.x specification.
+The authoritative [ROADMAP](../../ROADMAP.md), [architecture](../DEVELOPER_GUIDE.md)[^guide-move], [test register](../../TESTS.md) and [ownership revision checkpoint](Entity_History_Migrator_checkpoint_ownership_revision_2026-12-04.md) remain applicable. This does not change the agreed 0.9.x specification.
 
 - 0.9.x: [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), cross-identity Ledger lookup, known vs foreign/unknown ownership, Create/Rename/Restore and zero source. Resolve storage_identity for migration Journal, ownership transfer, archive/tombstones, Merge collisions/units, Ignore and legacy evidence. Do not appropriate unknown history without consent. Check preservation of all relevant tags during COPY; do not treat count verification as proof of value equality.
 - Preserve the original history lock; revalidate before destructive operations and ensure safe recovery. Actual registry/Worker/Repairs races, reload and crash recovery remain open. No wholesale refactoring or model changes without approval.
 - 0.10.x: Orphanic Deletion through shared Worker with Migrator priority, explicit selection and exact scope, gate, Registry/State Machine and ownership checks, verification, recovery. Detailed rules after 0.9.x.
 - 1.0.0: stable public release after acceptance of both phases. Doctor and Reference Inspector are not prerequisites. No merge/tag/release without approval.
+
+[^guide-move]: Documentation note (2026-12-05): `docs/EHM_Architecture_and_Ownership_Rules.md` was consolidated into [DEVELOPER_GUIDE.md](../DEVELOPER_GUIDE.md). The historical statement is unchanged.

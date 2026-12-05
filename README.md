@@ -46,7 +46,7 @@ For an upgrade involving a changed module layout, remove the previous integratio
 - **Configure → Settings → Migrator** — rename settling delay (0–3600 seconds, default 60) and optional deletion Repairs.
 - **Configure → Orphanic — Manage Ignore List** — remove ignored Entity IDs; a scan is requested subject to the gate.
 
-See [architecture and ownership rules](docs/EHM_Architecture_and_Ownership_Rules.md) for diagnostic Actions and [Orphanic](docs/ORPHANIC.md) for scan and navigation details.
+See the [Developer Guide](docs/DEVELOPER_GUIDE.md) for [diagnostic Actions](docs/DEVELOPER_GUIDE.md#diagnostic-tests) and [Orphanic](docs/DEVELOPER_GUIDE.md#orphanic) behavior.
 
 ## Data safety
 
@@ -60,8 +60,7 @@ Merge eligibility includes a unit check (unitless current entities are exempt). 
 
 ## Project documentation
 
-- [Architecture and ownership rules](docs/EHM_Architecture_and_Ownership_Rules.md) — technical architecture and behavior.
-- [Orphanic](docs/ORPHANIC.md) — scanner, cache, Ignore List and Repairs.
+- [Developer Guide](docs/DEVELOPER_GUIDE.md) — source structure, architecture, Migrator, Orphanic, backend and planned design.
 - [ROADMAP.md](ROADMAP.md) — planned milestones.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development and validation.
 - [CHANGELOG.md](CHANGELOG.md) — version history.
