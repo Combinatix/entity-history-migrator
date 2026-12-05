@@ -124,6 +124,10 @@ def latest_segment_states(entries: Iterable[LedgerEntry]) -> dict[tuple[str, str
     for entry in sorted(entries, key=lambda item: item["created_at"]):
         if entry["kind"] not in _TRACKED_KINDS:
             continue
+        # New deletion markers are audit/completion anchors only. Known
+        # segment coverage is derived centrally, not from a guessed boundary.
+        if entry["kind"] == "deleted" and str(entry.get("operation_id", "")).startswith("deleted-marker:"):
+            continue
         key = (entry["start"], entry["stop"])
         previous = states.get(key)
         # An observed interval or journal replay cannot revive removed history.
@@ -216,8 +220,9 @@ def ensure_deletion_ledger_entry(
     entity_id = str(event["entity_id"])
     start = str(event.get("ownership_start", ""))
     stop = str(event["event_timestamp"])
-    if event.get("boundary_estimated", False):
-        # Zero-length audit marker, not a claim to the unobserved interval.
+    marker_only = bool(event.get("monitoring_aware"))
+    if marker_only or event.get("boundary_estimated", False):
+        # Audit marker, not a claim to ownership of a monitoring gap.
         start = stop
     if not start:
         raise ValueError("Deletion timeline event has no ownership_start")
@@ -243,7 +248,7 @@ def ensure_deletion_ledger_entry(
     entry = make_ledger_entry(
         registry_entry_id=registry_entry_id,
         timeline_event_id=event_id,
-        operation_id=f"deleted:{event_id}",
+        operation_id=f"deleted-marker:{event_id}" if marker_only else f"deleted:{event_id}",
         kind="deleted",
         logical_entity_id=logical_entity_id,
         physical_entity_id=physical_entity_id,
@@ -642,11 +647,11 @@ def ensure_ledger(
         baseline_start = str(first.get("ownership_start", EPOCH))
         baseline_key = (baseline_start, first["event_timestamp"])
 
-        if not any(
-            item["kind"] == "baseline"
-            and (item["start"], item["stop"]) == baseline_key
-            for item in entries
-        ):
+        if (any((item["start"], item["stop"]) == baseline_key
+                for item in _logical_intervals(ordered))
+                and not any(item["kind"] == "baseline"
+                            and (item["start"], item["stop"]) == baseline_key
+                            for item in entries)):
             baseline_count = backend.count_records(
                 str(first.get("previous_entity_id", first.get("old_entity_id", ""))),
                 start=baseline_start,

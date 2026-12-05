@@ -33,7 +33,7 @@ from .const import (
     WORKER_POLL_INTERVAL,
 )
 from .migrator.journal import DeletionRequest, ProcessingJournal
-from .migrator.ownership import OwnershipTimelineError, derive_ownership_intervals
+from .migrator.ownership import OwnershipTimelineError, derive_ownership_intervals, derive_interval_coverage
 from .migrator.ledger import (
     DeletionPlanChanged,
     append_archive_record,
@@ -102,6 +102,7 @@ class AnalysisResult(TypedDict):
     current_entity_id: str
     event_count: int
     windows: list[WindowCount]
+    unknown_intervals: list[dict[str, str]]
     source_records: int
     unknown_target_records: int
     source_measurements: int
@@ -820,6 +821,12 @@ async def _async_build_write_plan(
                     "unknown_target_records": int(item["unknown_target_records"]),
                 }
             )
+        # A persisted approval cannot authorize a window that no longer
+        # belongs to the derived Known set. Never expand an approved plan.
+        known_keys = {(w["entity_id"], w["start"], w["stop"])
+                      for w in intervals if w["stop"] is not None}
+        if any((w["logical_entity_id"], w["start"], w["stop"]) not in known_keys for w in plan):
+            raise WriteVerificationError("Persisted write plan is outside Known ownership intervals")
         return plan
 
     if int(job.get("write_attempts", 1)) != 1:
@@ -1660,6 +1667,7 @@ def _run_analysis(
     """Analyze one registry timeline using logical ownership + physical ledger state."""
     started = time.monotonic()
     current_entity_id, intervals = _derive_intervals(events)
+    _, _, unknown_intervals = derive_interval_coverage(events)
     windows = _historical_windows(current_entity_id, intervals)
     states = latest_segment_states(ledger_entries)
 
@@ -1778,6 +1786,7 @@ def _run_analysis(
         "current_entity_id": current_entity_id,
         "event_count": len(events),
         "windows": window_counts,
+        "unknown_intervals": unknown_intervals,
         "source_records": source_records,
         "unknown_target_records": unknown_target_records,
         "source_measurements": source_measurements,
@@ -1868,6 +1877,9 @@ async def _async_process_claimed_write(
     async with async_history_operation(
         hass, trace, f"source=Worker action={action} revision={job['timeline_event_id']}"
     ):
+        if not timeline.monitoring_healthy:
+            await journal.async_mark_write_failed(job["timeline_event_id"], "Monitoring coverage interrupted")
+            return
         if not _claimed_job_current(hass, timeline, journal, job, STATUS_MIGRATING):
             await journal.async_mark_superseded(job["timeline_event_id"])
             return
@@ -1887,6 +1899,9 @@ async def _async_process_analysis(
     registry_entry_id = job["registry_entry_id"]
     revision = job["timeline_event_id"]
     # A claim can become obsolete while waiting for the history lock.
+    if not timeline.monitoring_healthy:
+        await journal.async_mark_failed(revision, "Monitoring coverage interrupted")
+        return
     if not _claimed_job_current(hass, timeline, journal, job, STATUS_ANALYZING):
         await journal.async_mark_superseded(revision)
         return
@@ -1999,6 +2014,13 @@ async def _async_process_analysis(
         )
         return
 
+    for interval in result["unknown_intervals"]:
+        await trace.async_write(
+            "UNKNOWN WINDOW "
+            f"registry={registry_entry_id} entity={interval['entity_id']} "
+            f"start={interval['start']} stop={interval['stop']} action=deferred"
+        )
+
     for window in result["windows"]:
         await trace.async_write(
             "WINDOW "
@@ -2037,6 +2059,7 @@ async def _async_process_analysis(
         merge_allowed=result["merge_allowed"],
         merge_block_reason=result["merge_block_reason"],
         windows=result["windows"],
+        unknown_intervals=result["unknown_intervals"],
     )
 
     if not saved:
@@ -2119,6 +2142,9 @@ async def _async_worker(
 
     try:
         while True:
+            if not timeline.monitoring_healthy or timeline.monitoring_closing:
+                await asyncio.sleep(WORKER_POLL_INTERVAL)
+                continue
             settling_delay = int(
                 entry.options.get(
                     CONF_MIGRATION_DELAY,
@@ -2178,7 +2204,8 @@ async def _async_worker(
                     request = journal.deletion_request(
                         backend.storage_identity, deletion_request["event_id"]
                     )
-                    if request is not None and request["status"] == "queued":
+                    if (timeline.monitoring_healthy and not timeline.monitoring_closing
+                            and request is not None and request["status"] == "queued"):
                         await _async_process_deletion_request(
                             hass, entry, timeline, journal, trace, backend, request
                         )

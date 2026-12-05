@@ -2,6 +2,14 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.1 — 2026-12-05 — Monitoring coverage and interval derivation
+
+- Append global monitoring_start/monitoring_stop events to Timeline, separate from entity lifecycle queries. Store the session ID, running state and last_seen in a small independent HA Store; checkpoint every 60 seconds when the lifecycle queue is drained. Clean unload stops at listener detachment; crash recovery uses the matching durable watermark or a later successfully recorded session fact.
+- Serialize captured Registry lifecycle notifications in delivery order and reduce the alias cache to Entity ID → Registry Entry ID. Failed capture/persistence processing invalidates coverage, stops accepting new lifecycle work and pauses new Worker jobs until reload. Existing in-flight external operations are not atomic.
+- Centralize Known/Unknown interval derivation using monitoring sessions. Preserve already closed historical intervals and leave the open pre-upgrade interval before the first monitored session unproven. Estimated Rename retains both endpoint alias candidates in its final gap. An unchanged alias across reload does not prove continuity. Persist Unknown candidates in rename analysis and log UNKNOWN WINDOW; no Unknown data queries or new Conflict Repairs yet.
+- Separate new deletion audit markers from tracked ownership segments; use only derived Known segments for new deletion scope. Preserve existing metadata and exact persisted write scopes; refuse a write plan outside the derived Known set. No history rewrite, storage reset, new conflict decisions or ownership transfers.
+- Extend Developer Action to 15 tests, including four monitoring routines using isolated JSON stores; extend static/native validation and record 0.9.0 runtime evidence. Live 0.9.1 verification pending.
+
 ## 0.9.0 — 2026-12-05 — Lifecycle tracking
 
 - Record live Create and initial Baseline observations alongside Rename, Delete and Restore in the append-only Timeline. Baselines are batched and apply only to previously unknown active identities; no automatic claim on earlier history.

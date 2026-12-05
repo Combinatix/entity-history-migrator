@@ -1,8 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-05 (0.9.0 test plan; historical evidence retained)  
+**Last updated:** 2026-12-05 (0.9.0 runtime evidence and 0.9.1 test plan)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.9.0` (lifecycle tracking; runtime verification pending)  
+**Feature-branch test build:** `0.9.1` (monitoring coverage; runtime verification pending)  
+**Previous lifecycle build:** `0.9.0` (selected runtime scenarios PASS; remaining scenarios below)  
 **Previous development baseline:** `0.8.23` (CI, idle reload and synthetic runtime synchronization PASS; remaining DB scenarios open)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
 **Historical migration write-test baseline:** `0.7.7` (broader write workflows; later individual results below)  
@@ -332,3 +333,24 @@ Not measured: CPU, exact DB query counts, full Repairs acceptance. The 0.8.20 re
 - **Runtime acceptance — NOT TESTED:** run Developer Action `entity_history_migrator.run_test` with `test: all` while idle and Trace logging enabled; expect 11/11 PASS. Existing six synchronization invariants remain required.
 - **Runtime acceptance — NOT TESTED:** use disposable data to verify actual initial batch, Create/Rename/Delete/Restore with reused alias, duplicate-free reload/restart, changes during startup, missed rename/delete observation boundaries, and migration/deletion scope. History predating a new baseline and uncertain closed intervals must remain untouched. Existing legacy Journal/Timeline/Ledger rows must remain readable and pending approvals must not be silently expanded. Verify Orphanic gate and ordinary migration regressions. Back up metadata; no reset authorized.
 - Full foreign/unknown conflict detection, legacy ownership decisions and recovery policy remain open (#2, #6–#11); test suite does not establish real concurrent DB safety.
+
+**0.9.0 verification — 2026-12-05:** exact source commit [64b0739](https://github.com/Combinatix/entity-history-migrator/commit/64b073929a677bbc433942e3e185f5e38415b660), [CI 47574440062](https://github.com/Combinatix/entity-history-migrator/actions/runs/47574440062): validate and native-ha-compatibility PASS. User-provided runtime response and TraceLog, UTC; private target and registry identifiers omitted. InfluxDB backup and Hyper-V checkpoint confirmed by user before deployment.
+
+| Scenario | Status | Evidence |
+|---|---|---|
+| First startup | **PASS** | 612 new Baseline events in one batch; SETUP 2.612 s; Worker START and three prior restoration traces. |
+| Developer Action all | **PASS** | 11/11, 0 FAIL/ERROR/SKIP, 10.013 s; contention 10 s / two tasks, stress 200 ops peak one; five isolated Timeline routines PASS. |
+| Native reload | **PASS** | SETUP 2.286 s, UNLOAD 0.001 s; no new Baseline trace; three prior restoration traces. No full storage comparison. |
+| Live lifecycle and automatic migration | **PASS** | Create at 22:29:07, Rename at 22:30:59, same Registry identity; one window, 20 records / four measurements; count-verified COPY/DELETE, WRITE DONE. Write span ~115 ms. |
+| Live Delete and Restore | **PASS** | Delete at 22:34:06, second interval 35 records; Restore at 22:35:27 with the same Registry identity and last alias; corresponding Deletion Repair closed. No independent proof of all stored values/tags. |
+| Offline Rename | **PASS (0.9.0 scope)** | Unload 22:36:51, reconciliation 22:37:12, estimated boundary; SETUP 2.201 s. Two earlier intervals (20 + 35 records; 11 measurements) migrated, count verification passed; interval from Restore to reconciliation omitted. Known pre-unload portion (~84 s) was also omitted; this limitation motivates 0.9.1. Independent DB inspection of omitted records not supplied. |
+
+Remaining 0.9.0 scenarios: live identity reuse, offline Delete, real startup capture races, independent DB point/tag equality, destructive decisions, full Orphanic regression. Prior observations do not constitute release acceptance.
+
+### 0.9.1 — Monitoring coverage (test candidate)
+
+- Isolated/native CI exercises the same 15 diagnostic routines, including monitoring lifecycle, recovery, gaps, persistence; test injected stores, not actual HA disk or InfluxDB. Verify exact CI outcome by commit. Runtime acceptance pending.
+- **NOT TESTED:** Deploy with backup; verify first MONITORING START, small separate monitoring Store, heartbeat after 60 s without rewriting Timeline, clean reload MONITORING STOP/START, no extra Baselines; run `test: all` for 15/15 PASS.
+- **NOT TESTED:** Create and increment a fresh test Counter during monitoring; Disable EHM; increment, rename, increment; Enable. Verify known pre-detach interval, two Unknown alias candidates only for the actual gap, no gap in write plan, count-verified migration of Known data. Independently query both aliases and timestamps to confirm unknown records remain untouched. Repeat unchanged alias across reload, offline Delete and Restore, existing baseline and upgrade boundaries.
+- **NOT TESTED:** Abrupt stop in isolated HA test instance; recover only to matching last_seen or later durably recorded live fact; verify no inferred coverage beyond that boundary. Simulate storage failure, pending event queue, failed capture and shutdown during event processing; no heartbeat extension or new jobs after loss of confidence. Database outages can delay event processing and the heartbeat conservatively. Do not force a crash on production HA.
+- Unknown candidates are deferred (no new Conflict Repair or ownership transfer). Verify existing approval scopes and deletion markers with disposable history; real DB concurrency, recovery, full point content and full conflict policy remain pending.

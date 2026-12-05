@@ -19,7 +19,8 @@ from .const import DOMAIN
 from .helpers import async_history_operation, async_run_write
 from .trace import TraceLog
 from .migrator.timeline import EntityTimeline
-from .migrator.ownership import derive_ownership_intervals
+from .migrator.ownership import derive_ownership_intervals, derive_interval_coverage
+from .migrator.monitoring import MonitoringCoverage
 
 SERVICE_RUN_TEST = "run_test"
 TEST_NAMES = (
@@ -27,6 +28,7 @@ TEST_NAMES = (
     "lock_exception", "lock_stress", "executor_cancellation",
     "timeline_lifecycle", "timeline_identity_reuse", "timeline_baseline",
     "timeline_intervals", "timeline_persistence",
+    "monitoring_lifecycle", "monitoring_recovery", "monitoring_gaps", "monitoring_persistence",
 )
 
 
@@ -470,6 +472,155 @@ async def async_test_timeline_persistence(hass, trace, label: str) -> dict:
     return {"events": len(before), "json_roundtrip": True, "isolated": True}
 
 
+async def async_test_monitoring_lifecycle(hass, trace, label: str) -> dict:
+    timeline_store = _DiagnosticTimelineStore()
+    watermark_store = _DiagnosticTimelineStore()
+    timeline = EntityTimeline(hass, store=timeline_store)
+    monitoring = MonitoringCoverage(hass, timeline, store=watermark_store)
+    ts = _timeline_timestamp
+    await timeline.async_append_baselines((("a", "counter.aaa"),), ts(1))
+    first = await monitoring.async_start(ts(1))
+    _require(await monitoring.async_checkpoint(ts(2), pending=False), "heartbeat_missing")
+    _require(await monitoring.async_stop(ts(3), clean=True) == ts(3), "clean_stop")
+    reloaded = EntityTimeline(hass, store=timeline_store)
+    await reloaded.async_load()
+    monitoring = MonitoringCoverage(hass, reloaded, store=watermark_store)
+    _require(await monitoring.async_recover(ts(4)) is None, "clean_stop_recovered_twice")
+    second = await monitoring.async_start(ts(4))
+    _require(first != second, "session_id_reused")
+    _require(reloaded.monitoring_windows() == [(ts(1), ts(3)), (ts(4), None)],
+             "coverage_session_bounds")
+    _require(set(reloaded.grouped()) == {"a"} and len(reloaded.entries()) == 1,
+             "global_events_leaked_into_entity_timeline")
+    _require(reloaded.rename_grouped() == {}, "monitoring_created_rename")
+    await monitoring.async_stop(ts(5), clean=True)
+    return {"sessions": 2, "monitoring_events": len(reloaded.monitoring_events()), "isolated": True}
+
+
+async def async_test_monitoring_recovery(hass, trace, label: str) -> dict:
+    timeline_store = _DiagnosticTimelineStore()
+    watermark_store = _DiagnosticTimelineStore()
+    ts = _timeline_timestamp
+    timeline = EntityTimeline(hass, store=timeline_store)
+    monitoring = MonitoringCoverage(hass, timeline, store=watermark_store)
+    session = await monitoring.async_start(ts(1))
+    _require(await monitoring.async_checkpoint(ts(2), pending=False), "checkpoint_missing")
+    _require(not await monitoring.async_checkpoint(ts(3), pending=True), "pending_advanced_watermark")
+    fact = await timeline.async_record_creation("a", "counter.aaa", ts(3))
+    _require(fact["monitoring_session_id"] == session, "live_fact_not_tagged")
+    reloaded = EntityTimeline(hass, store=timeline_store)
+    await reloaded.async_load()
+    recovered = MonitoringCoverage(hass, reloaded, store=watermark_store)
+    _require(await recovered.async_recover(ts(5)) == ts(3), "durable_fact_watermark_lost")
+    _require(reloaded.monitoring_windows() == [(ts(1), ts(3))], "crash_gap_claimed")
+    await recovered.async_start(ts(5))
+    await watermark_store.async_save({"session_id": session, "last_seen": ts(7), "running": True})
+    second = EntityTimeline(hass, store=timeline_store)
+    await second.async_load()
+    fresh = MonitoringCoverage(hass, second, store=watermark_store)
+    _require(await fresh.async_recover(ts(8)) == ts(5), "stale_session_watermark_used")
+    _require(second.monitoring_windows() == [(ts(1), ts(3)), (ts(5), ts(5))],
+             "missing_watermark_extended_session")
+    return {"recovered_sessions": 2, "isolated": True}
+
+
+async def async_test_monitoring_gaps(hass, trace, label: str) -> dict:
+    timeline = EntityTimeline(hass, store=_DiagnosticTimelineStore())
+    monitoring = MonitoringCoverage(hass, timeline, store=_DiagnosticTimelineStore())
+    ts = _timeline_timestamp
+    await monitoring.async_start(ts(1))
+    await timeline.async_record_creation("a", "counter.aaa", ts(2))
+    await timeline.async_record_creation("b", "counter.same", ts(2))
+    await timeline.async_record_creation("c", "counter.deleted", ts(2))
+    await monitoring.async_stop(ts(3), clean=True)
+    rename = await timeline.async_append_rename(
+        "a", "counter.aaa", "counter.bbb", ts(4), ownership_start=ts(2), boundary_estimated=True,
+    )
+    offline_delete = await timeline.async_append_delete(
+        "c", "counter.deleted", ts(4), ownership_start=ts(2),
+        boundary_estimated=True, monitoring_aware=True,
+    )
+    await monitoring.async_start(ts(4))
+    absent, retained, uncertain = derive_interval_coverage(
+        timeline.lifecycle_events_through("c", offline_delete["id"]),
+    )
+    _require(absent is None and len(retained) == 1 and retained[0]["stop"] == ts(3),
+             "offline_delete_lost_known_prefix")
+    _require(uncertain == [{"entity_id": "counter.deleted", "start": ts(3), "stop": ts(4)}],
+             "offline_delete_gap_claimed")
+    events = timeline.lifecycle_events_through("a", rename["id"])
+    alias, known, unknown = derive_interval_coverage(events)
+    _require(alias == "counter.bbb" and known[0]["start"] == ts(2) and known[0]["stop"] == ts(3),
+             "pre_unload_interval_lost")
+    _require(unknown == [
+        {"entity_id": "counter.aaa", "start": ts(3), "stop": ts(4)},
+        {"entity_id": "counter.bbb", "start": ts(3), "stop": ts(4)},
+    ], "both_unknown_aliases_not_retained")
+    _require(len(known) == 2 and known[-1]["stop"] is None, "active_interval_missing")
+    same = await timeline.async_append_rename("b", "counter.same", "counter.new", ts(5),
+                                             ownership_start=ts(2))
+    _, known, unknown = derive_interval_coverage(timeline.lifecycle_events_through("b", same["id"]))
+    _require([(i["start"], i["stop"]) for i in known] == [
+        (ts(2), ts(3)), (ts(4), ts(5)), (ts(5), None),
+    ], "unchanged_alias_gap_not_partitioned")
+    _require(unknown == [{"entity_id": "counter.same", "start": ts(3), "stop": ts(4)}],
+             "unchanged_alias_gap_missing")
+    deleted = await timeline.async_append_delete("a", "counter.bbb", ts(6),
+                                                 ownership_start=ts(4), monitoring_aware=True)
+    alias, known, unknown = derive_interval_coverage(timeline.lifecycle_events_through("a", deleted["id"]))
+    _require(alias is None and [(i["start"], i["stop"]) for i in known] ==
+             [(ts(2), ts(3)), (ts(4), ts(6))], "delete_gap_scope")
+    await monitoring.async_stop(ts(7), clean=True)
+    legacy = [
+        {"event_type": "create", "event_timestamp": ts(0), "entity_id": "counter.legacy"},
+        {"event_type": "rename", "event_timestamp": ts(2), "previous_entity_id": "counter.legacy",
+         "entity_id": "counter.legacy_new", "monitoring_windows": [(ts(1), None)]},
+    ]
+    _, known, unknown = derive_interval_coverage(legacy)
+    _require(known[0]["start"] == ts(1) and unknown[0]["start"] == ts(0), "retroactive_coverage")
+    return {"known_closed_intervals": 2, "unknown_aliases": 2, "isolated": True}
+
+
+async def async_test_monitoring_persistence(hass, trace, label: str) -> dict:
+    timeline_store = _DiagnosticTimelineStore()
+    watermark_store = _DiagnosticTimelineStore()
+    timeline = EntityTimeline(hass, store=timeline_store)
+    monitoring = MonitoringCoverage(hass, timeline, store=watermark_store)
+    ts = _timeline_timestamp
+    await monitoring.async_start(ts(1))
+    initial_saves = timeline_store.saves
+    await monitoring.async_checkpoint(ts(2), pending=False)
+    _require(timeline_store.saves == initial_saves, "heartbeat_rewrote_timeline")
+    _require((await watermark_store.async_load())["last_seen"] == ts(2), "watermark_not_saved")
+    timeline_store.fail = True
+    try:
+        await timeline.async_record_creation("failed", "counter.failed", ts(3))
+    except OSError:
+        monitoring.invalidate()
+    else:
+        raise DiagnosticFailure("timeline_save_failure_not_propagated")
+    _require(not await monitoring.async_checkpoint(ts(4), pending=False), "failed_event_extended_coverage")
+    _require(timeline.latest_event("failed") is None, "failed_event_published")
+    timeline_store.fail = False
+    _require(await monitoring.async_stop(ts(5), clean=True) == ts(2), "failed_event_clean_stop")
+    await monitoring.async_start(ts(6))
+    watermark_store.fail = True
+    try:
+        await monitoring.async_checkpoint(ts(7), pending=False)
+    except OSError:
+        pass
+    else:
+        raise DiagnosticFailure("heartbeat_failure_not_propagated")
+    _require(not timeline.monitoring_healthy and monitoring.last_seen == ts(6),
+             "failed_heartbeat_advanced_watermark")
+    watermark_store.fail = False
+    reloaded = EntityTimeline(hass, store=timeline_store)
+    await reloaded.async_load()
+    recovered = MonitoringCoverage(hass, reloaded, store=watermark_store)
+    _require(await recovered.async_recover(ts(8)) == ts(6), "failed_watermark_recovered_as_known")
+    return {"timeline_heartbeat_writes": 0, "storage_failures": 2, "isolated": True}
+
+
 async def async_run_diagnostics(hass, trace, test: str, hold_seconds: int, concurrent_tasks: int) -> ServiceResponse:
     """Execute predefined tests sequentially; retain single contention response."""
     routines = {
@@ -483,6 +634,10 @@ async def async_run_diagnostics(hass, trace, test: str, hold_seconds: int, concu
         "timeline_baseline": async_test_timeline_baseline,
         "timeline_intervals": async_test_timeline_intervals,
         "timeline_persistence": async_test_timeline_persistence,
+        "monitoring_lifecycle": async_test_monitoring_lifecycle,
+        "monitoring_recovery": async_test_monitoring_recovery,
+        "monitoring_gaps": async_test_monitoring_gaps,
+        "monitoring_persistence": async_test_monitoring_persistence,
     }
     run_id = uuid4().hex[:12]
     started = monotonic()

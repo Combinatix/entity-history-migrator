@@ -78,6 +78,7 @@ class JournalEntry(TypedDict):
     write_operation: NotRequired[str]
     write_expected_target_records: NotRequired[int]
     analysis_windows: NotRequired[list[dict[str, Any]]]
+    unknown_intervals: NotRequired[list[dict[str, str]]]
 
 
 class DeletionRequest(TypedDict):
@@ -575,6 +576,7 @@ class ProcessingJournal:
         merge_allowed: bool,
         merge_block_reason: str | None,
         windows: list[dict[str, Any]],
+        unknown_intervals: list[dict[str, str]] | None = None,
     ) -> bool:
         """Persist analysis unless the revision became obsolete meanwhile."""
         async with self._lock:
@@ -602,6 +604,7 @@ class ProcessingJournal:
             entry["current_unit_known"] = current_unit_known
             entry["merge_allowed"] = merge_allowed
             entry["merge_block_reason"] = merge_block_reason
+            entry["unknown_intervals"] = [dict(item) for item in (unknown_intervals or [])]
             entry["analysis_windows"] = [
                 {
                     "entity_id": str(window["entity_id"]),

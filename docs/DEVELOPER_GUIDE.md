@@ -1,6 +1,6 @@
 # Entity History Migrator — Developer Guide
 
-**Implemented:** 0.9.0 · **Updated:** 2026-12-05
+**Implemented:** 0.9.1 · **Updated:** 2026-12-05
 
 Technical reference for the current source, component boundaries and history operations. Planned behavior is confined to the final design section and is not implemented. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
 
@@ -65,7 +65,7 @@ entity_history_migrator/
 └── brand/
 ```
 
-Package marker files are omitted where they contain no component logic. Worker is at integration root but executes Migrator work only in 0.9.0; Orphanic Scanner is independent.
+Package marker files are omitted where they contain no component logic. Worker is at integration root but executes Migrator work only in 0.9.1; Orphanic Scanner is independent.
 
 ## Integration and shared infrastructure
 
@@ -73,14 +73,14 @@ Home Assistant entry points and shared execution helpers reside at the integrati
 
 ### Integration lifecycle and Registry Listener
 
-`__init__.py` listens for Entity Registry create, update and remove events. It maintains a RAM cache of Entity ID, stable Registry Entry ID and ownership start so deletion can be recorded after the entry disappears.
+`__init__.py` listens for Entity Registry create, update and remove events. It maintains a RAM cache of Entity ID → stable Registry Entry ID so deletion can be recorded after the entry disappears. Lifecycle notifications are captured with event-time snapshots and processed serially in delivery order.
 
 - Rename: append lifecycle event and register a Journal revision.
 - Delete: append event, close active migration work, reconcile Ledger metadata and optionally create a Deletion Repair.
 - Ordinary Create: append a Create fact and update cache; no Create history analysis yet. Baseline records the first observation of an existing identity.
 - Restore of the same identity: append Restore; reconcile the previous Deletion Repair (see [Entity Restoration](#entity-restoration)).
 
-Startup snapshots current active Registry entries through HA interfaces and batches Baseline events for identities absent from Timeline. A listener captures entry snapshots and buffers notifications during reconciliation. Known identities missing from the snapshot or using a different alias are recorded with explicitly estimated observation boundaries; no dependency on deleted Registry entries or direct reading of HA internal files. Intermediate changes ending at the same alias cannot be reconstructed. Unknown closed intervals are not automatically claimed.
+Startup snapshots current active Registry entries through HA interfaces and batches Baseline events for identities absent from Timeline. A listener captures entry snapshots and buffers notifications during reconciliation. Known identities missing from the snapshot or using a different alias are recorded with explicitly estimated observation boundaries; no dependency on deleted Registry entries or direct reading of HA internal files. Global monitoring coverage delimits the gaps even if the alias appears unchanged. Intermediate aliases cannot be reconstructed. Failed lifecycle processing invalidates coverage and pauses new Worker jobs and scans until reload.
 
 Setup and unload are handled in `__init__.py`; see [TraceLog](#tracelog) for callback timing.
 
@@ -128,7 +128,7 @@ Worker, Registry Listener, startup reconciliation and Repairs share a reload-sta
 **Location:** `migrator/timeline.py`  
 **Storage:** `.storage/entity_history_migrator.timeline`
 
-Append-only lifecycle events (Create, Rename, Delete, Restore) and Baseline observations. Stores identity, alias and time boundaries, not processing state or physical data movement. A Baseline starts at observation time, never claims earlier history and is added only once for a previously unknown active identity. Estimated rename/delete boundaries do not establish the preceding closed interval; a reconciled Restore starts conservatively at observation time. Existing legacy rows remain readable, with their previous interpretation pending the ownership revision. A derived RAM index accelerates identity lookup; batch and individual saves publish the in-memory state only after successful storage save.
+Append-only lifecycle events (Create, Rename, Delete, Restore) and Baseline observations. Stores identity, alias and time boundaries, not processing state or physical data movement. A Baseline starts at observation time, never claims earlier history and is added only once for a previously unknown active identity. Estimated rename/delete boundaries use recorded coverage to retain Known prefixes; a reconciled Restore starts conservatively at observation time. Existing closed legacy rows retain their prior interpretation; a previously open alias crossing the first 0.9.1 monitoring session does not gain retroactive coverage. A derived RAM index accelerates identity lookup; batch and individual saves publish the in-memory state only after successful storage save.
 
 Example:
 
@@ -141,6 +141,17 @@ Example:
 | 13:00 | A | Rename | `sensor.bbb` → `sensor.ccc` |
 
 Migration does not rewrite lifecycle events.
+
+### Monitoring coverage
+
+**Location:** `migrator/monitoring.py`  
+**Storage:** `.storage/entity_history_migrator.monitoring` (version 1; current session ID, `running`, `last_seen`)
+
+Global `monitoring_start` and `monitoring_stop` facts reside in the append-only Timeline but are excluded from entity lifecycle grouping and rename revisions. One session starts at the Registry snapshot/listener boundary and ends when the listener is detached and queued lifecycle events have drained. A small independent Store is overwritten every 60 seconds only when the capture queue is empty and monitoring is healthy. Heartbeats never rewrite Timeline and do not write to InfluxDB. Pending processing (including DB metadata work) can conservatively delay checkpoints.
+
+An interrupted session is closed on next startup at its matching durable `last_seen` or later durably recorded session-tagged lifecycle fact, whichever is later. Missing/mismatched watermark cannot extend the session beyond recorded facts. Failed event processing or storage invalidates coverage; no further checkpoint or new Worker job is admitted until reload. In-flight external operations are not cancelled atomically. UTC clock continuity and HA's event delivery remain assumptions; this is not proof of database content.
+
+Coverage is attached only to detached lifecycle analysis snapshots, not duplicated in persisted per-entity facts. Global gaps are available even if Registry alias is unchanged after reload.
 
 ### Journal
 
@@ -168,7 +179,7 @@ Persistent requests, analysis, decisions, write plans and processing state for r
 
 Journal supports restart recovery; failed writes are not automatically retried. Separate deletion requests (`queued`, `review`, `failed`) are keyed by storage identity and event ID. Rename revisions are not yet bound to storage identity (FUT-003 in TESTS).
 
-Journal reconciliation indexes entries by Registry ID in RAM. Startup deletion checks load completion evidence once per identity; skip reconstruction only with a recorded deleted marker, completed Keep/Delete and no outstanding request. Missing or incomplete evidence retains recovery; read failures do not establish completion. Journal and Ledger persistent formats are unchanged in 0.9.0; Timeline adds event types and an optional estimated-boundary flag.
+Journal reconciliation indexes entries by Registry ID in RAM. Startup deletion checks load completion evidence once per identity; skip reconstruction only with a recorded deleted marker, completed Keep/Delete and no outstanding request. Missing or incomplete evidence retains recovery; read failures do not establish completion. 0.9.1 adds optional `unknown_intervals` to rename analysis rows; existing Journal and Ledger schemas remain readable. Unknown candidate windows are not approval or write windows.
 
 ### Ledger
 
@@ -185,11 +196,11 @@ Example of the current view of segments:
 | A | `sensor.bbb` | `sensor.ccc` | 10:00 | 11:00 |
 | A | `sensor.bbb` | `sensor.ccc` | 12:00 | 13:00 |
 
-Migrated segments retain their original logical alias; their current physical alias is `sensor.ccc`. The latest tracked state is selected per exact start/stop interval. `deleted_removed` prevents replay from reviving removed history. Archived history is audit metadata, outside tracked segments. Ledger is passive; it has no background task.
+Migrated segments retain their original logical alias; their current physical alias is `sensor.ccc`. The latest tracked state is selected per exact start/stop interval. `deleted_removed` prevents replay from reviving removed history. Archived history and new `deleted-marker:` audit rows are outside tracked segments. A new deletion audit marker retains the deletion event ID without authorizing any physical interval; Known segments are prepared separately. Old markers and tracked states are preserved. Ledger is passive; it has no background task.
 
 ### Ownership and entity identity
 
-`migrator/ownership.py` derives alias intervals from lifecycle events. It is computational logic, not a store or task. Cross-identity evaluation is planned for 0.9.x.
+`migrator/ownership.py` derives alias intervals from lifecycle events and monitoring coverage. It is computational logic, not a store or task. Cross-identity evaluation is planned for 0.9.x.
 
 `registry_entry_id` identifies an entity; Entity ID is a time-dependent alias. Rename changes the alias, not the identity.
 
@@ -213,11 +224,11 @@ Registry Entry ID A
 | [12:00, 13:00) | `sensor.bbb` |
 | From 13:00 | `sensor.ccc` |
 
-Intervals are half-open `[start, stop)`; the Delete–Restore gap is unowned. Open intervals have no stop until closed.
+Intervals are half-open `[start, stop)`; observed Delete–Restore gaps are unowned. Unknown gaps remain separate from Known intervals. For a missed Rename, query candidates in the final gap include both endpoint aliases; further intermediate aliases may be undiscoverable. A missed Delete retains its Known prefix and leaves the gap Unknown. After an unchanged alias across reload, the next closed interval is split by coverage as well. Open intervals have no stop until closed.
 
 ### Automatic migration
 
-Worker derives closed intervals for the current identity and resolves physical locations through Ledger. It skips removed segments and treats segments already stored under the target alias as trusted.
+Worker derives Known closed intervals for the current identity and resolves physical locations through Ledger. It skips removed segments and treats segments already stored under the target alias as trusted. Unknown candidates are logged as `UNKNOWN WINDOW action=deferred` and stored in Journal; no Unknown record queries or Conflict Repair are added in 0.9.1. Persisted write windows must match a derived Known interval and may not expand their approved scope.
 
 | Analysis result | Decision |
 |---|---|
@@ -341,7 +352,7 @@ LOCK WAIT/CANCELLED and abnormal releases remain visible; routine successful pro
 
 `diagnostics_tests.py`, `services.yaml`: administrator-only Action `entity_history_migrator.run_test`, registered while Trace logging is enabled.
 
-In Developer Tools → Actions, run `test: all` (11 tests) or one of `lock_contention`, `lock_cancellation`, `lock_holder_cancellation`, `lock_exception`, `lock_stress`, `executor_cancellation`, `timeline_lifecycle`, `timeline_identity_reuse`, `timeline_baseline`, `timeline_intervals`, `timeline_persistence`. The five Timeline routines use production Timeline/interval logic with an isolated in-memory JSON store, including simulated save failure; they do not prove live HA Registry capture or physical disk persistence. Contention parameters: `hold_seconds` 1–10, `concurrent_tasks` 2–5 (including holder); optional example 10 and 2. Stress executes 200 operations.
+In Developer Tools → Actions, run `test: all` (15 tests) or one of `lock_contention`, `lock_cancellation`, `lock_holder_cancellation`, `lock_exception`, `lock_stress`, `executor_cancellation`, `timeline_lifecycle`, `timeline_identity_reuse`, `timeline_baseline`, `timeline_intervals`, `timeline_persistence`, `monitoring_lifecycle`, `monitoring_recovery`, `monitoring_gaps`, `monitoring_persistence`. The nine Timeline/Monitoring routines use production logic with isolated in-memory JSON stores, including simulated save failure; they do not prove live HA Registry capture or physical disk persistence. Contention parameters: `hold_seconds` 1–10, `concurrent_tasks` 2–5 (including holder); optional example 10 and 2. Stress executes 200 operations.
 
 Uses the actual shared lock and synthetic executor work; no history or persistent metadata writes. Runs sequentially, returns PASS/FAIL/SKIP/ERROR and durations. Reject concurrent runs or a lock busy at admission; skip tests if the lock is busy later, or after FAIL/ERROR. Unload cancels and drains the run; disabling Trace logging removes the Action.
 
@@ -349,7 +360,7 @@ Run while Migrator is idle. Use native Reload config entry to measure callbacks.
 
 ## Planned architecture changes
 
-**Ownership revision not yet implemented.** 0.9.0 adds lifecycle tracking as the foundation. The following sections describe agreed direction and open proposals. Detailed design and implementation require approval. Milestone scope: [ROADMAP](../ROADMAP.md).
+**Full ownership revision not yet implemented.** 0.9.0 adds lifecycle tracking; 0.9.1 adds monitoring coverage and Unknown candidate intervals as the foundation. The following sections describe agreed direction and open proposals. Detailed design and implementation require approval. Milestone scope: [ROADMAP](../ROADMAP.md).
 
 ### 0.9.x — Ownership conflict rule
 
@@ -360,7 +371,7 @@ Run while Migrator is idle. Use native Reload config entry to measure callbacks.
 | Different Registry Entry ID | Conflict Repair |
 | Unknown ownership | Conflict Repair |
 
-Check all relevant existing history under the target Entity ID on Create, Rename and Restore, including zero-source cases. Foreign or unknown ownership is a conflict regardless of temporal overlap. Same identity alone does not permit overwriting or losing records.
+Check all relevant existing history under the target Entity ID on Create, Rename and Restore, including zero-source cases. Also query Unknown history on both source and target aliases during unobserved monitoring gaps; if records exist, handle as Unknown ownership under the same conflict policy. No records means no gap-related Repair. History before a Baseline requires the same ownership assessment. The exact resolution actions remain open; Ignore is a candidate for removal, not a decided change. Foreign or unknown ownership is a conflict regardless of temporal overlap. Same identity alone does not permit overwriting or losing records.
 
 ### 0.9.x — Ledger as the ownership authority
 

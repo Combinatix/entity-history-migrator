@@ -33,6 +33,14 @@ run_test:
               value: timeline_intervals
             - label: Timeline persistence (isolated JSON store)
               value: timeline_persistence
+            - label: Monitoring lifecycle
+              value: monitoring_lifecycle
+            - label: Monitoring recovery
+              value: monitoring_recovery
+            - label: Monitoring gaps
+              value: monitoring_gaps
+            - label: Monitoring persistence
+              value: monitoring_persistence
     hold_seconds:
       name: Hold seconds
       description: Contention test only. Time the first task deliberately holds the shared history lock.

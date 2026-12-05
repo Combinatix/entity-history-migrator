@@ -17,12 +17,17 @@ class TimelineEvent(TypedDict, total=False):
 
     id: str
     registry_entry_id: str
-    event_type: Literal["baseline", "create", "rename", "delete", "restore"]
+    event_type: Literal["baseline", "create", "rename", "delete", "restore", "monitoring_start", "monitoring_stop"]
     event_timestamp: str
     entity_id: str
     previous_entity_id: NotRequired[str]
     ownership_start: NotRequired[str]
     boundary_estimated: NotRequired[bool]
+    monitoring_aware: NotRequired[bool]
+    monitoring_session_id: NotRequired[str]
+    recovered: NotRequired[bool]
+    # Derived context on detached snapshots only; never saved in entity rows.
+    monitoring_windows: NotRequired[list[tuple[str, str | None]]]
 
     # Legacy 0.7.1-and-earlier rename storage fields.
     rename_timestamp: NotRequired[str]
@@ -48,12 +53,16 @@ class EntityTimeline:
         self._events: list[TimelineEvent] = []
         self._by_registry: dict[str, list[TimelineEvent]] = {}
         self._lock = asyncio.Lock()
+        self._monitoring_session: str | None = None
+        self.monitoring_healthy = True
+        self.monitoring_closing = False
 
     def _set_events(self, events: list[TimelineEvent]) -> None:
         self._events = sorted(events, key=lambda item: item["event_timestamp"])
         index: dict[str, list[TimelineEvent]] = {}
         for event in self._events:
-            index.setdefault(event["registry_entry_id"], []).append(event)
+            if "registry_entry_id" in event:
+                index.setdefault(event["registry_entry_id"], []).append(event)
         self._by_registry = index
 
     async def _async_save_events_locked(self, events: list[TimelineEvent]) -> None:
@@ -104,6 +113,7 @@ class EntityTimeline:
                     latest, entity_id, timestamp, boundary_estimated=False,
                 )
             event = self._opening_event(registry_entry_id, entity_id, timestamp, "create")
+            self._tag_live_fact(event)
             await self._async_save_events_locked([*self._events, event])
             return dict(event)
 
@@ -122,6 +132,85 @@ class EntityTimeline:
         """Load persisted lifecycle facts and normalize legacy rename rows."""
         raw_events = await self._store.async_load() or []
         self._set_events([self._normalize_event(item) for item in raw_events])
+        self.monitoring_windows()  # Reject inconsistent global session history.
+
+    def monitoring_events(self) -> tuple[dict, ...]:
+        """Global coverage events are not entity lifecycle events."""
+        return tuple(dict(item) for item in self._events
+                     if item["event_type"] in {"monitoring_start", "monitoring_stop"})
+
+    def monitoring_windows(self) -> list[tuple[str, str | None]]:
+        """Return ordered, non-overlapping half-open monitoring sessions."""
+        windows = []
+        active = None
+        for event in self.monitoring_events():
+            timestamp = event["event_timestamp"]
+            session = event["monitoring_session_id"]
+            if event["event_type"] == "monitoring_start":
+                if active is not None or (windows and timestamp < windows[-1][1]):
+                    raise ValueError("Overlapping monitoring sessions")
+                active = (session, timestamp)
+            else:
+                if active is None or session != active[0] or timestamp < active[1]:
+                    raise ValueError("Invalid monitoring stop")
+                windows.append((active[1], timestamp))
+                active = None
+        if active is not None:
+            windows.append((active[1], None))
+        return windows
+
+    def open_monitoring_session(self) -> dict | None:
+        events = self.monitoring_events()
+        if events and events[-1]["event_type"] == "monitoring_start":
+            return events[-1]
+        return None
+
+    def last_session_fact(self, session_id: str, start: str) -> str:
+        """Latest durably recorded live fact from a serialized listener."""
+        return max((item["event_timestamp"] for item in self._events
+                    if item.get("monitoring_session_id") == session_id
+                    and "registry_entry_id" in item and not item.get("boundary_estimated")),
+                   default=start)
+
+    async def async_monitoring_start(self, session_id: str, timestamp: str) -> None:
+        async with self._lock:
+            windows = self.monitoring_windows()
+            if windows and (windows[-1][1] is None or timestamp < windows[-1][1]):
+                raise ValueError("Cannot start overlapping monitoring session")
+            event = {"id": uuid4().hex, "event_type": "monitoring_start",
+                     "event_timestamp": timestamp, "monitoring_session_id": session_id}
+            await self._async_save_events_locked([*self._events, event])
+            self._monitoring_session = session_id
+            self.monitoring_healthy = True
+            self.monitoring_closing = False
+
+    async def async_monitoring_stop(self, session_id: str, timestamp: str, *, recovered: bool) -> None:
+        async with self._lock:
+            active = self.open_monitoring_session()
+            if active is None or active["monitoring_session_id"] != session_id:
+                raise ValueError("Monitoring session is not open")
+            if timestamp < active["event_timestamp"] or timestamp < self.last_session_fact(
+                session_id, active["event_timestamp"],
+            ):
+                raise ValueError("Monitoring stop precedes a recorded fact")
+            event = {"id": uuid4().hex, "event_type": "monitoring_stop",
+                     "event_timestamp": timestamp, "monitoring_session_id": session_id,
+                     "recovered": recovered}
+            await self._async_save_events_locked([*self._events, event])
+            self._monitoring_session = None
+
+    def _tag_live_fact(self, event: TimelineEvent) -> None:
+        if self._monitoring_session is not None:
+            if not self.monitoring_healthy:
+                raise RuntimeError("Monitoring is unreliable; reload required")
+            if not event.get("boundary_estimated"):
+                active = self.open_monitoring_session()
+                if active is None or event["event_timestamp"] < self.last_session_fact(
+                    self._monitoring_session, active["event_timestamp"],
+                ):
+                    self.monitoring_healthy = False
+                    raise ValueError("Lifecycle timestamp precedes a recorded monitoring fact")
+                event["monitoring_session_id"] = self._monitoring_session
 
     async def async_append_rename(
         self,
@@ -160,6 +249,7 @@ class EntityTimeline:
         *,
         ownership_start: str,
         boundary_estimated: bool = False,
+        monitoring_aware: bool = False,
     ) -> TimelineEvent:
         """Append one deletion fact and close the current ownership interval."""
         event: TimelineEvent = {
@@ -170,6 +260,8 @@ class EntityTimeline:
             "entity_id": entity_id,
             "ownership_start": event_timestamp if boundary_estimated else ownership_start,
         }
+        if monitoring_aware:
+            event["monitoring_aware"] = True
         if boundary_estimated:
             event["boundary_estimated"] = True
         return await self._async_append(event)
@@ -203,11 +295,13 @@ class EntityTimeline:
         event["previous_entity_id"] = deletion["entity_id"]
         if boundary_estimated:
             event["boundary_estimated"] = True
+        self._tag_live_fact(event)
         await self._async_save_events_locked([*self._events, event])
         return dict(event)
 
     async def _async_append(self, event: TimelineEvent) -> TimelineEvent:
         async with self._lock:
+            self._tag_live_fact(event)
             latest = self.latest_event(event["registry_entry_id"])
             if latest is not None and {k: v for k, v in latest.items() if k != "id"} == {
                 k: v for k, v in event.items() if k != "id"
@@ -218,13 +312,14 @@ class EntityTimeline:
 
     def entries(self) -> tuple[TimelineEvent, ...]:
         """Return a detached snapshot of all lifecycle events."""
-        return tuple(dict(item) for item in self._events)
+        return tuple(dict(item) for item in self._events if "registry_entry_id" in item)
 
     def grouped(self) -> dict[str, tuple[TimelineEvent, ...]]:
         """Return all lifecycle events grouped by stable registry entry ID."""
         groups: dict[str, list[TimelineEvent]] = {}
         for item in self._events:
-            groups.setdefault(item["registry_entry_id"], []).append(dict(item))
+            if "registry_entry_id" in item:
+                groups.setdefault(item["registry_entry_id"], []).append(dict(item))
         return {
             registry_entry_id: tuple(
                 sorted(items, key=lambda event: event["event_timestamp"])
@@ -269,8 +364,12 @@ class EntityTimeline:
         """Return all lifecycle facts through one immutable rename revision."""
         lifecycle = self._by_registry.get(registry_entry_id, ())
         through: list[TimelineEvent] = []
+        windows = self.monitoring_windows()
         for item in lifecycle:
-            through.append(dict(item))
+            snapshot = dict(item)
+            if windows:
+                snapshot["monitoring_windows"] = windows
+            through.append(snapshot)
             if item["id"] == timeline_event_id:
                 return tuple(through)
         raise KeyError(

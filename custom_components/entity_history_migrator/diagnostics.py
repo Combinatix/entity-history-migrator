@@ -22,6 +22,7 @@ async def async_get_config_entry_diagnostics(
     timeline = loaded.get("timeline")
     journal = loaded.get("journal")
     backend = loaded.get("backend")
+    monitoring = loaded.get("monitoring")
 
     return {
         "version": VERSION,
@@ -31,6 +32,9 @@ async def async_get_config_entry_diagnostics(
         "config_entry_data": async_redact_data(dict(entry.data), _TO_REDACT),
         "options": dict(entry.options),
         "timeline_events": len(timeline.entries()) if timeline is not None else None,
+        "monitoring_events": len(timeline.monitoring_events()) if timeline is not None else None,
+        "monitoring_healthy": timeline.monitoring_healthy if timeline is not None else None,
+        "monitoring_last_seen": monitoring.last_seen if monitoring is not None else None,
         "journal_revisions": len(journal.entries()) if journal is not None else None,
         "current_summary": journal.summary(timeline)
         if journal is not None and timeline is not None

@@ -262,8 +262,11 @@ def run_tests(component: Path):
                 return success
             async def unregister():
                 events.append("diagnostics")
+            async def stop_monitoring():
+                events.append("monitoring_stop")
             fake_trace = SimpleNamespace(async_write=emit)
             data = {"entry": {"trace": fake_trace, "unregister_diagnostics": unregister,
+                              "stop_monitoring": stop_monitoring,
                               "unsubscribe_registry": lambda: events.append("registry"),
                               "unsubscribe_update": lambda: events.append("update")}}
             fake_hass = SimpleNamespace(data={"test": data},
@@ -278,7 +281,7 @@ def run_tests(component: Path):
             assert events[1] == "platforms"
             assert "duration=" in events[-1]
             if success:
-                assert events[2:-1] == ["diagnostics", "registry", "update", "issues"]
+                assert events[2:-1] == ["diagnostics", "monitoring_stop", "registry", "update", "issues"]
                 assert events[-1].startswith("*** UNLOAD DONE ***")
                 assert "test" not in fake_hass.data
             else:

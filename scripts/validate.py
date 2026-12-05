@@ -287,7 +287,7 @@ def main() -> int:
         and not (COMPONENT / "orphanic.py").exists()
         and not (COMPONENT / "migrator_status.py").exists()
         and all((COMPONENT / "migrator" / name).is_file()
-                for name in ("__init__.py", "timeline.py", "journal.py", "ledger.py", "ownership.py", "status.py", "repairs.py"))
+                for name in ("__init__.py", "timeline.py", "journal.py", "ledger.py", "ownership.py", "monitoring.py", "status.py", "repairs.py"))
         and all((COMPONENT / "orphanic" / name).is_file()
                 for name in ("__init__.py", "manager.py", "repairs.py")),
         "Module layout separates Migrator and Orphanic without legacy files",
@@ -342,7 +342,7 @@ def main() -> int:
 
     timeline_tests = runpy.run_path(str(ROOT / "scripts" / "test_timeline.py"))
     timeline_tests["run_tests"](COMPONENT)
-    check(True, "Lifecycle and isolated Timeline diagnostics passed")
+    check(True, "Lifecycle, Timeline and Monitoring diagnostics passed")
 
     python_files = sorted(COMPONENT.rglob("*.py")) + [Path(__file__)]
     for path in python_files:
