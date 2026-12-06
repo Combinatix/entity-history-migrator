@@ -158,6 +158,22 @@ class HistoryBackend(ABC):
         """Check the exact active Ledger, independent of registry identity."""
         raise NotImplementedError("Backend cannot verify empty Ledger")
 
+    def initialize_ledger(self, fresh: bool) -> bool:
+        """Verify the instance Ledger marker or initialize a fresh Ledger.
+
+        Return True only when a new marker was written. Never adopt a Ledger
+        with history into empty local ownership metadata.
+        """
+        raise NotImplementedError("Backend cannot initialize instance Ledger")
+
+    def list_ledger_entries_by_physical(self, entity_id: str) -> list[LedgerEntry]:
+        """Return historical Ledger evidence for a physical alias across owners.
+
+        These are audit rows, not effective ownership or permission to write.
+        Resolve the full history of each matching identity before using them.
+        """
+        raise NotImplementedError("Backend cannot query physical Ledger evidence")
+
     @abstractmethod
     def list_ledger_entries(self, registry_entry_id: str) -> list[LedgerEntry]:
         """Return append-only migration metadata for one registry identity."""

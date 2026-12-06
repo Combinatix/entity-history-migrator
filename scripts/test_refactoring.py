@@ -275,7 +275,71 @@ async def test_diagnostics_service():
     print("PASS  Runtime diagnostic suite, fail-stop and busy-lock skip")
 
 
+def test_instance_ledger():
+    from unittest.mock import patch, MagicMock
+
+    settings = {"url": "http://example.invalid", "organization": "org",
+                "bucket": "bucket", "token": "test", "verify_ssl": False}
+    backend = flux.InfluxDBFluxBackend(settings, "a" * 32)
+    assert backend.ledger_measurement == "_ehm_ledger_" + "a" * 32
+    assert flux.InfluxDBFluxBackend(settings, "b" * 32).ledger_measurement != backend.ledger_measurement
+    client = MagicMock()
+    with patch.object(flux.InfluxDBFluxBackend, "_new_client", return_value=client), \
+         patch.object(flux.InfluxDBFluxBackend, "_ledger_initialized", side_effect=[False, True]), \
+         patch.object(flux.InfluxDBFluxBackend, "has_ledger_records", return_value=False):
+        assert backend.initialize_ledger(True)
+        point = client.write_api.return_value.write.call_args.kwargs["record"]
+        assert point.to_line_protocol().startswith(backend.ledger_measurement + ",kind=initialized initialized=1i ")
+    client.reset_mock()
+    with patch.object(flux.InfluxDBFluxBackend, "_new_client", return_value=client), \
+         patch.object(flux.InfluxDBFluxBackend, "_ledger_initialized", return_value=True), \
+         patch.object(flux.InfluxDBFluxBackend, "has_ledger_records", return_value=False):
+        assert not backend.initialize_ledger(True)
+        assert not backend.initialize_ledger(False)
+        client.write_api.assert_not_called()
+    with patch.object(flux.InfluxDBFluxBackend, "_ledger_initialized", return_value=False):
+        try:
+            backend.initialize_ledger(False)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Missing instance Ledger marker accepted with local history")
+    with patch.object(flux.InfluxDBFluxBackend, "_ledger_initialized", return_value=True), \
+         patch.object(flux.InfluxDBFluxBackend, "has_ledger_records", return_value=True):
+        try:
+            backend.initialize_ledger(True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Existing Ledger audit rows adopted by fresh Timeline")
+    with patch.object(flux.InfluxDBFluxBackend, "_new_client", return_value=client):
+        client.query_api.return_value.query.return_value = []
+        assert backend.list_ledger_entries_by_physical("counter.test") == []
+        query = client.query_api.return_value.query.call_args.args[0]
+        assert backend.ledger_measurement in query and 'r.physical_entity_id == "counter.test"' in query
+        assert "_entity_history_migrator_meta" not in query
+        client.query_api.return_value.query.return_value = [
+            SimpleNamespace(records=[SimpleNamespace(
+                values={"kind": "initialized"}, get_value=lambda: 1)])]
+        assert backend._ledger_initialized()
+        query = client.query_api.return_value.query.call_args.args[0]
+        assert backend.ledger_measurement in query and 'r._field == "initialized"' in query
+        client.query_api.return_value.query.return_value = []
+        assert not backend.has_ledger_records()
+        assert 'r._field != "initialized"' in client.query_api.return_value.query.call_args.args[0]
+    with patch.object(flux.InfluxDBFluxBackend, "_new_client", return_value=client), \
+         patch.object(flux.InfluxDBFluxBackend, "_resolve_bucket_ids", return_value=("bucket-id", "org-id")):
+        backend.copy_records("sensor.old", "sensor.new",
+                             start="2026-01-01T00:00:00+00:00", stop="2026-01-01T01:00:00+00:00")
+        query = client.query_api.return_value.query.call_args.args[0]
+        assert 'r.domain == "sensor" and r.entity_id == "old"' in query
+        assert 'set(key: "entity_id", value: "new")' in query
+        assert "tagColumns" not in query
+    print("PASS  Instance Ledger marker, fresh/reload safety, physical lookup and COPY query")
+
+
 if __name__ == "__main__":
+    test_instance_ledger()
     test_units()
     test_timestamps()
     test_entity_ids()

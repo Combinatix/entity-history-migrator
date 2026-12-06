@@ -2,7 +2,7 @@
 
 A [Home Assistant](https://www.home-assistant.io/) integration that automatically renames historical data in InfluxDB when an Entity ID changes, keeping its history under the new ID.
 
-**Current source version: 0.9.2 (clean-start infrastructure test build, not released).**
+**Current source version: 0.9.3 (ownership infrastructure test build, not released).**
 
 ## Features
 
@@ -39,7 +39,7 @@ EHM links to the existing InfluxDB config entry and reuses its token. Home Assis
 
 Manual installation is supported. The repository has not been submitted to or independently validated by HACS.
 
-For an upgrade involving a changed module layout, remove the previous integration directory before copying the replacement. Do not remove Home Assistant `.storage` files. The development-only 0.9.2 cutover requires the explicitly reviewed metadata archive/reset described in the [Developer Guide](docs/DEVELOPER_GUIDE.md#09x--development-clean-start); this is not a general upgrade procedure.
+For an upgrade involving a changed module layout, remove the previous integration directory before copying the replacement. Do not remove Home Assistant `.storage` files. The development-only 0.9.3 cutover requires the explicitly approved manual reset of EHM Timeline, Journal and Monitoring, with the old active Ledger ignored, as described in the [Developer Guide](docs/DEVELOPER_GUIDE.md#093--instance-ledger-cutover). Preserve entity history, archived Ledger measurements, HA instance ID and Orphanic Ignore List. This is not a general upgrade procedure.
 
 ## Configuration
 

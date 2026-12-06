@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 import hashlib
 import json
+import re
 from typing import TypedDict
 
 from influxdb_client import InfluxDBClient, Point
@@ -33,7 +34,8 @@ from .base import BackendCapabilities, HistoryBackend, LedgerEntry, PhysicalHist
 CONF_INFLUXDB_ENTRY_ID = "influxdb_entry_id"
 
 _EPOCH = "1970-01-01T00:00:00.000000Z"
-_LEDGER_MEASUREMENT = "_entity_history_migrator_meta"
+_LEDGER_PREFIX = "_ehm_ledger_"
+_LEDGER_RANGE = "  |> range(start: time(v: -9223372036854775806), stop: time(v: 9223372036854775807))\n"
 
 
 class InfluxConnectionSettings(TypedDict):
@@ -222,6 +224,14 @@ class InfluxDBFluxBackend(HistoryBackend):
     """InfluxDB v2 history backend implemented with Flux."""
 
     settings: InfluxConnectionSettings
+    ha_instance_id: str | None = None
+
+    @property
+    def ledger_measurement(self) -> str:
+        """Use the HA instance ID, not a second local UUID or the DB address."""
+        if not isinstance(self.ha_instance_id, str) or re.fullmatch(r"[0-9a-f]{32}", self.ha_instance_id) is None:
+            raise ValueError("A valid Home Assistant instance ID is required for Ledger operations")
+        return _LEDGER_PREFIX + self.ha_instance_id
 
     backend_type = BACKEND_INFLUXDB_FLUX
     display_name = "InfluxDB v2"
@@ -477,8 +487,9 @@ class InfluxDBFluxBackend(HistoryBackend):
                 f'  |> set(key: "domain", value: {_flux_string(target_domain)})\n'
                 f'  |> set(key: "entity_id", value: {_flux_string(target_object_id)})\n'
                 f'  |> to(bucketID: {_flux_string(bucket_id)}, '
-                f'orgID: {_flux_string(org_id)}, '
-                f'tagColumns: ["domain", "entity_id"])'
+                f'orgID: {_flux_string(org_id)})'
+                # Flux to() infers all original string tag columns by default.
+                # Restricting tagColumns to domain/entity_id loses other tags.
             )
             client.query_api().query(query, org=self.settings["organization"])
         finally:
@@ -503,14 +514,14 @@ class InfluxDBFluxBackend(HistoryBackend):
         finally:
             client.close()
     def has_ledger_records(self) -> bool:
-        """Detect a nonempty active Ledger before accepting an empty Timeline."""
+        """Detect audit rows (excluding initialization) in this instance Ledger."""
         client = self._new_client()
         try:
             query = (
                 f'from(bucket: {_flux_string(self.settings["bucket"])})\n'
-                '  |> range(start: time(v: -9223372036854775806), stop: time(v: 9223372036854775807))\n'
-                f'  |> filter(fn: (r) => r._measurement == {_flux_string(_LEDGER_MEASUREMENT)})\n'
-                '  |> limit(n: 1)'
+                + _LEDGER_RANGE
+                + f'  |> filter(fn: (r) => r._measurement == {_flux_string(self.ledger_measurement)} and r._field != "initialized")\n'
+                + '  |> limit(n: 1)'
             )
             return any(table.records for table in client.query_api().query(
                 query, org=self.settings["organization"],
@@ -518,16 +529,73 @@ class InfluxDBFluxBackend(HistoryBackend):
         finally:
             client.close()
 
+    def _ledger_initialized(self) -> bool:
+        """Read the dedicated marker, which is not an ownership/audit row."""
+        client = self._new_client()
+        try:
+            query = (
+                f'from(bucket: {_flux_string(self.settings["bucket"])})\n'
+                + _LEDGER_RANGE
+                + f'  |> filter(fn: (r) => r._measurement == {_flux_string(self.ledger_measurement)} and r._field == "initialized")\n'
+                + '  |> limit(n: 2)'
+            )
+            markers = [record for table in client.query_api().query(
+                query, org=self.settings["organization"],
+            ) for record in table.records]
+            if not markers:
+                return False
+            if (len(markers) != 1 or markers[0].values.get("kind") != "initialized"
+                    or type(markers[0].get_value()) is not int or markers[0].get_value() != 1):
+                raise ValueError("Invalid instance Ledger initialization marker")
+            return True
+        finally:
+            client.close()
+
+    def initialize_ledger(self, fresh: bool) -> bool:
+        """Initialize only empty local metadata; do not repair mismatches."""
+        initialized = self._ledger_initialized()
+        if fresh and self.has_ledger_records():
+            raise ValueError("Incomplete EHM clean start: instance Ledger contains audit rows")
+        if initialized:
+            return False
+        if not fresh:
+            raise ValueError("Instance Ledger marker missing; restore matching EHM metadata")
+        point = (
+            Point(self.ledger_measurement)
+            .tag("kind", "initialized")
+            .field("initialized", 1)
+            .time(datetime.now(UTC))
+        )
+        client = self._new_client()
+        try:
+            client.write_api(write_options=SYNCHRONOUS).write(
+                bucket=self.settings["bucket"], org=self.settings["organization"], record=point,
+            )
+        finally:
+            client.close()
+        if not self._ledger_initialized():
+            raise RuntimeError("Instance Ledger initialization could not be verified")
+        return True
+
     def list_ledger_entries(self, registry_entry_id: str) -> list[LedgerEntry]:
-        """Read migration ledger records for one stable registry identity."""
+        """Read migration Ledger records for one stable Registry identity."""
+        return self._list_ledger_entries("registry_entry_id", registry_entry_id)
+
+    def list_ledger_entries_by_physical(self, entity_id: str) -> list[LedgerEntry]:
+        """Read matching physical-alias audit rows across Registry identities."""
+        return self._list_ledger_entries("physical_entity_id", entity_id)
+
+    def _list_ledger_entries(self, tag: str, value: str) -> list[LedgerEntry]:
+        if tag not in {"registry_entry_id", "physical_entity_id"}:
+            raise ValueError("Unsupported Ledger lookup tag")
         client = self._new_client()
         try:
             query = (
                 f'from(bucket: {_flux_string(self.settings["bucket"])})\n'
                 f'  |> range(start: time(v: {_flux_string(_EPOCH)}))\n'
                 f'  |> filter(fn: (r) => '
-                f'r._measurement == {_flux_string(_LEDGER_MEASUREMENT)} and '
-                f'r.registry_entry_id == {_flux_string(registry_entry_id)} and '
+                f'r._measurement == {_flux_string(self.ledger_measurement)} and '
+                f'r.{tag} == {_flux_string(value)} and '
                 'r._field == "record_count")\n'
                 '  |> sort(columns: ["_time"])'
             )
@@ -572,7 +640,7 @@ class InfluxDBFluxBackend(HistoryBackend):
                 return
 
             point = (
-                Point(_LEDGER_MEASUREMENT)
+                Point(self.ledger_measurement)
                 .tag("registry_entry_id", entry["registry_entry_id"])
                 .tag("record_id", entry["record_id"])
                 .tag("kind", entry["kind"])

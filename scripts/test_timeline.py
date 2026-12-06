@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
+import hashlib
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal, NotRequired, TypedDict
@@ -13,7 +14,7 @@ from uuid import uuid4
 
 def run_tests(component):
     scope = {
-        "asyncio": asyncio, "json": json, "uuid4": uuid4, "Any": Any, "datetime": datetime,
+        "asyncio": asyncio, "json": json, "hashlib": hashlib, "uuid4": uuid4, "Any": Any, "datetime": datetime,
         "Literal": Literal, "NotRequired": NotRequired, "TypedDict": TypedDict,
         "HomeAssistant": object, "TIMELINE_STORAGE_VERSION": 1, "UTC": UTC, "timedelta": timedelta,
         "TIMELINE_STORAGE_KEY": "isolated.timeline",
@@ -48,7 +49,7 @@ def run_tests(component):
     # without any database or Home Assistant runtime.
     execute(component / "migrator" / "ledger.py", lambda n:
             (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_TRACKED_KINDS" for t in n.targets))
-            or (isinstance(n, ast.FunctionDef) and n.name == "latest_segment_states"))
+            or (isinstance(n, ast.FunctionDef) and n.name in {"latest_segment_states", "physical_ledger_scopes"}))
     execute(component / "worker.py", lambda n:
             isinstance(n, ast.ClassDef) and n.name == "WriteVerificationError"
             or isinstance(n, ast.AsyncFunctionDef) and n.name == "_async_build_write_plan")
@@ -67,6 +68,7 @@ def run_tests(component):
         journal._lock = asyncio.Lock()
         journal._entries = []
         journal._deletion_requests = []
+        journal._gap_checks = {}
         store = scope["_DiagnosticTimelineStore"]()
         journal._store = store
         await store.async_save({"schema": "timeline-processing-v1", "entries": []})
@@ -77,8 +79,22 @@ def run_tests(component):
         else:
             raise AssertionError("Legacy Journal accepted")
         await store.async_save({"schema": scope["JOURNAL_SCHEMA"], "entries": [],
-                                "deletion_requests": []})
+                                "deletion_requests": [], "gap_checks": {}})
         await journal.async_load()
+        t0, t1, t2, t3 = ("2026-01-01T00:00:00+00:00", "2026-01-01T01:00:00+00:00",
+                          "2026-01-01T02:00:00+00:00", "2026-01-01T03:00:00+00:00")
+        candidates = [{"entity_id": alias, "start": t1, "stop": t2} for alias in ("counter.a", "counter.b")]
+        checks = scope["monitoring_gap_checks"]("owner", candidates, [(t0, t1), (t2, t3)])
+        assert len(checks) == 2 and checks[0]["gap_id"] == checks[1]["gap_id"]
+        assert checks[0]["scope_id"] != checks[1]["scope_id"]
+        assert checks == scope["monitoring_gap_checks"]("owner", candidates, [(t0, t1), (t2, t3)])
+        assert all(check["status"] == "unchecked" and check["scope"]["record_count"] is None for check in checks)
+        journal._gap_checks = {check["scope_id"]: check for check in checks}
+        await journal._async_save_locked()
+        journal._gap_checks = {}
+        await journal.async_load()
+        assert list(journal.gap_checks()) == checks and journal.has_processing_state()
+        journal._gap_checks = {}
         timeline = SimpleNamespace(
             latest_rename_revision=lambda registry: registry,
             rename_grouped=lambda: {},
@@ -93,13 +109,23 @@ def run_tests(component):
             row = {"registry_entry_id": operation, "timeline_event_id": operation,
                    "rename_timestamp": "2026-01-01T01:00:00+00:00", "status": status,
                    "source_records": source, "unknown_target_records": target,
-                   "merge_allowed": True, "custom_target_entity_id": "counter.archive"}
+                   "new_entity_id": "counter.new",
+                   "merge_allowed": True, "custom_target_entity_id": "counter.archive",
+                   "analysis_windows": [{"start": t1, "stop": t2,
+                                         "unknown_target_records": target, "target_units": ["V", "mV"]}]}
             journal._entries = [row]
             claimed = await getattr(journal, f"async_claim_{claim}_for_write")(timeline)
             assert claimed["status"] == "migrating" and claimed["write_operation"] == operation
             assert claimed["write_attempts"] == 1 and claimed["write_expected_records"] == source
             if operation in {"delete", "custom_target"}:
                 assert claimed["write_expected_target_records"] == target
+            if operation == "merge":
+                adoption = claimed["merge_adoption_plan"][0]
+                assert adoption["source_registry_entry_id"] is None
+                assert adoption["target_registry_entry_id"] == operation
+                assert adoption["source_entity_id"] == adoption["target_entity_id"] == "counter.new"
+                assert adoption["units"] == ["V", "mV"] and adoption["record_count"] == 2
+                assert adoption["operation_id"] == operation
             assert await getattr(journal, f"async_claim_{claim}_for_write")(timeline) is None
             # A normal restart must restore the operation, not discard its approval.
             timeline.rename_grouped = lambda: {operation: ({"id": operation},)}
@@ -139,5 +165,31 @@ def run_tests(component):
         assert scope["latest_segment_states"]([marker, segment]) == {
             (known["start"], known["stop"]): segment,
         }
+
+        def evidence(owner, start, stop, alias, created, kind="observed"):
+            return {"registry_entry_id": owner, "start": start, "stop": stop,
+                    "physical_entity_id": alias, "created_at": created, "kind": kind,
+                    "record_count": 5}
+
+        alias = "counter.reused"
+        a = evidence("a", t0, t1, alias, t1)
+        b = evidence("b", t1, t2, alias, t2)
+        c = evidence("c", t2, t3, alias, t2)
+        moved = evidence("c", t2, t3, "counter.moved", t3, "ready")
+        removed = evidence("d", t2, t3, alias, t3, "deleted_removed")
+        histories = {"a": [a], "b": [b], "c": [c, moved], "d": [removed]}
+        backend = SimpleNamespace(
+            list_ledger_entries_by_physical=lambda _: [a, b, c, removed],
+            list_ledger_entries=lambda owner: histories[owner],
+        )
+        lookup = scope["physical_ledger_scopes"]
+        found = lookup(backend, alias, "a")
+        assert [(item["classification"], item["owner_registry_entry_id"]) for item in found] == [
+            ("known", "a"), ("foreign", "b")]
+        assert all(item["record_count"] is None for item in found)
+        histories["b"] = [evidence("b", t0, t2, alias, t2)]
+        found = lookup(backend, alias, "a")
+        assert all(item["classification"] == "unknown" and item["owner_registry_entry_id"] is None
+                   for item in found)
 
     asyncio.run(run())

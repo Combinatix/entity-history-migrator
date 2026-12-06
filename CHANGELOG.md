@@ -2,6 +2,14 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.3 — 2026-12-06 — Ownership Infrastructure
+
+- Name the active Ledger `_ehm_ledger_{ha_instance_id}` using HA's native instance ID. Initialize and verify a dedicated marker before recording lifecycle facts. Refuse missing expected marker with existing local metadata or audit rows with empty local Timeline. No new UUID, old Ledger conversion, automatic deletion or mismatch Repair; explicit manual development cutover is required.
+- Introduce entity/time-scoped Known/Unknown/Foreign candidate representation, physical alias Ledger lookup across Registry identities, and conservative effective-location/competing-claim handling. New conflict classification is not enabled.
+- Persist relevant unchecked monitoring-gap scopes with stable gap and scope IDs, per-window units and Merge adoption planning evidence in Journal schema v3. No gap database queries, checked transition, ownership transfer or new Repairs yet.
+- Remove the explicit two-tag restriction from Flux COPY to use default tag inference. Add isolated tests and an opt-in disposable-bucket content-preservation regression script. Live InfluxDB verification remains pending; production Worker verification stays count-based. No measurement-specific write scopes or numerical unit conversion.
+- Existing Orphanic Ignore List, migration policy, deletion decision storage identity and independent scan are retained. The next ownership and Repairs builds remain separate.
+
 ## 0.9.2 — 2026-12-06 — Clean-start metadata infrastructure
 
 - Remove temporary Archive Ledger Action following the owner's manual archive and reset. Reject old Timeline fields and Journal schema; verify the active Ledger is empty and no stale monitoring or Journal data exists before a fresh Timeline start. Remove stale Migrator issues only after fresh-start checks. Preserve the existing config entry, Orphanic Ignore List and history.

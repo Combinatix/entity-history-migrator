@@ -112,6 +112,7 @@ def run_tests(component: Path):
             close=lambda: None,
         )
         backend = SimpleNamespace(list_ledger_entries=lambda _: [],
+                                  ledger_measurement="_ehm_ledger_test",
                                   settings={"bucket": "test", "organization": "test"},
                                   _new_client=lambda: client)
         async with operation(hass, trace, "source=ledger_test", verbose=True):

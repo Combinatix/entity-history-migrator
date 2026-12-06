@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.2 (clean-start infrastructure test build, not released)  
+**Current source:** 0.9.3 (ownership infrastructure test build, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-06
 
@@ -9,7 +9,7 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | Baseline accepted; end-to-end safety tests pending |
-| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.2 selected runtime regressions passed; 0.9.3 planned |
+| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.2 selected runtime regressions passed; 0.9.3 runtime pending |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -31,11 +31,19 @@ Agreed development-only clean start: archive the existing database Ledger using 
 
 The transition build archived the active Ledger; the owner confirmed the three old stores were removed and the Ignore List retained. 0.9.2 removes the temporary Action, obsolete Timeline/Journal conversion, legacy Ledger bootstrap/replay and missing-plan fallback. It consolidates write claims, requires observed monitoring coverage, rejects old metadata, checks the active Ledger before accepting a fresh Timeline and cleans only stale Migrator issues. Existing active migration behavior remains otherwise unchanged. Selected runtime regressions passed: clean start, 15/15 diagnostics, reloads, repeated Rename, Delete/Keep/Restore, post-Restore Rename and Orphanic Scan/Ignore. See [TESTS](TESTS.md#092--runtime-regression-evidence-2026-12-06) for exact evidence and remaining gaps. Full safety acceptance is still pending.
 
-Still required before activating the 0.9.3 policy: shared Known/Unknown/Foreign structures based on entity identity and time intervals, per-gap processing status, operation and Merge metadata, ownership transfer/termination/archive representation, domain/unit eligibility and verification of existing entity/time-scoped backend operations. Compatible units belong to one history scope; no measurement-scoped migration or Ledger partitioning (see Developer Guide). Further consolidation of Worker COPY/DELETE processors and Ledger query reduction are deferred until those scope contracts are settled. Do not interpret 0.9.2 as completion of the full ownership revision.
+### 0.9.3 — Ownership Infrastructure (test build)
 
-### 0.9.3 — Ownership & Conflict Resolution (planned)
+Owner-approved build (2026-12-06). Add entity/time Known/Unknown/Foreign scope structures, cross-identity physical Ledger lookup, durable unchecked gap candidates, and Merge operation planning metadata. Use the existing HA instance ID in the Ledger measurement name `_ehm_ledger_{ha_instance_id}`; initialize it at Setup. No additional UUID or per-operation database identity fields. Keep the existing deletion-request and Orphanic storage identity checks. No automated old Ledger conversion or deletion; manual clean start of active EHM metadata is approved for this development cutover. Missing expected marker with existing local metadata fails setup; full Ledger Identity Mismatch handling is deferred.
 
-Activate ownership analysis on lifecycle changes, gap processing, pre-baseline Rename decisions, Entity ID reuse detection, Merge/Rename/Archive/Delete resolution and re-analysis before migration. Remove Migrator Ignore. Aggregate Migrator Repairs while preserving individual scopes and decisions. Retain independent Orphanic scanning and the existing global gate; register successfully archived aliases through the existing Orphanic Ignore List. Verify actual database behavior in an isolated bucket. No build authorized yet.
+Compatible units belong to one history scope; no measurement-scoped migration or Ledger partitioning. Preserve all original measurements and use Flux's default tag inference rather than a restricted tag list. A separate disposable-bucket COPY/DELETE test is provided; real database verification and runtime acceptance are pending. New conflict rules, gap evaluation, ownership transfer, and aggregated Repairs are not activated.
+
+### 0.9.4 — Ownership & Conflict Resolution (planned)
+
+Activate ownership analysis on Create, Rename and Restore, including zero-source and non-overlapping history. Evaluate relevant monitoring gaps, offer pre-baseline Rename decisions, detect Entity ID reuse, implement Merge/Rename/Archive/Delete resolutions and ownership transfers, and re-analyze before migration. Remove Migrator Ignore. Verify actual database behavior in an isolated bucket. Review Ledger Identity Mismatch handling and remaining recovery/safety design before activation. Exact build scope requires approval.
+
+### 0.9.5 — Aggregated Migrator Repairs (provisional next build)
+
+Aggregate by problem type while preserving individual scopes and decisions. Retain independent Orphanic scanning and the existing global gate; register successfully archived aliases through the existing Orphanic Ignore List as part of the archive implementation. Final 0.9.x regression testing. The split after 0.9.3 is provisional; exact build scope requires approval.
 
 Technical requirements and open implementation decisions: [Developer Guide](docs/DEVELOPER_GUIDE.md#planned-architecture-changes).
 

@@ -1,6 +1,6 @@
 # Entity History Migrator — Developer Guide
 
-**Implemented:** 0.9.2 · **Updated:** 2026-12-06
+**Implemented:** 0.9.3 · **Updated:** 2026-12-06
 
 Technical reference for the current source, component boundaries and history operations. Planned behavior is confined to the final design section and is not implemented. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
 
@@ -65,7 +65,7 @@ entity_history_migrator/
 └── brand/
 ```
 
-Package marker files are omitted where they contain no component logic. Worker is at integration root but executes Migrator work only in 0.9.2; Orphanic Scanner is independent.
+Package marker files are omitted where they contain no component logic. Worker is at integration root but executes Migrator work only in 0.9.3; Orphanic Scanner is independent.
 
 ## Integration and shared infrastructure
 
@@ -177,16 +177,18 @@ Persistent requests, analysis, decisions, write plans and processing state for r
 | `retry` | Awaiting another analysis attempt |
 | `failed` | Processing failed |
 
-Journal supports restart recovery; failed writes are not automatically retried. Separate deletion requests (`queued`, `review`, `failed`) are keyed by storage identity and event ID. Rename revisions are not yet bound to storage identity (FUT-003 in TESTS).
+Journal supports restart recovery; failed writes are not automatically retried. Separate deletion requests (`queued`, `review`, `failed`) are keyed by storage identity and event ID. Setup verifies the expected instance Ledger before admitting any work; no separate UUID is persisted in Journal. This is not a unique bucket-generation binding: two buckets with the same HA instance Ledger cannot be distinguished by its name. Full mismatch handling and interrupted-write recovery remain open (FUT-003 in TESTS).
 
-Journal reconciliation indexes entries by Registry ID in RAM. Startup deletion checks load completion evidence once per identity; skip reconstruction only with a recorded deleted marker, completed Keep/Delete and no outstanding request. Missing or incomplete evidence retains recovery; read failures do not establish completion. Journal schema is `timeline-processing-v2`; older schema is rejected. Four write-claim entry points reuse a common implementation. Unknown candidate intervals remain in `unknown_intervals`. Unknown candidate windows are not approval or write windows.
+Journal reconciliation indexes entries by Registry ID in RAM. Startup deletion checks load completion evidence once per identity; skip reconstruction only with a recorded deleted marker, completed Keep/Delete and no outstanding request. Missing or incomplete evidence retains recovery; read failures do not establish completion. Journal schema is `timeline-processing-v3`; older schemas are rejected. Four write-claim entry points reuse a common implementation. Analysis retains per-window unit information for eligibility and stores Unknown candidates in `unknown_intervals`. Relevant monitoring gaps are recorded in the same Journal as `gap_checks`, keyed by a stable scope ID derived from gap bounds, requesting Registry identity, alias and interval. A gap ID identifies the complete closed monitoring gap, independent of the candidate alias. All checks remain `unchecked` in 0.9.3; evaluation and the durable `checked` transition are deferred. Unknown candidate windows are not approval or write windows. For existing Merge jobs, `merge_adoption_plan` records the reviewed unknown target scopes, operation/revision ID, request time, target Registry ID, aliases, units and counts; the previous owner remains unknown. This is planned operation evidence, not an implemented transfer or a guarantee of reversibility.
 
 ### Ledger
 
 **Location:** `migrator/ledger.py`  
-**Storage:** InfluxDB, measurement `_entity_history_migrator_meta`
+**Storage:** InfluxDB, measurement `_ehm_ledger_{ha_instance_id}`
 
-Append-only database metadata for a registry identity's history segments: logical alias, physical alias, time range, record count and operation state. Lookup is per Registry Entry ID; cross-identity ownership is not yet resolved.
+Append-only database metadata for a registry identity's history segments: logical alias, physical alias, time range, record count and operation state. Lookup supports Registry Entry ID and physical Entity ID within this instance's Ledger. `physical_ledger_scopes()` resolves candidate owners' full histories before considering their latest tracked states; moved-away, removed and non-tracked audit segments are not treated as active. Overlapping positive claims from different owners are Unknown. Results are read-only scope candidates with unverified live counts; this lookup is not yet called by active conflict analysis or allowed to authorize writes.
+
+The measurement name uses HA's native instance ID from `homeassistant.helpers.instance_id.async_get(hass)`. Setup initializes an integer `initialized=1` marker (tag `kind=initialized`) before recording Baselines or starting the Worker. It is not a history segment and is excluded from audit queries and entity history scans. Reload verifies the marker without adding another. An empty local Timeline cannot adopt an instance Ledger with audit rows. Missing expected marker with existing local metadata, malformed marker or failed initialization prevents setup; no automatic recovery, deletion or mismatch Repair. Other instance Ledgers and old fixed-name Ledgers are ignored. Namespacing does not isolate actual entity history shared by multiple HA instances.
 
 Example of the current view of segments:
 
@@ -200,7 +202,7 @@ Migrated segments retain their original logical alias; their current physical al
 
 ### Ownership and entity identity
 
-`migrator/ownership.py` derives alias intervals from lifecycle events and monitoring coverage. It is computational logic, not a store or task. Cross-identity evaluation is planned for 0.9.x.
+`migrator/ownership.py` derives alias intervals from lifecycle events and monitoring coverage. It is computational logic, not a store or task. The common `HistoryScope` describes Known, Unknown and Foreign candidates by full Entity ID, half-open time interval, owner where known, count where verified, and units for compatibility. Live cross-identity evaluation is still planned.
 
 `registry_entry_id` identifies an entity; Entity ID is a time-dependent alias. Rename changes the alias, not the identity.
 
@@ -228,7 +230,7 @@ Intervals are half-open `[start, stop)`; observed Delete–Restore gaps are unow
 
 ### Automatic migration
 
-Worker derives Known closed intervals for the current identity and resolves physical locations through Ledger. It skips removed segments and treats segments already stored under the target alias as trusted. Unknown candidates are logged as `UNKNOWN WINDOW action=deferred` and stored in Journal; no Unknown record queries or new Conflict Repair are enabled in 0.9.2. Persisted write windows must match a derived Known interval and may not expand their approved scope. Missing write plans are rejected rather than reconstructed.
+Worker derives Known closed intervals for the current identity and resolves physical locations through Ledger. It skips removed segments and treats segments already stored under the target alias as trusted. Unknown candidates are logged as `UNKNOWN WINDOW action=deferred` and stored in Journal; no Unknown record queries or new Conflict Repair are enabled in 0.9.3. Persisted write windows must match a derived Known interval and may not expand their approved scope. Missing write plans are rejected rather than reconstructed.
 
 | Analysis result | Decision |
 |---|---|
@@ -238,7 +240,7 @@ Worker derives Known closed intervals for the current identity and resolves phys
 
 Ready copies each planned source interval, checks source/target field-record counts, deletes the source, checks remaining counts and records the new physical location. Recovery may recognize an already completed copy/delete by counts. Counts do not establish value, field or tag equality, absence of point collisions, or protection against external writers.
 
-The Flux COPY changes `domain` and `entity_id`, preserves timestamps and specifies `tagColumns: ["domain", "entity_id"]`. Preservation of other source tags requires verification; see [Issue #5](https://github.com/Combinatix/entity-history-migrator/issues/5). DELETE selects physical ID and time range.
+The Flux COPY changes `domain` and `entity_id` and leaves timestamps and measurements unchanged. Since 0.9.3 it uses [Flux default tag inference](https://docs.influxdata.com/flux/v0/stdlib/influxdata/influxdb/to/) rather than explicitly limiting tags to those two columns. This is a source-level correction, not proof of actual preservation. The separate `scripts/test_influxdb_copy.py` checks full field-record content, nanosecond timestamps, tag sets, multiple measurements, duplicate-series separation, idempotent COPY and bounded DELETE in an explicitly confirmed empty disposable bucket. It is not run by setup or CI. Actual database execution remains pending ([Issue #5](https://github.com/Combinatix/entity-history-migrator/issues/5)); existing Worker verification is still count-based. DELETE selects physical ID and time range.
 
 ### Migrator Repairs and conflicts
 
@@ -382,6 +384,16 @@ Historical transition Action `entity_history_migrator.archive_ledger` (implement
 3. Start 0.9.2 with empty ownership metadata and the verified empty active Ledger. Record new Baseline observations; all prior history is pre-baseline, not automatically Known. No bulk inventory or migration of old records on setup. Preserve archived Ledger measurement(s) and historical data. Verify Ignore List and fresh baseline/session/Journal state.
 4. Unknown old schemas, mixed generations or incomplete reset must fail safely rather than silently rebuild ownership or delete data. Normal restart/crash recovery within the new model remains required. A future full install and public upgrade policy must be tested separately.
 
+#### 0.9.3 — Instance Ledger cutover
+
+The owner approved a further manual pre-release reset on 2026-12-06 to use the HA instance ID as the Ledger measurement suffix. No conversion/import or automatic removal of the fixed-name 0.9.2 Ledger.
+
+1. Disable EHM while idle. Back up the current active Ledger and matching Timeline, Journal and Monitoring stores if retaining the 0.9.2 test evidence.
+2. With EHM stopped, move/remove only `entity_history_migrator.timeline`, `entity_history_migrator.journal` and `entity_history_migrator.monitoring` from active HA storage. Keep `entity_history_migrator.orphanic`, the HA config entry and `core.uuid`. Leave all entity history and archived Ledger measurements untouched.
+3. The old active measurement `_entity_history_migrator_meta` is ignored by 0.9.3; manual removal by the owner is optional for the new build to operate. Do not remove any other measurements or a Ledger belonging to another HA instance.
+4. Replace the integration files, restart HA Core, then enable EHM. Setup creates and verifies the new marker, records new Baselines and opens a monitoring session. Verify `LEDGER INITIALIZED` on first setup and `LEDGER VERIFIED` after reload, without a duplicate marker. Earlier entity history becomes pre-baseline; no automatic claims/import.
+5. The missing-marker setup guard is only a fail-closed check, not a complete Identity Mismatch workflow. If another bucket contains a matching marker from this HA instance, or the HA instance ID/database has been cloned, it may not be distinguishable. Use a single logical HA installation per Ledger. The marker is subject to bucket retention; an expired marker must not silently authorize a new Ledger with existing local facts. Detailed mismatch resolution is deferred.
+
 #### Source review — clean-start cleanup
 
 Review of 0.9.1 source at [1e7e304](https://github.com/Combinatix/entity-history-migrator/commit/1e7e304410a98fd765a54b334ea35eaea0a2d016). 0.9.2 implements the Timeline, Ownership, Journal, legacy Ledger, missing-plan Worker and obsolete per-event Repair cleanup below. Current-format pending-decision support, existing retained backend/Orphanic configuration compatibility and `current_alias_start()` remain. Broader backend scoping, Worker COPY/DELETE refactoring and Ledger query reduction remain pending.
@@ -398,7 +410,7 @@ Review of 0.9.1 source at [1e7e304](https://github.com/Combinatix/entity-history
 
 Do not globally remove epoch constants: full-history inventory and explicit pre-baseline queries still need a history lower bound, but it is never evidence of ownership. `current_alias_start()` has diagnostic coverage; remove it only together with an intentional test revision if genuinely unused. Keep `old_entity_id` where supplied by HA Registry event payloads; do not confuse it with duplicate persisted Timeline keys. Review Journal's self-contained approval snapshots separately from Timeline redundancy. Issue #4 terminology is still deferred unless specifically approved.
 
-Use explicit new-format schema validation, not silent fallback, after the deliberate reset. Source line reduction is a goal, not a quota. Reassess the exact diff, tests and API contracts before the build. Do not activate new conflict rules or remove Migrator Ignore until 0.9.3 unless scope is separately approved.
+Use explicit new-format schema validation, not silent fallback, after the deliberate reset. Source line reduction is a goal, not a quota. Reassess the exact diff, tests and API contracts before the build. Do not activate new conflict rules or remove Migrator Ignore in the infrastructure build; see the revised build sequence.
 
 ### 0.9.x — Ownership conflict rule
 
@@ -418,7 +430,7 @@ Check all relevant existing history under the target Entity ID on Create, Rename
 Use a shared Unknown history analysis mechanism, not independent processing engines.
 
 - Give each monitoring gap a stable ID and durable Journal processing status (initially `unchecked`). On startup, analyze gaps relevant to detected lifecycle changes, including known source and target alias candidates. Do not inventory every registered alias on every restart. An unchanged alias may require ownership assessment when a subsequent lifecycle change makes the gap relevant.
-- Query actual records; no records means no gap Repair. Group findings by full Entity ID (including domain) and relevant interval; retain unit/measurement information for compatibility assessment, not separate ownership or write scopes. Mark a gap `checked` only after successful analysis and durable recording of the evaluated results; DB failure leaves it unchecked. Checked status is not proof of ownership and must not suppress a later relevant unevaluated scope. Exact status/scope representation remains a design review item.
+- Query actual records; no records means no gap Repair. Group findings by full Entity ID (including domain) and relevant interval; retain unit/measurement information for compatibility assessment, not separate ownership or write scopes. Mark a gap `checked` only after successful analysis and durable recording of the evaluated results; DB failure leaves it unchecked. Checked status is not proof of ownership and must not suppress a later relevant unevaluated scope. 0.9.3 persists stable per-gap and per-scope IDs with unchecked status. Actual evaluated results and the checked transition remain to be designed and enabled.
 - Leave intermediate aliases not known to Migrator to Orphanic when absent from Registry and State Machine. Reuse of an intermediate alias during downtime may be invisible.
 - No separate pre-baseline scan on installation. Existing registered entities retain their earlier history untouched; Orphanic discovers unregistered physical aliases subject to its normal definition.
 - At Rename, if earlier pre-baseline history under the source exists, offer an explicit choice: Migrate all history (recommended), or Migrate known history only. Recommendation applies only when units/domains are compatible and no other ownership conflict prevents it. Declining the additional migration leaves that history intact for Orphanic when eligible; it does not transfer ownership or ignore a blocking target conflict.
@@ -437,7 +449,7 @@ Keep the separate database-only Ledger. No per-sample identity metadata or secon
 
 ### 0.9.x — Serialization of database operations
 
-Retain the shared `history_lock` described in [Synchronization and shared helpers](#synchronization-and-shared-helpers); no sole-writer refactor or new metadata queue. Keep Orphanic scans independent. Design durable lifecycle jobs, storage identity binding, revision checks, revalidation and recovery for the new model.
+Retain the shared `history_lock` described in [Synchronization and shared helpers](#synchronization-and-shared-helpers); no sole-writer refactor or new metadata queue. Keep Orphanic scans independent. Design durable lifecycle jobs, revision checks, revalidation and recovery for the new model. The agreed instance Ledger name is the initial identity mechanism; detailed mismatch handling remains deferred rather than adding per-operation UUIDs.
 
 Retain Worker priority for approved conflict resolutions before automatic migrations. Remove the blocking history, verify the result, update durable evidence and re-analyze before admitting the dependent migration. A job becomes Ready only when no blocking conflict remains. Reuse existing Worker processing rather than build a general dependency graph. Failed or unresolved conflicts remain visible and block the affected migration. The existing Migrator gate continues to protect Orphanic scans.
 
@@ -465,7 +477,7 @@ EHM cannot prevent HA's InfluxDB integration from writing new samples under a re
 
 ### 0.9.x — Build sequence
 
-0.9.2 is the initial clean-start infrastructure build; selected runtime regressions passed (see [TESTS](../TESTS.md#092--runtime-regression-evidence-2026-12-06)). Remaining shared scope/operation metadata infrastructure and full database safety verification are pending. 0.9.3 is planned to activate ownership analysis, gap handling, conflict resolutions and aggregate Repairs after backend and recovery review. See [ROADMAP](../ROADMAP.md).
+0.9.2 passed selected runtime regressions (see [TESTS](../TESTS.md#092--runtime-regression-evidence-2026-12-06)). 0.9.3 implements instance Ledger naming/initialization and the initial shared ownership, gap and operation metadata infrastructure; live database verification is pending. Activation of ownership and conflict policy is planned for 0.9.4; aggregated Repairs are provisionally separated into 0.9.5. See [ROADMAP](../ROADMAP.md).
 
 ### 0.9.x — Aggregated Migrator Repairs
 
@@ -473,7 +485,7 @@ EHM cannot prevent HA's InfluxDB integration from writing new samples under a re
 
 Proposed UI: separate Entity Deletion and History Conflicts issues with pending counts. Reuse native group navigation, Select All and explicit subsets; consider device grouping only with reliable evidence. Offer Keep/Delete for selected deletion entries; bulk conflict actions only for independently eligible entries. Use the agreed conflict actions above; detailed grouping, action eligibility and archive mapping still require UI design review.
 
-Aggregate presentation only. Preserve per-identity/event/revision decisions, storage identity, approved scope, durable processing and individual outcomes. Revalidate each entry before approval and execution; new or changed entries cannot inherit approval. Preserve restoration, global scan gate, unresolved and failed items. Close only when none remain. Upgrade from the new 0.9.2 format to aggregated Repairs must reconcile existing per-entity decisions without losing work or duplicating approvals; the explicit pre-0.9.2 clean start is a separate maintenance operation. Detailed UI and job admission require approval.
+Aggregate presentation only. Preserve per-identity/event/revision decisions, storage identity, approved scope, durable processing and individual outcomes. Revalidate each entry before approval and execution; new or changed entries cannot inherit approval. Preserve restoration, global scan gate, unresolved and failed items. Close only when none remain. Upgrade from the 0.9.3 format to aggregated Repairs must reconcile existing per-entity decisions without losing work or duplicating approvals; the explicit pre-0.9.2 clean start is a separate maintenance operation. Detailed UI and job admission require approval.
 
 ### 0.10.x — Orphanic deletion
 

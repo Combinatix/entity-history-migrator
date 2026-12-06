@@ -12,6 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.instance_id import async_get as async_get_instance_id
 
 from .backends import create_backend
 from .backends.influxdb_flux import CONF_INFLUXDB_ENTRY_ID
@@ -87,7 +88,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     await trace.async_write("_" * 78, module="EHM")
     await trace.async_write(f"*** SETUP START *** version={VERSION}", module="EHM")
-    backend = create_backend(hass, entry)
+    backend = create_backend(hass, entry, ha_instance_id=await async_get_instance_id(hass))
     if backend is None:
         raise ConfigEntryNotReady(
             "The existing history target does not match an available linked "
@@ -107,11 +108,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     monitoring = MonitoringCoverage(hass, timeline)
     journal = ProcessingJournal(hass)
     await journal.async_load()
-    if not timeline.entries() and not timeline.monitoring_events():
-        if journal.entries() or await monitoring.has_saved_state():
-            raise ConfigEntryNotReady("Incomplete EHM clean start: Journal or Monitoring exists without Timeline")
-        if await hass.async_add_executor_job(backend.has_ledger_records):
-            raise ConfigEntryNotReady("Incomplete EHM clean start: active Ledger is not empty")
+    fresh = not timeline.entries() and not timeline.monitoring_events()
+    if fresh and (journal.has_processing_state() or await monitoring.has_saved_state()):
+        raise ConfigEntryNotReady("Incomplete EHM clean start: Journal or Monitoring exists without Timeline")
+    # Bind this backend to the HA instance before admitting any lifecycle work.
+    # A missing marker with existing local facts is a setup failure, not a reset.
+    try:
+        async with async_history_operation(hass, trace, "source=Startup action=initialize_ledger"):
+            initialized = await async_run_write(hass, backend.initialize_ledger, fresh)
+    except Exception as err:  # noqa: BLE001
+        await trace.async_write(f"LEDGER INITIALIZATION FAILED error={type(err).__name__}")
+        raise ConfigEntryNotReady("Cannot initialize or verify the instance Ledger") from err
+    await trace.async_write(f"LEDGER {'INITIALIZED' if initialized else 'VERIFIED'}")
+    if fresh:
         async_remove_stale_migrator_issues(hass)
     await journal.async_reconcile(timeline)
     recovered = await monitoring.async_recover(datetime.now(UTC).isoformat())

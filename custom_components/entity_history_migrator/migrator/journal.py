@@ -33,6 +33,7 @@ from ..const import (
     STATUS_SUPERSEDED,
 )
 from .timeline import EntityTimeline, TimelineEvent
+from .ownership import GapCheck
 
 if TYPE_CHECKING:
     from .ledger import DeletionSegment
@@ -79,6 +80,7 @@ class JournalEntry(TypedDict):
     write_expected_target_records: NotRequired[int]
     analysis_windows: NotRequired[list[dict[str, Any]]]
     unknown_intervals: NotRequired[list[dict[str, str]]]
+    merge_adoption_plan: NotRequired[list[dict[str, Any]]]
 
 
 class DeletionRequest(TypedDict):
@@ -103,6 +105,7 @@ class ProcessingJournal:
         )
         self._entries: list[JournalEntry] = []
         self._deletion_requests: list[DeletionRequest] = []
+        self._gap_checks: dict[str, GapCheck] = {}
         self._lock = asyncio.Lock()
 
     async def async_load(self) -> None:
@@ -114,10 +117,24 @@ class ProcessingJournal:
             raise ValueError("Invalid or legacy EHM Journal; clean-start metadata required")
         raw_entries = data.get("entries")
         requests = data.get("deletion_requests")
-        if not isinstance(raw_entries, list) or not isinstance(requests, list):
+        checks = data.get("gap_checks")
+        if (not isinstance(raw_entries, list) or not isinstance(requests, list)
+                or not isinstance(checks, dict)
+                or any(not isinstance(item, dict) or item.get("scope_id") != key
+                       or item.get("status") != "unchecked" for key, item in checks.items())):
             raise ValueError("Invalid EHM Journal")
         self._entries = raw_entries
         self._deletion_requests = requests
+        self._gap_checks = checks
+
+    def has_processing_state(self) -> bool:
+        """Include non-rename decisions when checking a clean start."""
+        return bool(self._entries or self._deletion_requests or self._gap_checks)
+
+    def gap_checks(self) -> tuple[GapCheck, ...]:
+        """Return detached unchecked candidates; evaluation is a later build."""
+        return tuple({**item, "scope": {**item["scope"], "units": list(item["scope"]["units"])}}
+                     for item in self._gap_checks.values())
 
     async def async_reconcile(self, timeline: EntityTimeline) -> None:
         """Reconcile processing state with the immutable timeline after startup."""
@@ -298,6 +315,22 @@ class ProcessingJournal:
             if conflict:
                 entry.setdefault("write_expected_target_records", int(entry.get("unknown_target_records", 0)))
             entry.setdefault("write_started_at", datetime.now(UTC).isoformat())
+            if operation == "merge":
+                # Record the reviewed unknown target scopes, not ownership
+                # transfers. Foreign-owner resolution is not enabled yet.
+                entry.setdefault("merge_adoption_plan", [
+                    {"operation_id": entry["timeline_event_id"],
+                     "requested_at": entry["write_started_at"],
+                     "source_registry_entry_id": None,
+                     "target_registry_entry_id": entry["registry_entry_id"],
+                     "source_entity_id": entry["new_entity_id"],
+                     "target_entity_id": entry["new_entity_id"],
+                     "start": window["start"], "stop": window["stop"],
+                     "record_count": window["unknown_target_records"],
+                     "units": list(window.get("target_units", []))}
+                    for window in entry.get("analysis_windows", [])
+                    if window["unknown_target_records"] > 0
+                ])
             entry["last_error"] = None
             entry["next_retry_at"] = None
             await self._async_save_locked()
@@ -379,6 +412,7 @@ class ProcessingJournal:
         merge_block_reason: str | None,
         windows: list[dict[str, Any]],
         unknown_intervals: list[dict[str, str]] | None = None,
+        gap_checks: list[GapCheck] | None = None,
     ) -> bool:
         """Persist analysis unless the revision became obsolete meanwhile."""
         async with self._lock:
@@ -407,6 +441,10 @@ class ProcessingJournal:
             entry["merge_allowed"] = merge_allowed
             entry["merge_block_reason"] = merge_block_reason
             entry["unknown_intervals"] = [dict(item) for item in (unknown_intervals or [])]
+            for check in gap_checks or ():
+                if check["registry_entry_id"] != entry["registry_entry_id"] or check["status"] != "unchecked":
+                    raise ValueError("Invalid unevaluated monitoring gap scope")
+                self._gap_checks.setdefault(check["scope_id"], check)
             entry["analysis_windows"] = [
                 {
                     "entity_id": str(window["entity_id"]),
@@ -417,6 +455,8 @@ class ProcessingJournal:
                     "stop": str(window["stop"]),
                     "source_records": int(window["source_records"]),
                     "unknown_target_records": int(window["unknown_target_records"]),
+                    "source_units": sorted(set(window.get("source_units", []))),
+                    "target_units": sorted(set(window.get("target_units", []))),
                     "source_measurements": int(window.get("source_measurements", 0)),
                     "unknown_target_measurements": int(
                         window.get("unknown_target_measurements", 0)
@@ -702,6 +742,7 @@ class ProcessingJournal:
             {
                 "schema": JOURNAL_SCHEMA,
                 "entries": self._entries,
+                "gap_checks": self._gap_checks,
                 "deletion_requests": (
                     self._deletion_requests if deletion_requests is None else deletion_requests
                 ),

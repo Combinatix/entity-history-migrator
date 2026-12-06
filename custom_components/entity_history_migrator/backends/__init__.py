@@ -39,13 +39,15 @@ def linked_influxdb_settings(
     return settings
 
 
-def create_backend(hass: HomeAssistant, entry: ConfigEntry) -> HistoryBackend | None:
+def create_backend(
+    hass: HomeAssistant, entry: ConfigEntry, *, ha_instance_id: str | None = None,
+) -> HistoryBackend | None:
     """Create the configured history backend."""
     backend_type = entry.data.get(CONF_BACKEND_TYPE, BACKEND_INFLUXDB)
 
     if backend_type in {BACKEND_INFLUXDB, BACKEND_INFLUXDB_FLUX}:
         settings = linked_influxdb_settings(hass, entry)
-        return InfluxDBFluxBackend(settings) if settings is not None else None
+        return InfluxDBFluxBackend(settings, ha_instance_id) if settings is not None else None
 
     return None
 

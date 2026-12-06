@@ -2,7 +2,69 @@
 
 from __future__ import annotations
 
-from typing import Any, TypedDict
+import hashlib
+from typing import Any, Literal, TypedDict
+
+
+class HistoryScope(TypedDict):
+    """Entity/time scope with ownership classification, independent of units.
+
+    Unknown and unqueried counts must never authorize a database write.
+    """
+
+    entity_id: str
+    start: str
+    stop: str
+    classification: Literal["known", "unknown", "foreign"]
+    owner_registry_entry_id: str | None
+    record_count: int | None
+    units: list[str]
+
+
+class GapCheck(TypedDict):
+    """One relevant, bounded candidate within a stable monitoring gap."""
+
+    gap_id: str
+    scope_id: str
+    registry_entry_id: str
+    gap_start: str
+    gap_stop: str
+    scope: HistoryScope
+    status: Literal["unchecked", "checked"]
+
+
+def monitoring_gap_checks(
+    registry_entry_id: str, candidates: list[UnknownInterval],
+    coverage: list[tuple[str, str | None]],
+) -> list[GapCheck]:
+    """Describe only relevant closed gaps; no DB query or ownership claim.
+
+    The gap ID is shared across identities; the check ID also includes the
+    evaluated alias, identity and exact intersection. A check of one alias
+    or partial interval never establishes coverage of another.
+    """
+    checks: dict[str, GapCheck] = {}
+    for (_, gap_start), (gap_stop, _) in zip(coverage, coverage[1:]):
+        if gap_start is None or gap_start >= gap_stop:
+            continue
+        gap_id = hashlib.sha256(f"{gap_start}|{gap_stop}".encode()).hexdigest()
+        for candidate in candidates:
+            start = max(gap_start, candidate["start"])
+            stop = min(gap_stop, candidate["stop"])
+            if start >= stop:
+                continue
+            entity_id = candidate["entity_id"]
+            scope_id = hashlib.sha256(
+                f"{gap_id}|{registry_entry_id}|{entity_id}|{start}|{stop}".encode()
+            ).hexdigest()
+            checks[scope_id] = {
+                "gap_id": gap_id, "scope_id": scope_id, "registry_entry_id": registry_entry_id,
+                "gap_start": gap_start, "gap_stop": gap_stop, "status": "unchecked",
+                "scope": {"entity_id": entity_id, "start": start, "stop": stop,
+                          "classification": "unknown", "owner_registry_entry_id": None,
+                          "record_count": None, "units": []},
+            }
+    return list(checks.values())
 
 class OwnershipInterval(TypedDict):
     """One half-open interval owned by one entity ID."""

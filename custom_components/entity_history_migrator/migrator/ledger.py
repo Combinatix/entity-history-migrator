@@ -7,7 +7,7 @@ import hashlib
 from typing import TYPE_CHECKING, Iterable, TypedDict
 
 from ..backends.base import HistoryBackend, LedgerEntry
-from .ownership import OwnershipTimelineError, closed_ownership_intervals
+from .ownership import HistoryScope, OwnershipTimelineError, closed_ownership_intervals
 
 if TYPE_CHECKING:
     from .journal import JournalEntry
@@ -133,6 +133,40 @@ def latest_segment_states(entries: Iterable[LedgerEntry]) -> dict[tuple[str, str
         if previous is None or previous["kind"] != "deleted_removed":
             states[key] = entry
     return states
+
+
+def physical_ledger_scopes(
+    backend: HistoryBackend, entity_id: str, registry_entry_id: str,
+) -> list[HistoryScope]:
+    """Read effective tracked segment candidates across Registry identities.
+
+    Resolve each owner's entire audit history, not just rows matching the old
+    physical alias. Competing positive claims are conservatively Unknown.
+    Counts/units are not live-verified here; this is read-only infrastructure
+    and must not be used by itself to authorize operations.
+    """
+    owners = {row["registry_entry_id"] for row in backend.list_ledger_entries_by_physical(entity_id)}
+    candidates = [
+        row for owner in sorted(owners)
+        for row in latest_segment_states(backend.list_ledger_entries(owner)).values()
+        if row["physical_entity_id"] == entity_id and row["kind"] != "deleted_removed"
+        and row["start"] < row["stop"] and row["record_count"] > 0
+    ]
+    scopes: list[HistoryScope] = []
+    for row in candidates:
+        owner = row["registry_entry_id"]
+        ambiguous = any(
+            other["registry_entry_id"] != owner
+            and other["start"] < row["stop"] and row["start"] < other["stop"]
+            for other in candidates
+        )
+        scopes.append({
+            "entity_id": entity_id, "start": row["start"], "stop": row["stop"],
+            "classification": "unknown" if ambiguous else "known" if owner == registry_entry_id else "foreign",
+            "owner_registry_entry_id": None if ambiguous else owner,
+            "record_count": None, "units": [],
+        })
+    return scopes
 
 
 def append_segment_state(

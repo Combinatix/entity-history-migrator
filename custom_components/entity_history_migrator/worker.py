@@ -33,7 +33,10 @@ from .const import (
     WORKER_POLL_INTERVAL,
 )
 from .migrator.journal import DeletionRequest, ProcessingJournal
-from .migrator.ownership import OwnershipTimelineError, derive_ownership_intervals, derive_interval_coverage
+from .migrator.ownership import (
+    GapCheck, OwnershipInterval, OwnershipTimelineError, derive_ownership_intervals,
+    derive_interval_coverage, monitoring_gap_checks,
+)
 from .migrator.ledger import (
     DeletionPlanChanged,
     append_archive_record,
@@ -72,15 +75,6 @@ class WindowSnapshot(TypedDict):
     target_records: int
 
 
-class OwnershipInterval(TypedDict):
-    """One proven interval during which an entity_id belonged to this registry."""
-
-    entity_id: str
-    start: str
-    stop: str | None
-    baseline: bool
-
-
 class WindowCount(TypedDict):
     """Read-only counts for one historical ownership interval."""
 
@@ -103,6 +97,7 @@ class AnalysisResult(TypedDict):
     event_count: int
     windows: list[WindowCount]
     unknown_intervals: list[dict[str, str]]
+    gap_checks: list[GapCheck]
     source_records: int
     unknown_target_records: int
     source_measurements: int
@@ -1756,6 +1751,9 @@ def _run_analysis(
         "event_count": len(events),
         "windows": window_counts,
         "unknown_intervals": unknown_intervals,
+        "gap_checks": monitoring_gap_checks(
+            events[-1]["registry_entry_id"], unknown_intervals, events[-1].get("monitoring_windows", []),
+        ),
         "source_records": source_records,
         "unknown_target_records": unknown_target_records,
         "source_measurements": source_measurements,
@@ -2029,6 +2027,7 @@ async def _async_process_analysis(
         merge_block_reason=result["merge_block_reason"],
         windows=result["windows"],
         unknown_intervals=result["unknown_intervals"],
+        gap_checks=result["gap_checks"],
     )
 
     if not saved:
