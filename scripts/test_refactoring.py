@@ -173,7 +173,7 @@ async def test_imports_and_identity():
     assert flux._LEDGER_MEASUREMENT == "_entity_history_migrator_meta"
     assert repairs.ISSUE_PREFIX == "history_conflict_"
     assert repairs.DELETION_ISSUE_PREFIX == "entity_deleted_0_7_3_"
-    assert repairs.LEGACY_DELETION_ISSUE_PREFIX == "entity_deleted_"
+    assert repairs.DELETION_ISSUE_FAMILY == "entity_deleted_"
     assert manager._ISSUE_ID == "orphanic_detection"
     print("PASS  All component imports, Repair dispatch, per-flow caches, logger, entity/device and storage identities")
 

@@ -13,7 +13,6 @@ if TYPE_CHECKING:
     from .journal import JournalEntry
     from .timeline import TimelineEvent
 
-EPOCH = "1970-01-01T00:00:00.000000Z"
 _TRACKED_KINDS = {
     "baseline",
     "observed",
@@ -218,43 +217,18 @@ def ensure_deletion_ledger_entry(
             return item
 
     entity_id = str(event["entity_id"])
-    start = str(event.get("ownership_start", ""))
     stop = str(event["event_timestamp"])
-    marker_only = bool(event.get("monitoring_aware"))
-    if marker_only or event.get("boundary_estimated", False):
-        # Audit marker, not a claim to ownership of a monitoring gap.
-        start = stop
-    if not start:
-        raise ValueError("Deletion timeline event has no ownership_start")
-    if datetime.fromisoformat(start) > datetime.fromisoformat(stop):
-        raise ValueError("Deletion ownership interval starts after deletion timestamp")
-
-    physical_state = latest_segment_states(existing).get((start, stop))
-    physical_entity_id = (
-        str(physical_state["physical_entity_id"])
-        if physical_state is not None
-        else entity_id
-    )
-    logical_entity_id = (
-        str(physical_state["logical_entity_id"])
-        if physical_state is not None
-        else entity_id
-    )
-    record_count = (
-        0
-        if start == stop
-        else backend.count_records(physical_entity_id, start=start, stop=stop)
-    )
+    # All current-format deletions use a zero-length audit marker.
     entry = make_ledger_entry(
         registry_entry_id=registry_entry_id,
         timeline_event_id=event_id,
-        operation_id=f"deleted-marker:{event_id}" if marker_only else f"deleted:{event_id}",
+        operation_id=f"deleted-marker:{event_id}",
         kind="deleted",
-        logical_entity_id=logical_entity_id,
-        physical_entity_id=physical_entity_id,
-        start=start,
+        logical_entity_id=entity_id,
+        physical_entity_id=entity_id,
+        start=stop,
         stop=stop,
-        record_count=record_count,
+        record_count=0,
         created_at=stop,
     )
     backend.append_ledger_entry(entry)
@@ -339,7 +313,7 @@ def _append_deletion_intent(
             kind=kind,
             logical_entity_id=str(event["entity_id"]),
             physical_entity_id=str(event["entity_id"]),
-            start=str(event.get("ownership_start", EPOCH)),
+            start=str(event["event_timestamp"]),
             stop=str(event["event_timestamp"]),
             record_count=record_count,
         )
@@ -419,7 +393,7 @@ def _append_deletion_completion(
             kind=decision_kind,
             logical_entity_id=str(event["entity_id"]),
             physical_entity_id=str(event["entity_id"]),
-            start=str(event.get("ownership_start", EPOCH)),
+            start=str(event["event_timestamp"]),
             stop=str(event["event_timestamp"]),
             record_count=total_records,
         )
@@ -551,17 +525,6 @@ def delete_deletion_history(
     )
 
 
-def _events_through_id(
-    events: tuple[TimelineEvent, ...], timeline_event_id: str
-) -> tuple[TimelineEvent, ...]:
-    result: list[TimelineEvent] = []
-    for event in sorted(events, key=lambda item: item["event_timestamp"]):
-        result.append(event)
-        if event["id"] == timeline_event_id:
-            return tuple(result)
-    return ()
-
-
 def _logical_intervals(events: tuple[TimelineEvent, ...]) -> list[dict[str, str | bool]]:
     """Derive every closed logical ownership segment through these events."""
     if not events:
@@ -581,178 +544,44 @@ def _logical_intervals(events: tuple[TimelineEvent, ...]) -> list[dict[str, str 
     ]
 
 
-def _journal_plan(
-    entry: JournalEntry,
-    events: tuple[TimelineEvent, ...],
-) -> list[dict[str, object]]:
-    raw = entry.get("analysis_windows")
-    if isinstance(raw, list) and raw:
-        return [dict(item) for item in raw if isinstance(item, dict)]
-
-    through = _events_through_id(events, entry["timeline_event_id"])
-    intervals = _logical_intervals(through)
-    if len(intervals) != 1:
-        return []
-    interval = intervals[0]
-    return [
-        {
-            "entity_id": interval["entity_id"],
-            "logical_entity_id": interval["entity_id"],
-            "start": interval["start"],
-            "stop": interval["stop"],
-            "source_records": int(entry.get("write_expected_records", entry.get("source_records", 0))),
-            "unknown_target_records": int(entry.get("write_expected_target_records", entry.get("unknown_target_records", 0))),
-        }
-    ]
-
-
 def ensure_ledger(
     backend: HistoryBackend,
     registry_entry_id: str,
     events: tuple[TimelineEvent, ...],
     journal_entries: tuple[JournalEntry, ...],
 ) -> list[LedgerEntry]:
-    """Initialize and reconcile physical ownership states for closed intervals.
-
-    Lifecycle events now include deletion and restoration boundaries. Completed
-    writes are replayed first, then any still-untracked interval is recorded at
-    its observed physical location. This keeps the database ledger authoritative
-    for physical placement without duplicating the Entity Registry's live state.
-    """
+    """Record new observed segments; never reconstruct missing migrated history."""
     if not events:
         return []
-
     entries = backend.list_ledger_entries(registry_entry_id)
     ordered = tuple(sorted(events, key=lambda item: item["event_timestamp"]))
-    rename_events = tuple(
-        item for item in ordered if item.get("event_type", "rename") == "rename"
-    )
-
-    completed = sorted(
-        (
-            item
-            for item in journal_entries
-            if item["registry_entry_id"] == registry_entry_id
-            and item["status"] == "completed"
-        ),
-        key=lambda item: item["rename_timestamp"],
-    )
-
-    # Preserve the explicit baseline kind for legacy timelines whose first
-    # observed fact is a rename. A timeline that starts with deletion has its
-    # first closed interval recorded by the deletion ledger entry instead.
-    if (rename_events and ordered[0]["id"] == rename_events[0]["id"]
-            and not rename_events[0].get("boundary_estimated", False)):
-        first = rename_events[0]
-        baseline_start = str(first.get("ownership_start", EPOCH))
-        baseline_key = (baseline_start, first["event_timestamp"])
-
-        if (any((item["start"], item["stop"]) == baseline_key
-                for item in _logical_intervals(ordered))
-                and not any(item["kind"] == "baseline"
-                            and (item["start"], item["stop"]) == baseline_key
-                            for item in entries)):
-            baseline_count = backend.count_records(
-                str(first.get("previous_entity_id", first.get("old_entity_id", ""))),
-                start=baseline_start,
-                stop=first["event_timestamp"],
-            )
-
-            # A pre-ledger migration may already have moved the baseline away.
-            # Prefer its persisted pre-write source count when available.
-            for item in completed:
-                for window in _journal_plan(item, ordered):
-                    if (
-                        str(window.get("start")) == baseline_start
-                        and str(window.get("stop")) == first["event_timestamp"]
-                    ):
-                        baseline_count = int(
-                            window.get("source_records", baseline_count)
-                        )
-                        break
-
-            append_segment_state(
-                backend,
-                registry_entry_id=registry_entry_id,
-                timeline_event_id=first["id"],
-                operation_id=f"baseline:{first['id']}",
-                kind="baseline",
-                logical_entity_id=str(
-                    first.get("previous_entity_id", first.get("old_entity_id", ""))
-                ),
-                physical_entity_id=str(
-                    first.get("previous_entity_id", first.get("old_entity_id", ""))
-                ),
-                start=baseline_start,
-                stop=first["event_timestamp"],
-                record_count=baseline_count,
-                created_at=first["event_timestamp"],
-            )
-            entries = backend.list_ledger_entries(registry_entry_id)
-
-    # Replay completed writes from versions that predate the DB ledger. Stored
-    # analysis_windows already contain exact half-open intervals and remain the
-    # preferred source during upgrades.
-    for item in completed:
-        operation = str(item.get("write_operation", ""))
-        if operation not in {"ready", "merge", "delete", "custom_target"}:
+    states = latest_segment_states(entries)
+    # Completed writes must already have durable physical-location evidence.
+    # A missing Ledger cannot be repaired by guessing where data was moved.
+    revision_ids = {event["id"] for event in ordered}
+    completed_segments = {
+        (item["timeline_event_id"], item["kind"], item["start"], item["stop"],
+         item["logical_entity_id"], item["physical_entity_id"])
+        for item in entries
+    }
+    for job in journal_entries:
+        if (job["registry_entry_id"] != registry_entry_id
+                or job["status"] != "completed"
+                or job["timeline_event_id"] not in revision_ids):
             continue
-        if any(
-            ledger["timeline_event_id"] == item["timeline_event_id"]
-            and ledger["kind"] == operation
-            for ledger in entries
-        ):
-            continue
-
-        created_at = str(item.get("write_completed_at", item["rename_timestamp"]))
-        for window in _journal_plan(item, ordered):
-            start = str(window.get("start", ""))
-            stop = str(window.get("stop", ""))
-            if not start or not stop:
+        operation = job.get("write_operation")
+        if operation not in {"ready", "merge", "delete", "custom_target"} or not job.get("analysis_windows"):
+            raise ValueError("Missing completed migration plan")
+        for window in job["analysis_windows"]:
+            if not (window["source_records"] or window["unknown_target_records"]):
                 continue
-            logical_entity_id = str(
-                window.get("logical_entity_id", window.get("entity_id", ""))
-            )
-            source_records = int(window.get("source_records", 0))
-            conflict_records = int(window.get("unknown_target_records", 0))
-            final_count = (
-                source_records + conflict_records
-                if operation == "merge"
-                else source_records
-            )
-            append_segment_state(
-                backend,
-                registry_entry_id=registry_entry_id,
-                timeline_event_id=item["timeline_event_id"],
-                operation_id=f"bootstrap:{item['timeline_event_id']}",
-                kind=operation,
-                logical_entity_id=logical_entity_id,
-                physical_entity_id=item["new_entity_id"],
-                start=start,
-                stop=stop,
-                record_count=final_count,
-                created_at=created_at,
-            )
-            if operation == "custom_target" and conflict_records > 0:
-                archive = str(item.get("custom_target_entity_id", ""))
-                if archive:
-                    append_archive_record(
-                        backend,
-                        registry_entry_id=registry_entry_id,
-                        timeline_event_id=item["timeline_event_id"],
-                        operation_id=f"bootstrap:{item['timeline_event_id']}",
-                        logical_entity_id=item["new_entity_id"],
-                        archive_entity_id=archive,
-                        start=start,
-                        stop=stop,
-                        record_count=conflict_records,
-                        created_at=created_at,
-                    )
-        entries = backend.list_ledger_entries(registry_entry_id)
+            key = (job["timeline_event_id"], operation, window["start"], window["stop"],
+                   window["logical_entity_id"], job["new_entity_id"])
+            if key not in completed_segments:
+                raise ValueError("Missing Ledger evidence for completed migration")
 
     # A known alias is not globally trusted. Only exact closed intervals are
     # tracked; gaps while an entity was deleted are deliberately left unowned.
-    states = latest_segment_states(entries)
     for interval in _logical_intervals(ordered):
         start = str(interval["start"])
         stop = str(interval["stop"])

@@ -366,12 +366,10 @@ async def async_test_timeline_lifecycle(hass, trace, label: str) -> dict:
     _require(created is not None and created["event_type"] == "create", "create_missing")
     _require(await timeline.async_record_creation("a", "counter.aaa", ts(1)) is None,
              "duplicate_create")
-    rename = await timeline.async_append_rename("a", "counter.aaa", "counter.bbb", ts(2),
-                                               ownership_start=ts(1))
-    duplicate = await timeline.async_append_rename("a", "counter.aaa", "counter.bbb", ts(2),
-                                                  ownership_start=ts(1))
+    rename = await timeline.async_append_rename("a", "counter.aaa", "counter.bbb", ts(2))
+    duplicate = await timeline.async_append_rename("a", "counter.aaa", "counter.bbb", ts(2))
     _require(duplicate["id"] == rename["id"], "duplicate_rename")
-    deletion = await timeline.async_append_delete("a", "counter.bbb", ts(3), ownership_start=ts(2))
+    deletion = await timeline.async_append_delete("a", "counter.bbb", ts(3))
     restore = await timeline.async_record_creation("a", "counter.bbb_2", ts(4))
     _require(restore is not None and restore["event_type"] == "restore", "restore_missing")
     _require(timeline.restoration_for_deletion(deletion) == restore, "restore_pair_mismatch")
@@ -387,13 +385,14 @@ async def async_test_timeline_lifecycle(hass, trace, label: str) -> dict:
 async def async_test_timeline_identity_reuse(hass, trace, label: str) -> dict:
     timeline = EntityTimeline(hass, store=_DiagnosticTimelineStore())
     ts = _timeline_timestamp
+    await timeline.async_monitoring_start("session", ts(1))
     await timeline.async_record_creation("a", "counter.aaa", ts(1))
-    await timeline.async_append_delete("a", "counter.aaa", ts(2), ownership_start=ts(1))
+    await timeline.async_append_delete("a", "counter.aaa", ts(2))
     await timeline.async_record_creation("b", "counter.aaa", ts(3))
     await timeline.async_record_creation("a", "counter.aaa_2", ts(4))
     groups = timeline.grouped()
-    alias_a, intervals_a = derive_ownership_intervals(groups["a"])
-    alias_b, intervals_b = derive_ownership_intervals(groups["b"])
+    alias_a, intervals_a = derive_ownership_intervals(timeline.lifecycle_events_through("a", groups["a"][-1]["id"]))
+    alias_b, intervals_b = derive_ownership_intervals(timeline.lifecycle_events_through("b", groups["b"][-1]["id"]))
     _require(alias_a == "counter.aaa_2" and alias_b == "counter.aaa", "identity_alias_mismatch")
     _require(intervals_a[0]["stop"] == ts(2) and intervals_b[0]["start"] == ts(3),
              "alias_reuse_boundary")
@@ -425,30 +424,42 @@ async def async_test_timeline_intervals(hass, trace, label: str) -> dict:
     timeline = EntityTimeline(hass, store=_DiagnosticTimelineStore())
     ts = _timeline_timestamp
     await timeline.async_append_baselines((("a", "counter.aaa"),), ts(1))
-    await timeline.async_append_rename("a", "counter.aaa", "counter.bbb", ts(2), ownership_start=ts(1))
+    await timeline.async_monitoring_start("first", ts(1))
+    await timeline.async_append_rename("a", "counter.aaa", "counter.bbb", ts(2))
+    await timeline.async_monitoring_stop("first", ts(2), recovered=False)
     await timeline.async_append_rename("a", "counter.bbb", "counter.ccc", ts(3),
-                                      boundary_estimated=True, ownership_start=ts(2))
-    await timeline.async_append_delete("a", "counter.ccc", ts(4), ownership_start=ts(3))
+                                      boundary_estimated=True)
+    await timeline.async_monitoring_start("second", ts(3))
+    await timeline.async_append_delete("a", "counter.ccc", ts(4))
+    await timeline.async_monitoring_stop("second", ts(4), recovered=False)
     await timeline.async_append_restore("a", "counter.ddd", ts(5), boundary_estimated=True)
-    estimated = await timeline.async_append_delete("a", "counter.ddd", ts(6),
-                                                  ownership_start=ts(5), boundary_estimated=True)
-    alias, intervals = derive_ownership_intervals(timeline.entries())
+    estimated = await timeline.async_append_delete("a", "counter.ddd", ts(6), boundary_estimated=True)
+    alias, intervals = derive_ownership_intervals(timeline.lifecycle_events_through("a", estimated["id"]))
     _require(alias is None and len(intervals) == 2, "uncertain_intervals_claimed")
     _require([(i["entity_id"], i["start"], i["stop"]) for i in intervals] == [
         ("counter.aaa", ts(1), ts(2)), ("counter.ccc", ts(3), ts(4)),
     ], "interval_bounds")
-    _require(estimated["ownership_start"] == estimated["event_timestamp"], "estimated_delete_scope")
+    _require(estimated["boundary_estimated"] and "ownership_start" not in estimated, "estimated_delete_scope")
     return {"proven_closed_intervals": len(intervals), "isolated": True}
 
 
 async def async_test_timeline_persistence(hass, trace, label: str) -> dict:
     store = _DiagnosticTimelineStore()
     ts = _timeline_timestamp
-    # Retain supported legacy rename rows; no metadata reset or conversion.
-    await store.async_save([{"id": "legacy", "registry_entry_id": "old",
-                            "rename_timestamp": ts(2), "old_entity_id": "counter.old",
-                            "new_entity_id": "counter.new", "ownership_start": ts(1)}])
+    # Reject old storage without rewriting it, then exercise the new format.
+    legacy_rows = [{"id": "legacy", "registry_entry_id": "old",
+                    "rename_timestamp": ts(2), "old_entity_id": "counter.old",
+                    "new_entity_id": "counter.new", "ownership_start": ts(1)}]
+    await store.async_save(legacy_rows)
     timeline = EntityTimeline(hass, store=store)
+    try:
+        await timeline.async_load()
+    except ValueError:
+        pass
+    else:
+        raise DiagnosticFailure("legacy_timeline_accepted")
+    _require(await store.async_load() == legacy_rows, "legacy_timeline_modified")
+    await store.async_save([])
     await timeline.async_load()
     await timeline.async_append_baselines((("a", "counter.aaa"),), ts(3))
     await timeline.async_record_creation("b", "counter.bbb", ts(4))
@@ -456,7 +467,7 @@ async def async_test_timeline_persistence(hass, trace, label: str) -> dict:
     reloaded = EntityTimeline(hass, store=store)
     await reloaded.async_load()
     _require(reloaded.entries() == before, "json_roundtrip_mismatch")
-    _require(reloaded.latest_rename_revision("old") == "legacy", "legacy_revision_lost")
+    _require(all("ownership_start" not in event for event in before), "redundant_ownership_start")
     _require(await reloaded.async_append_baselines((("a", "counter.aaa"),), ts(5)) == 0,
              "baseline_duplicated_after_reload")
     store.fail = True
@@ -534,11 +545,11 @@ async def async_test_monitoring_gaps(hass, trace, label: str) -> dict:
     await timeline.async_record_creation("c", "counter.deleted", ts(2))
     await monitoring.async_stop(ts(3), clean=True)
     rename = await timeline.async_append_rename(
-        "a", "counter.aaa", "counter.bbb", ts(4), ownership_start=ts(2), boundary_estimated=True,
+        "a", "counter.aaa", "counter.bbb", ts(4), boundary_estimated=True,
     )
     offline_delete = await timeline.async_append_delete(
-        "c", "counter.deleted", ts(4), ownership_start=ts(2),
-        boundary_estimated=True, monitoring_aware=True,
+        "c", "counter.deleted", ts(4),
+        boundary_estimated=True,
     )
     await monitoring.async_start(ts(4))
     absent, retained, uncertain = derive_interval_coverage(
@@ -557,26 +568,24 @@ async def async_test_monitoring_gaps(hass, trace, label: str) -> dict:
         {"entity_id": "counter.bbb", "start": ts(3), "stop": ts(4)},
     ], "both_unknown_aliases_not_retained")
     _require(len(known) == 2 and known[-1]["stop"] is None, "active_interval_missing")
-    same = await timeline.async_append_rename("b", "counter.same", "counter.new", ts(5),
-                                             ownership_start=ts(2))
+    same = await timeline.async_append_rename("b", "counter.same", "counter.new", ts(5))
     _, known, unknown = derive_interval_coverage(timeline.lifecycle_events_through("b", same["id"]))
     _require([(i["start"], i["stop"]) for i in known] == [
         (ts(2), ts(3)), (ts(4), ts(5)), (ts(5), None),
     ], "unchanged_alias_gap_not_partitioned")
     _require(unknown == [{"entity_id": "counter.same", "start": ts(3), "stop": ts(4)}],
              "unchanged_alias_gap_missing")
-    deleted = await timeline.async_append_delete("a", "counter.bbb", ts(6),
-                                                 ownership_start=ts(4), monitoring_aware=True)
+    deleted = await timeline.async_append_delete("a", "counter.bbb", ts(6))
     alias, known, unknown = derive_interval_coverage(timeline.lifecycle_events_through("a", deleted["id"]))
     _require(alias is None and [(i["start"], i["stop"]) for i in known] ==
              [(ts(2), ts(3)), (ts(4), ts(6))], "delete_gap_scope")
     await monitoring.async_stop(ts(7), clean=True)
-    legacy = [
+    pre_coverage = [
         {"event_type": "create", "event_timestamp": ts(0), "entity_id": "counter.legacy"},
         {"event_type": "rename", "event_timestamp": ts(2), "previous_entity_id": "counter.legacy",
          "entity_id": "counter.legacy_new", "monitoring_windows": [(ts(1), None)]},
     ]
-    _, known, unknown = derive_interval_coverage(legacy)
+    _, known, unknown = derive_interval_coverage(pre_coverage)
     _require(known[0]["start"] == ts(1) and unknown[0]["start"] == ts(0), "retroactive_coverage")
     return {"known_closed_intervals": 2, "unknown_aliases": 2, "isolated": True}
 

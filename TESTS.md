@@ -1,8 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-06 (selected 0.9.1 runtime evidence)  
+**Last updated:** 2026-12-06 (Ledger archive runtime response and clean-start build)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.9.2-dev.1` (Ledger archive transition; live DB verification pending)  
+**Feature-branch test build:** `0.9.2` (clean-start infrastructure; runtime pending)  
+**Previous transition build:** `0.9.2-dev.1` (Ledger archive Action completed)  
 **Previous monitoring build:** `0.9.1` (selected runtime checks passed)  
 **Previous lifecycle build:** `0.9.0` (selected runtime scenarios PASS; remaining scenarios below)  
 **Previous development baseline:** `0.8.23` (CI, idle reload and synthetic runtime synchronization PASS; remaining DB scenarios open)  
@@ -367,3 +368,10 @@ Remaining NOT TESTED: unchanged alias across reload and later Rename, offline De
 - Isolated Ledger archive: exact point content, timestamp and all tags/fields preserved, unrelated measurements unchanged, archive-name collision suffix, empty source no-op, copy/verification failure leaves source intact, removal failure retains verified archive; refuse active writes and storage mismatch. No production execution before backup and explicit owner approval.
 - Clean metadata start with existing HA configuration and measurement history: remove only the three agreed active stores after verified archive; preserve Ignore List and archive; new Baselines and monitoring session, no automatic migration or imported ownership, no stale EHM issues. Reject mixed/old formats and incomplete reset safely. Compare representative unrelated history before/after.
 - New-format persistence and normal reload/crash recovery: no duplicate Baselines or sessions, retained approved plans and pending decisions, exact Known/Unknown scope, failed writes remain visible. Run focused isolated/native checks and runtime diagnostics. Separate a clean metadata start from a full integration installation; the latter also requires config flow and device/unique ID verification.
+
+### 0.9.2-dev.1 — Runtime archive evidence (2026-12-06)
+
+- Source commit [d5f0eeb](https://github.com/Combinatix/entity-history-migrator/commit/d5f0eeb358656ce71329a4d2331d38d9c1d8768d), [CI](https://github.com/Combinatix/entity-history-migrator/actions/runs/47697621352): static validation and native HA compatibility both PASS.
+- **PASS — Action response:** the owner supplied a read-only preview reporting 1,045 Ledger records, available dated destination and `source_unchanged: true`, followed by execution reporting 1,045 archived records, `status: archived` and `source_empty: true`. The Action verifies exact source/archive point equality and empty source. No independent full-bucket comparison was supplied; the evidence is the Action response, not a separate audit.
+- **PASS — user confirmed:** after disabling EHM, the owner confirmed backup/reset preparations and removal of the three active metadata stores; the Ignore List is to be retained. No raw metadata, database target name or runtime entity identifiers are committed.
+- **NOT TESTED:** 0.9.2 clean initialization, reload and live lifecycle regressions; compare retained Ignore List and archive, run all 15 diagnostics, and test a new disposable entity with samples recorded after its Create/Baseline. No new conflict policy yet.

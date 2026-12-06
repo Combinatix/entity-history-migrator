@@ -2,14 +2,14 @@
 
 A [Home Assistant](https://www.home-assistant.io/) integration that automatically renames historical data in InfluxDB when an Entity ID changes, keeping its history under the new ID.
 
-**Current source version: 0.9.2-dev.1 (temporary Ledger archive transition build, not released).**
+**Current source version: 0.9.2 (clean-start infrastructure test build, not released).**
 
 ## Features
 
 ### Migrator
 
 - Migrates history within recorded ownership intervals after a rename.
-- Records Create, Rename, Delete, Restore and initial observations of existing entities. Monitoring sessions and a persistent heartbeat delimit unobserved gaps; only Known intervals enter automatic migration plans. Unknown intervals are retained for later conflict resolution, not automatically migrated or deleted. Legacy ownership and broader conflicts remain under development.
+- Records Create, Rename, Delete, Restore and initial observations of existing entities. Monitoring sessions and a persistent heartbeat delimit unobserved gaps; only Known intervals enter automatic migration plans. Unknown intervals are retained for later conflict resolution, not automatically migrated or deleted. Pre-baseline history is not automatically owned; broader conflicts remain under development.
 - Uses native Home Assistant Repairs to resolve history conflicts: Merge, Delete, Rename historical data (archive), or Ignore.
 - Offers a Keep/Delete decision for historical data when an entity is deleted, if enabled.
 
@@ -39,7 +39,7 @@ EHM links to the existing InfluxDB config entry and reuses its token. Home Assis
 
 Manual installation is supported. The repository has not been submitted to or independently validated by HACS.
 
-For an upgrade involving a changed module layout, remove the previous integration directory before copying the replacement. Do not remove Home Assistant `.storage` files.
+For an upgrade involving a changed module layout, remove the previous integration directory before copying the replacement. Do not remove Home Assistant `.storage` files. The development-only 0.9.2 cutover requires the explicitly reviewed metadata archive/reset described in the [Developer Guide](docs/DEVELOPER_GUIDE.md#09x--development-clean-start); this is not a general upgrade procedure.
 
 ## Configuration
 

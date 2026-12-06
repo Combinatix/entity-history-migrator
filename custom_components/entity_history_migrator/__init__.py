@@ -30,7 +30,6 @@ from .const import (
 )
 from .helpers import async_history_operation, async_run_write
 from .diagnostics_tests import async_register_diagnostics
-from .ledger_archive_action import async_register_archive_action
 from .migrator.journal import ProcessingJournal
 from .migrator.ledger import (
     completed_deletion_ids,
@@ -47,6 +46,7 @@ from .migrator.repairs import (
     async_close_restored_deletion,
     async_create_deletion_issue,
     async_remove_conflict_issues,
+    async_remove_stale_migrator_issues,
     async_remove_deletion_issue,
     async_sync_conflict_issues,
 )
@@ -105,13 +105,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     timeline = EntityTimeline(hass)
     await timeline.async_load()
     monitoring = MonitoringCoverage(hass, timeline)
+    journal = ProcessingJournal(hass)
+    await journal.async_load()
+    if not timeline.entries() and not timeline.monitoring_events():
+        if journal.entries() or await monitoring.has_saved_state():
+            raise ConfigEntryNotReady("Incomplete EHM clean start: Journal or Monitoring exists without Timeline")
+        if await hass.async_add_executor_job(backend.has_ledger_records):
+            raise ConfigEntryNotReady("Incomplete EHM clean start: active Ledger is not empty")
+        async_remove_stale_migrator_issues(hass)
+    await journal.async_reconcile(timeline)
     recovered = await monitoring.async_recover(datetime.now(UTC).isoformat())
     if recovered is not None:
         await trace.async_write(f"MONITORING RECOVERED stop={recovered}")
-
-    journal = ProcessingJournal(hass)
-    await journal.async_load()
-    await journal.async_reconcile(timeline)
 
     migration_delay = entry.options.get(
         CONF_MIGRATION_DELAY,
@@ -198,7 +203,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if latest["entity_id"] != registry_entry.entity_id:
             reconciled_rename = await timeline.async_append_rename(
                 registry_entry.id, latest["entity_id"], registry_entry.entity_id,
-                setup_timestamp, ownership_start=latest["event_timestamp"],
+                setup_timestamp,
                 boundary_estimated=True,
             )
             await journal.async_register_rename_revision(reconciled_rename)
@@ -216,7 +221,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             continue
         reconciled_delete = await timeline.async_append_delete(
             registry_id, latest["entity_id"], setup_timestamp,
-            ownership_start=setup_timestamp, boundary_estimated=True, monitoring_aware=True,
+            boundary_estimated=True,
         )
         await journal.async_close_registry_entry(registry_id)
         await trace.async_write(
@@ -363,8 +368,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 registry_entry_id,
                 current_entity_id,
                 event_timestamp,
-                ownership_start=latest["event_timestamp"],
-                monitoring_aware=True,
             )
             await trace.async_write(
                 "REGISTRY DELETE "
@@ -444,7 +447,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             previous_entity_id,
             current_entity_id,
             event.time_fired.isoformat(),
-            ownership_start=latest["event_timestamp"],
         )
         await journal.async_register_rename_revision(timeline_event)
         await trace.async_write(
@@ -606,10 +608,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             async_register_diagnostics(hass, trace)
         )
 
-    hass.data[DOMAIN][entry.entry_id]["unregister_archive"] = async_register_archive_action(
-        hass, entry, backend, timeline, trace, _orphanic_scan_gate, unsubscribe_registry,
-    )
-
     entry.async_create_background_task(
         hass,
         async_worker(hass, entry, timeline, journal, backend, trace),
@@ -658,8 +656,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     domain_data = hass.data.get(DOMAIN, {})
     entry_data = domain_data.get(entry.entry_id)
-    if entry_data is not None and "unregister_archive" in entry_data:
-        await entry_data["unregister_archive"]()
     if entry_data is not None and "unregister_diagnostics" in entry_data:
         await entry_data["unregister_diagnostics"]()
     if entry_data is not None and (stop_monitoring := entry_data.get("stop_monitoring")):

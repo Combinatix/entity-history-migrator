@@ -502,6 +502,22 @@ class InfluxDBFluxBackend(HistoryBackend):
             )
         finally:
             client.close()
+    def has_ledger_records(self) -> bool:
+        """Detect a nonempty active Ledger before accepting an empty Timeline."""
+        client = self._new_client()
+        try:
+            query = (
+                f'from(bucket: {_flux_string(self.settings["bucket"])})\n'
+                '  |> range(start: time(v: -9223372036854775806), stop: time(v: 9223372036854775807))\n'
+                f'  |> filter(fn: (r) => r._measurement == {_flux_string(_LEDGER_MEASUREMENT)})\n'
+                '  |> limit(n: 1)'
+            )
+            return any(table.records for table in client.query_api().query(
+                query, org=self.settings["organization"],
+            ))
+        finally:
+            client.close()
+
     def list_ledger_entries(self, registry_entry_id: str) -> list[LedgerEntry]:
         """Read migration ledger records for one stable registry identity."""
         client = self._new_client()

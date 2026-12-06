@@ -796,13 +796,7 @@ async def _async_build_write_plan(
     current_entity_id: str,
     intervals: list[OwnershipInterval],
 ) -> list[dict[str, object]]:
-    """Return persisted analysis windows, with a safe legacy fallback.
-
-    Version 0.6.0 could store Delete/Rename approvals but never executed them,
-    so an approval upgraded from 0.6.0 may not have per-window analysis data.
-    In that one case the unchanged database can be sampled before the first
-    write and used as the write plan.
-    """
+    """Require a persisted exact analysis plan; never reconstruct approvals."""
     raw = job.get("analysis_windows")
     if isinstance(raw, list) and raw:
         plan: list[dict[str, object]] = []
@@ -829,36 +823,7 @@ async def _async_build_write_plan(
             raise WriteVerificationError("Persisted write plan is outside Known ownership intervals")
         return plan
 
-    if int(job.get("write_attempts", 1)) != 1:
-        raise WriteVerificationError(
-            "missing per-window write plan after a previous write attempt"
-        )
-
-    plan = []
-    for window in _historical_windows(current_entity_id, intervals):
-        stop = window["stop"]
-        if stop is None:
-            continue
-        snapshot = await hass.async_add_executor_job(
-            lambda w=window, st=stop: _window_snapshot(
-                backend,
-                w["entity_id"],
-                current_entity_id,
-                start=w["start"],
-                stop=st,
-            )
-        )
-        plan.append(
-            {
-                "entity_id": window["entity_id"],
-                "logical_entity_id": window["entity_id"],
-                "start": window["start"],
-                "stop": stop,
-                "source_records": snapshot["source_records"],
-                "unknown_target_records": snapshot["target_records"],
-            }
-        )
-    return plan
+    raise WriteVerificationError("Missing persisted per-window write plan")
 
 
 async def _async_process_delete_write(
@@ -1666,8 +1631,12 @@ def _run_analysis(
 ) -> AnalysisResult:
     """Analyze one registry timeline using logical ownership + physical ledger state."""
     started = time.monotonic()
-    current_entity_id, intervals = _derive_intervals(events)
-    _, _, unknown_intervals = derive_interval_coverage(events)
+    try:
+        current_entity_id, intervals, unknown_intervals = derive_interval_coverage(events)
+    except OwnershipTimelineError as err:
+        raise TimelineError(str(err)) from err
+    if current_entity_id is None:
+        raise TimelineError("Timeline ends while the registry entry is deleted")
     windows = _historical_windows(current_entity_id, intervals)
     states = latest_segment_states(ledger_entries)
 

@@ -21,18 +21,12 @@ class TimelineEvent(TypedDict, total=False):
     event_timestamp: str
     entity_id: str
     previous_entity_id: NotRequired[str]
-    ownership_start: NotRequired[str]
     boundary_estimated: NotRequired[bool]
-    monitoring_aware: NotRequired[bool]
     monitoring_session_id: NotRequired[str]
     recovered: NotRequired[bool]
     # Derived context on detached snapshots only; never saved in entity rows.
     monitoring_windows: NotRequired[list[tuple[str, str | None]]]
 
-    # Legacy 0.7.1-and-earlier rename storage fields.
-    rename_timestamp: NotRequired[str]
-    old_entity_id: NotRequired[str]
-    new_entity_id: NotRequired[str]
 
 
 class EntityTimeline:
@@ -81,7 +75,6 @@ class EntityTimeline:
             "event_type": event_type,
             "event_timestamp": timestamp,
             "entity_id": entity_id,
-            "ownership_start": timestamp,
         }
 
     async def async_append_baselines(
@@ -117,22 +110,43 @@ class EntityTimeline:
             await self._async_save_events_locked([*self._events, event])
             return dict(event)
 
-    @staticmethod
-    def _normalize_event(raw: TimelineEvent) -> TimelineEvent:
-        """Normalize legacy rename rows while preserving lifecycle rows."""
-        event = dict(raw)
-        if "event_type" not in event:
-            event["event_type"] = "rename"
-            event["event_timestamp"] = str(event["rename_timestamp"])
-            event["previous_entity_id"] = str(event["old_entity_id"])
-            event["entity_id"] = str(event["new_entity_id"])
-        return event  # type: ignore[return-value]
-
     async def async_load(self) -> None:
-        """Load persisted lifecycle facts and normalize legacy rename rows."""
-        raw_events = await self._store.async_load() or []
-        self._set_events([self._normalize_event(item) for item in raw_events])
-        self.monitoring_windows()  # Reject inconsistent global session history.
+        """Load only the clean-start lifecycle format; never normalize old facts."""
+        raw = await self._store.async_load()
+        if raw is None:
+            raw = []
+        if not isinstance(raw, list):
+            raise ValueError("Invalid EHM Timeline; restore a matching backup")
+        seen = set()
+        identities = set()
+        for event in raw:
+            if not isinstance(event, dict):
+                raise ValueError("Invalid EHM Timeline event")
+            event_type = event.get("event_type")
+            required = {"id", "event_type", "event_timestamp"}
+            allowed = set(required)
+            if event_type in {"monitoring_start", "monitoring_stop"}:
+                required.add("monitoring_session_id")
+                allowed.update({"monitoring_session_id", "recovered"})
+            elif event_type in {"baseline", "create", "rename", "delete", "restore"}:
+                required.update({"registry_entry_id", "entity_id"})
+                if event_type in {"rename", "restore"}:
+                    required.add("previous_entity_id")
+                allowed.update(required | {"boundary_estimated", "monitoring_session_id"})
+                registry_id = event.get("registry_entry_id")
+                if registry_id not in identities:
+                    if event_type not in {"baseline", "create"}:
+                        raise ValueError("Timeline must begin with a Baseline or Create")
+                    identities.add(registry_id)
+            else:
+                raise ValueError("Unknown Timeline event type; clean-start metadata required")
+            if (not required <= event.keys() or not event.keys() <= allowed
+                    or any(not isinstance(event[k], str) or not event[k] for k in required)
+                    or event["id"] in seen):
+                raise ValueError("Invalid or legacy Timeline; clean-start metadata required")
+            seen.add(event["id"])
+        self._set_events(raw)
+        self.monitoring_windows()
 
     def monitoring_events(self) -> tuple[dict, ...]:
         """Global coverage events are not entity lifecycle events."""
@@ -219,7 +233,6 @@ class EntityTimeline:
         entity_id: str,
         event_timestamp: str,
         *,
-        ownership_start: str | None = None,
         boundary_estimated: bool = False,
     ) -> TimelineEvent:
         """Append one rename fact without rewriting previous lifecycle facts."""
@@ -230,13 +243,7 @@ class EntityTimeline:
             "event_timestamp": event_timestamp,
             "previous_entity_id": previous_entity_id,
             "entity_id": entity_id,
-            # Keep legacy keys so downgrade inspection remains straightforward.
-            "rename_timestamp": event_timestamp,
-            "old_entity_id": previous_entity_id,
-            "new_entity_id": entity_id,
         }
-        if ownership_start:
-            event["ownership_start"] = ownership_start
         if boundary_estimated:
             event["boundary_estimated"] = True
         return await self._async_append(event)
@@ -247,9 +254,7 @@ class EntityTimeline:
         entity_id: str,
         event_timestamp: str,
         *,
-        ownership_start: str,
         boundary_estimated: bool = False,
-        monitoring_aware: bool = False,
     ) -> TimelineEvent:
         """Append one deletion fact and close the current ownership interval."""
         event: TimelineEvent = {
@@ -258,10 +263,7 @@ class EntityTimeline:
             "event_type": "delete",
             "event_timestamp": event_timestamp,
             "entity_id": entity_id,
-            "ownership_start": event_timestamp if boundary_estimated else ownership_start,
         }
-        if monitoring_aware:
-            event["monitoring_aware"] = True
         if boundary_estimated:
             event["boundary_estimated"] = True
         return await self._async_append(event)
@@ -367,28 +369,13 @@ class EntityTimeline:
         windows = self.monitoring_windows()
         for item in lifecycle:
             snapshot = dict(item)
-            if windows:
-                snapshot["monitoring_windows"] = windows
             through.append(snapshot)
             if item["id"] == timeline_event_id:
+                snapshot["monitoring_windows"] = windows
                 return tuple(through)
         raise KeyError(
             f"Timeline event {timeline_event_id} was not found for "
             f"registry entry {registry_entry_id}"
-        )
-
-    def rename_events_through(
-        self,
-        registry_entry_id: str,
-        timeline_event_id: str,
-    ) -> tuple[TimelineEvent, ...]:
-        """Return only rename facts for callers using the legacy method name."""
-        return tuple(
-            event
-            for event in self.lifecycle_events_through(
-                registry_entry_id, timeline_event_id
-            )
-            if event["event_type"] == "rename"
         )
 
     def latest_rename_revision(self, registry_entry_id: str) -> str | None:
@@ -427,7 +414,3 @@ class EntityTimeline:
                 result.add(previous)
         return result
 
-
-# Source compatibility for third-party imports from pre-0.7.2 versions.
-RenameTimeline = EntityTimeline
-RenameEvent = TimelineEvent

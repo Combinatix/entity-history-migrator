@@ -103,40 +103,21 @@ class ProcessingJournal:
         )
         self._entries: list[JournalEntry] = []
         self._deletion_requests: list[DeletionRequest] = []
-        self._ledger_model_version = 1
-        self._measurement_count_model_version = 1
         self._lock = asyncio.Lock()
 
     async def async_load(self) -> None:
-        """Load journal and reject unknown storage schemas safely."""
+        """Load current-format processing state; reject old or invalid metadata."""
         data = await self._store.async_load()
-
         if data is None:
-            self._entries = []
-            self._ledger_model_version = 1
-            self._measurement_count_model_version = 1
             return
-
         if not isinstance(data, dict) or data.get("schema") != JOURNAL_SCHEMA:
-            _LOGGER.warning(
-                "Ignoring unknown Entity History Migrator journal schema; "
-                "processing state will be rebuilt from the append-only timeline"
-            )
-            self._entries = []
-            return
-
-        raw_entries = data.get("entries", [])
-        if not isinstance(raw_entries, list):
-            _LOGGER.error("Invalid processing journal entries; rebuilding from timeline")
-            self._entries = []
-            return
-
+            raise ValueError("Invalid or legacy EHM Journal; clean-start metadata required")
+        raw_entries = data.get("entries")
+        requests = data.get("deletion_requests")
+        if not isinstance(raw_entries, list) or not isinstance(requests, list):
+            raise ValueError("Invalid EHM Journal")
         self._entries = raw_entries
-        self._deletion_requests = data.get("deletion_requests", [])
-        self._ledger_model_version = int(data.get("ledger_model_version", 0))
-        self._measurement_count_model_version = int(
-            data.get("measurement_count_model_version", 0)
-        )
+        self._deletion_requests = requests
 
     async def async_reconcile(self, timeline: EntityTimeline) -> None:
         """Reconcile processing state with the immutable timeline after startup."""
@@ -144,59 +125,15 @@ class ProcessingJournal:
             changed = False
             existing_ids = {entry["timeline_event_id"] for entry in self._entries}
             grouped = timeline.rename_grouped()
+            known_revisions = {event["id"] for events in grouped.values() for event in events}
+            deletion_ids = {event["id"] for event in timeline.deletion_events()}
+            if (len(existing_ids) != len(self._entries)
+                    or not existing_ids <= known_revisions
+                    or any(req["event_id"] not in deletion_ids for req in self._deletion_requests)):
+                raise ValueError("Journal does not match Timeline; restore matching metadata")
             by_registry: dict[str, list[JournalEntry]] = {}
             for entry in self._entries:
                 by_registry.setdefault(entry["registry_entry_id"], []).append(entry)
-
-            # 0.6.2 introduced a database-side physical-location ledger. A
-            # current no_source result produced by older versions may be wrong
-            # after a previous migration moved records under another alias.
-            if self._ledger_model_version < 1:
-                for registry_entry_id, events in grouped.items():
-                    latest_id = events[-1]["id"]
-                    for entry in by_registry.get(registry_entry_id, ()):
-                        if (
-                            entry["registry_entry_id"] == registry_entry_id
-                            and entry["timeline_event_id"] == latest_id
-                            and entry["status"]
-                            in {
-                                STATUS_NO_SOURCE,
-                                STATUS_CONFLICT,
-                                STATUS_READY,
-                                STATUS_APPROVED_MERGE,
-                                STATUS_APPROVED_DELETE,
-                                STATUS_APPROVED_CUSTOM_TARGET,
-                            }
-                        ):
-                            entry["status"] = STATUS_PENDING
-                            entry["last_error"] = None
-                            entry["next_retry_at"] = None
-                            entry.pop("resolved_at", None)
-                            entry.pop("custom_target_entity_id", None)
-                            changed = True
-                self._ledger_model_version = 1
-                changed = True
-
-            # 0.6.4 fixes the user-facing measurement counter introduced in
-            # 0.6.3. Re-analyze unresolved current conflicts once so persisted
-            # zero/incorrect counts are replaced by real HA state-measurement
-            # counts. Write verification remains record-count based.
-            if self._measurement_count_model_version < 1:
-                for registry_entry_id, events in grouped.items():
-                    latest_id = events[-1]["id"]
-                    for entry in by_registry.get(registry_entry_id, ()):
-                        if (
-                            entry["registry_entry_id"] == registry_entry_id
-                            and entry["timeline_event_id"] == latest_id
-                            and entry["status"] == STATUS_CONFLICT
-                        ):
-                            entry["status"] = STATUS_PENDING
-                            entry["last_error"] = None
-                            entry["next_retry_at"] = None
-                            entry.pop("resolved_at", None)
-                            changed = True
-                self._measurement_count_model_version = 1
-                changed = True
 
             # Add missing audit rows. Old revisions with no persisted processing
             # state are already obsolete; only each registry's latest revision
@@ -220,10 +157,6 @@ class ProcessingJournal:
             for registry_entry_id, events in grouped.items():
                 latest_id = events[-1]["id"]
                 for entry in by_registry.get(registry_entry_id, ()):
-
-                    if entry["status"] == "approved_replace":
-                        entry["status"] = STATUS_APPROVED_DELETE
-                        changed = True
 
                     if entry["timeline_event_id"] != latest_id:
                         if entry["status"] in {
@@ -266,40 +199,6 @@ class ProcessingJournal:
                             "Recovered after Home Assistant restart while migrating"
                         )
                         entry["next_retry_at"] = None
-                        changed = True
-
-                    # 0.4.7 adds historical unit metadata. Re-analyze unresolved
-                    # conflicts, and old Merge approvals, so unit safety is based
-                    # on real Influx measurements rather than a stale decision.
-                    if (
-                        entry["status"] in {STATUS_CONFLICT, STATUS_APPROVED_MERGE}
-                        and (
-                            "source_units" not in entry
-                            or "target_units" not in entry
-                            or "current_unit_known" not in entry
-                            or "merge_allowed" not in entry
-                        )
-                    ):
-                        entry["status"] = STATUS_PENDING
-                        entry["last_error"] = None
-                        entry["next_retry_at"] = None
-                        entry.pop("resolved_at", None)
-                        changed = True
-
-                    # 0.6.3 adds user-facing measurement counts. Re-analyze
-                    # unresolved conflicts once so Repairs never labels Flux
-                    # field-record counts as measurements.
-                    if (
-                        entry["status"] == STATUS_CONFLICT
-                        and (
-                            "source_measurements" not in entry
-                            or "unknown_target_measurements" not in entry
-                        )
-                    ):
-                        entry["status"] = STATUS_PENDING
-                        entry["last_error"] = None
-                        entry["next_retry_at"] = None
-                        entry.pop("resolved_at", None)
                         changed = True
 
             if changed:
@@ -375,143 +274,46 @@ class ProcessingJournal:
             await self._async_save_locked()
             return dict(entry)
 
-    async def async_claim_ready_for_write(
-        self,
-        timeline: EntityTimeline,
+    async def _async_claim_write(
+        self, timeline: EntityTimeline, status: str, operation: str,
     ) -> JournalEntry | None:
-        """Atomically claim the oldest current ready revision for writing."""
+        """Claim a current reviewed write using the shared admission rules."""
         async with self._lock:
+            conflict = operation in {"delete", "custom_target"}
             candidates = [
-                entry
-                for entry in self._entries
-                if entry["status"] == STATUS_READY
-                and int(entry.get("source_records", 0)) > 0
-                and timeline.latest_rename_revision(entry["registry_entry_id"])
-                == entry["timeline_event_id"]
+                entry for entry in self._entries
+                if entry["status"] == status
+                and int(entry.get("unknown_target_records" if conflict else "source_records", 0)) > 0
+                and (operation != "merge" or bool(entry.get("merge_allowed", False)))
+                and (operation != "custom_target" or bool(entry.get("custom_target_entity_id")))
+                and timeline.latest_rename_revision(entry["registry_entry_id"]) == entry["timeline_event_id"]
             ]
-
             if not candidates:
                 return None
-
             entry = min(candidates, key=lambda item: item["rename_timestamp"])
             entry["status"] = STATUS_MIGRATING
-            entry["write_operation"] = "ready"
+            entry["write_operation"] = operation
             entry["write_attempts"] = int(entry.get("write_attempts", 0)) + 1
-            entry.setdefault(
-                "write_expected_records",
-                int(entry.get("source_records", 0)),
-            )
+            entry.setdefault("write_expected_records", int(entry.get("source_records", 0)))
+            if conflict:
+                entry.setdefault("write_expected_target_records", int(entry.get("unknown_target_records", 0)))
             entry.setdefault("write_started_at", datetime.now(UTC).isoformat())
             entry["last_error"] = None
             entry["next_retry_at"] = None
             await self._async_save_locked()
             return dict(entry)
 
-    async def async_claim_merge_for_write(
-        self,
-        timeline: EntityTimeline,
-    ) -> JournalEntry | None:
-        """Atomically claim the oldest current approved Merge revision."""
-        async with self._lock:
-            candidates = [
-                entry
-                for entry in self._entries
-                if entry["status"] == STATUS_APPROVED_MERGE
-                and bool(entry.get("merge_allowed", False))
-                and int(entry.get("source_records", 0)) > 0
-                and timeline.latest_rename_revision(entry["registry_entry_id"])
-                == entry["timeline_event_id"]
-            ]
+    async def async_claim_ready_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
+        return await self._async_claim_write(timeline, STATUS_READY, "ready")
 
-            if not candidates:
-                return None
+    async def async_claim_merge_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
+        return await self._async_claim_write(timeline, STATUS_APPROVED_MERGE, "merge")
 
-            entry = min(candidates, key=lambda item: item["rename_timestamp"])
-            entry["status"] = STATUS_MIGRATING
-            entry["write_operation"] = "merge"
-            entry["write_attempts"] = int(entry.get("write_attempts", 0)) + 1
-            entry.setdefault(
-                "write_expected_records",
-                int(entry.get("source_records", 0)),
-            )
-            entry.setdefault("write_started_at", datetime.now(UTC).isoformat())
-            entry["last_error"] = None
-            entry["next_retry_at"] = None
-            await self._async_save_locked()
-            return dict(entry)
+    async def async_claim_delete_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
+        return await self._async_claim_write(timeline, STATUS_APPROVED_DELETE, "delete")
 
-    async def async_claim_delete_for_write(
-        self,
-        timeline: EntityTimeline,
-    ) -> JournalEntry | None:
-        """Atomically claim the oldest current approved Delete revision."""
-        async with self._lock:
-            candidates = [
-                entry
-                for entry in self._entries
-                if entry["status"] == STATUS_APPROVED_DELETE
-                and int(entry.get("unknown_target_records", 0)) > 0
-                and timeline.latest_rename_revision(entry["registry_entry_id"])
-                == entry["timeline_event_id"]
-            ]
-
-            if not candidates:
-                return None
-
-            entry = min(candidates, key=lambda item: item["rename_timestamp"])
-            entry["status"] = STATUS_MIGRATING
-            entry["write_operation"] = "delete"
-            entry["write_attempts"] = int(entry.get("write_attempts", 0)) + 1
-            entry.setdefault(
-                "write_expected_records",
-                int(entry.get("source_records", 0)),
-            )
-            entry.setdefault(
-                "write_expected_target_records",
-                int(entry.get("unknown_target_records", 0)),
-            )
-            entry.setdefault("write_started_at", datetime.now(UTC).isoformat())
-            entry["last_error"] = None
-            entry["next_retry_at"] = None
-            await self._async_save_locked()
-            return dict(entry)
-
-    async def async_claim_custom_target_for_write(
-        self,
-        timeline: EntityTimeline,
-    ) -> JournalEntry | None:
-        """Atomically claim the oldest current approved archive-target revision."""
-        async with self._lock:
-            candidates = [
-                entry
-                for entry in self._entries
-                if entry["status"] == STATUS_APPROVED_CUSTOM_TARGET
-                and int(entry.get("unknown_target_records", 0)) > 0
-                and bool(entry.get("custom_target_entity_id"))
-                and timeline.latest_rename_revision(entry["registry_entry_id"])
-                == entry["timeline_event_id"]
-            ]
-
-            if not candidates:
-                return None
-
-            entry = min(candidates, key=lambda item: item["rename_timestamp"])
-            entry["status"] = STATUS_MIGRATING
-            entry["write_operation"] = "custom_target"
-            entry["write_attempts"] = int(entry.get("write_attempts", 0)) + 1
-            entry.setdefault(
-                "write_expected_records",
-                int(entry.get("source_records", 0)),
-            )
-            entry.setdefault(
-                "write_expected_target_records",
-                int(entry.get("unknown_target_records", 0)),
-            )
-            entry.setdefault("write_started_at", datetime.now(UTC).isoformat())
-            entry["last_error"] = None
-            entry["next_retry_at"] = None
-            await self._async_save_locked()
-            return dict(entry)
+    async def async_claim_custom_target_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
+        return await self._async_claim_write(timeline, STATUS_APPROVED_CUSTOM_TARGET, "custom_target")
 
     async def async_mark_write_completed(
         self,
@@ -899,8 +701,6 @@ class ProcessingJournal:
         await self._store.async_save(
             {
                 "schema": JOURNAL_SCHEMA,
-                "ledger_model_version": self._ledger_model_version,
-                "measurement_count_model_version": self._measurement_count_model_version,
                 "entries": self._entries,
                 "deletion_requests": (
                     self._deletion_requests if deletion_requests is None else deletion_requests

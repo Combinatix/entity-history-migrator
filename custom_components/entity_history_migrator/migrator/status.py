@@ -12,7 +12,7 @@ from ..const import (
     STATUS_APPROVED_CUSTOM_TARGET, STATUS_COMPLETED, STATUS_CONFLICT,
     STATUS_IGNORED, STATUS_NO_SOURCE, STATUS_FAILED,
 )
-from .repairs import ISSUE_PREFIX, LEGACY_DELETION_ISSUE_PREFIX
+from .repairs import ISSUE_PREFIX, DELETION_ISSUE_FAMILY
 
 QUEUED_STATUSES = frozenset({
     STATUS_PENDING, STATUS_ANALYZING, STATUS_RETRY, STATUS_READY,
@@ -46,7 +46,7 @@ def blocking_reason(hass, journal, timeline, storage_identity: str) -> str | Non
         reasons.append(f"Failed migrations: {current[STATUS_FAILED]}")
     issue_count = sum(
         1 for domain, issue_id in ir.async_get(hass).issues
-        if domain == DOMAIN and issue_id.startswith((ISSUE_PREFIX, LEGACY_DELETION_ISSUE_PREFIX))
+        if domain == DOMAIN and issue_id.startswith((ISSUE_PREFIX, DELETION_ISSUE_FAMILY))
     )
     if issue_count:
         reasons.append(f"Open Migrator issues: {issue_count}")

@@ -154,6 +154,10 @@ class HistoryBackend(ABC):
     ) -> None:
         """Delete one exact historical interval for an entity ID."""
 
+    def has_ledger_records(self) -> bool:
+        """Check the exact active Ledger, independent of registry identity."""
+        raise NotImplementedError("Backend cannot verify empty Ledger")
+
     @abstractmethod
     def list_ledger_entries(self, registry_entry_id: str) -> list[LedgerEntry]:
         """Return append-only migration metadata for one registry identity."""

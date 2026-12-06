@@ -42,6 +42,10 @@ class MonitoringCoverage:
             "session_id": session_id, "last_seen": timestamp, "running": running,
         })
 
+    async def has_saved_state(self) -> bool:
+        """Detect a stale watermark when the entire Timeline is missing."""
+        return await self._store.async_load() is not None
+
     async def async_recover(self, now: str) -> str | None:
         """Close a crashed session only to its matching durable watermark."""
         async with self._lock:

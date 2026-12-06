@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.2-dev.1 (temporary Ledger archive transition build, not released)  
+**Current source:** 0.9.2 (clean-start infrastructure test build, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-06
 
@@ -25,11 +25,13 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 - Retain the database-only Ledger and shared history lock. The agreed ownership and resolution rules are in the Developer Guide. Concrete data formats, backend scope, recovery and implementation still require review.
 - Verify ownership and migration/deletion/restoration regressions. Orphanic remains read-only.
 
-### 0.9.2 — Infrastructure & Refactoring (planned)
+### 0.9.2 — Infrastructure & Refactoring (initial clean-start build)
 
 Agreed development-only clean start: archive the existing database Ledger using an explicit temporary administrator Action, back up and remove only Timeline, Journal and Monitoring stores while EHM is stopped, preserve measurement history and the Orphanic Ignore List. Treat existing data as pre-baseline, with no imported ownership. Use this as a fresh metadata installation test; a full integration installation test is separate. No automatic reset or downgrade/legacy conversion.
 
-Remove obsolete pre-0.9.x compatibility paths identified in the [clean-start design and source review](docs/DEVELOPER_GUIDE.md#09x--development-clean-start). Prepare shared Known/Unknown/Foreign structures, per-gap processing status, operation and Merge metadata, ownership transfer/termination/archive representation, domain/unit eligibility and precisely scoped backend operations. Simplify duplicated Worker/Journal processing without removing crash recovery. Preserve active behavior outside the intentionally reset ownership evidence; do not activate new conflict processing yet. Test fresh metadata setup, clean reload, lifecycle and recovery. The owner approved a temporary transition build before the clean-start refactor. The Action runs on the existing 0.9.1 engine under the shared lock and idle gate, without a separate Maintenance Mode. After a verified copy, stop new admissions before removing the active Ledger and require the manual cutover. The full 0.9.2 refactor remains a separate build.
+The transition build archived the active Ledger; the owner confirmed the three old stores were removed and the Ignore List retained. 0.9.2 removes the temporary Action, obsolete Timeline/Journal conversion, legacy Ledger bootstrap/replay and missing-plan fallback. It consolidates write claims, requires observed monitoring coverage, rejects old metadata, checks the active Ledger before accepting a fresh Timeline and cleans only stale Migrator issues. Existing active migration behavior remains otherwise unchanged. Runtime acceptance pending.
+
+Still required before activating the 0.9.3 policy: shared measurement-scoped Known/Unknown/Foreign structures, per-gap processing status, operation and Merge metadata, ownership transfer/termination/archive representation, domain/unit eligibility and verified exact-measurement backend operations. Further consolidation of Worker COPY/DELETE processors and Ledger query reduction are deferred until those scope contracts are settled. Do not interpret 0.9.2 as completion of the full ownership revision.
 
 ### 0.9.3 — Ownership & Conflict Resolution (planned)
 

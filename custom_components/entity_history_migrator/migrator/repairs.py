@@ -36,7 +36,7 @@ _LOGGER = logging.getLogger(f"{__package__.rsplit('.', 1)[0]}.repairs")
 
 ISSUE_PREFIX = "history_conflict_"
 DELETION_ISSUE_PREFIX = "entity_deleted_0_7_3_"
-LEGACY_DELETION_ISSUE_PREFIX = "entity_deleted_"
+DELETION_ISSUE_FAMILY = "entity_deleted_"
 
 
 def _format_count(value: int) -> str:
@@ -313,11 +313,18 @@ def async_remove_conflict_issues(hass: HomeAssistant) -> None:
 
 
 @callback
+def async_remove_stale_migrator_issues(hass: HomeAssistant) -> None:
+    """Remove only Migrator issues after an explicitly empty metadata start."""
+    for domain, issue_id in list(ir.async_get(hass).issues):
+        if domain == DOMAIN and issue_id.startswith((ISSUE_PREFIX, DELETION_ISSUE_FAMILY)):
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
+@callback
 def async_remove_deletion_issue(hass: HomeAssistant, event: TimelineEvent) -> None:
     """Remove the persistent Repair after a deletion decision is complete."""
     event_id = str(event["id"])
     ir.async_delete_issue(hass, DOMAIN, f"{DELETION_ISSUE_PREFIX}{event_id}")
-    ir.async_delete_issue(hass, DOMAIN, f"{LEGACY_DELETION_ISSUE_PREFIX}{event_id}")
 
 
 @callback
@@ -328,12 +335,6 @@ def async_create_deletion_issue(
     summary: dict[str, str | int] | None = None,
 ) -> None:
     """Create a persistent decision Repair for one observed deletion."""
-    # 0.7.2 used this issue ID but had no decision flow. Remove the legacy
-    # informational issue before publishing the actionable 0.7.3 issue, or HA
-    # would display both for the same deletion after an upgrade.
-    ir.async_delete_issue(
-        hass, DOMAIN, f"{LEGACY_DELETION_ISSUE_PREFIX}{event['id']}"
-    )
     ir.async_create_issue(
         hass,
         DOMAIN,
@@ -906,8 +907,8 @@ class EntityDeletionRepairFlow(RepairsFlow):
             if not backend.write_enabled or not backend.capabilities.supports_delete:
                 return self.async_abort(reason="deletion_write_disabled")
         # A stale open confirmation must not authorize a new deletion after
-        # restoration. Legacy interrupted decisions in the Ledger remain valid.
-        legacy_pending = False
+        # restoration. Interrupted decisions in the Ledger remain valid.
+        pending_decision = False
         if timeline.restoration_for_deletion(event) is not None:
             if await async_close_restored_deletion(self.hass, journal, timeline, backend, event):
                 return self.async_abort(reason="entity_restored")
@@ -916,8 +917,8 @@ class EntityDeletionRepairFlow(RepairsFlow):
                     state = await self.hass.async_add_executor_job(deletion_decision_state, backend, event)
                 except Exception:
                     return self.async_abort(reason="history_backend_unavailable")
-                legacy_pending = state in ("delete_pending", "keep_pending")
-                if not legacy_pending:
+                pending_decision = state in ("delete_pending", "keep_pending")
+                if not pending_decision:
                     return self.async_abort(reason="entity_restored")
         try:
             accepted = await journal.async_enqueue_deletion_request(
@@ -929,7 +930,7 @@ class EntityDeletionRepairFlow(RepairsFlow):
                     "approved": (approved or []) if decision == "delete" else [],
                     "status": "queued",
                 },
-                allow_new=lambda: legacy_pending or timeline.restoration_for_deletion(event) is None,
+                allow_new=lambda: pending_decision or timeline.restoration_for_deletion(event) is None,
             )
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Could not queue deletion decision for %s", event["entity_id"])

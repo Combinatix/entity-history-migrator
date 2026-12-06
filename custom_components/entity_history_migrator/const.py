@@ -3,7 +3,7 @@
 from homeassistant.const import Platform
 
 DOMAIN = "entity_history_migrator"
-VERSION = "0.9.2-dev.1"
+VERSION = "0.9.2"
 
 PLATFORMS = [Platform.SENSOR, Platform.BUTTON, Platform.BINARY_SENSOR]
 
@@ -15,7 +15,7 @@ MONITORING_HEARTBEAT_SECONDS = 60
 
 JOURNAL_STORAGE_VERSION = 1
 JOURNAL_STORAGE_KEY = f"{DOMAIN}.journal"
-JOURNAL_SCHEMA = "timeline-processing-v1"
+JOURNAL_SCHEMA = "timeline-processing-v2"
 
 STATUS_PENDING = "pending"
 STATUS_ANALYZING = "analyzing"

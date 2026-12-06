@@ -1,6 +1,6 @@
 # Entity History Migrator — Developer Guide
 
-**Implemented:** 0.9.1 · **Updated:** 2026-12-05
+**Implemented:** 0.9.2 · **Updated:** 2026-12-06
 
 Technical reference for the current source, component boundaries and history operations. Planned behavior is confined to the final design section and is not implemented. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
 
@@ -65,7 +65,7 @@ entity_history_migrator/
 └── brand/
 ```
 
-Package marker files are omitted where they contain no component logic. Worker is at integration root but executes Migrator work only in 0.9.1; Orphanic Scanner is independent.
+Package marker files are omitted where they contain no component logic. Worker is at integration root but executes Migrator work only in 0.9.2; Orphanic Scanner is independent.
 
 ## Integration and shared infrastructure
 
@@ -128,7 +128,7 @@ Worker, Registry Listener, startup reconciliation and Repairs share a reload-sta
 **Location:** `migrator/timeline.py`  
 **Storage:** `.storage/entity_history_migrator.timeline`
 
-Append-only lifecycle events (Create, Rename, Delete, Restore) and Baseline observations. Stores identity, alias and time boundaries, not processing state or physical data movement. A Baseline starts at observation time, never claims earlier history and is added only once for a previously unknown active identity. Estimated rename/delete boundaries use recorded coverage to retain Known prefixes; a reconciled Restore starts conservatively at observation time. Existing closed legacy rows retain their prior interpretation; a previously open alias crossing the first 0.9.1 monitoring session does not gain retroactive coverage. A derived RAM index accelerates identity lookup; batch and individual saves publish the in-memory state only after successful storage save.
+Append-only lifecycle events (Create, Rename, Delete, Restore) and Baseline observations. Stores identity, alias and time boundaries, not processing state or physical data movement. A Baseline starts at observation time, never claims earlier history and is added only once for a previously unknown active identity. Estimated rename/delete boundaries use recorded coverage to retain Known prefixes; a reconciled Restore starts conservatively at observation time. The clean-start format requires Baseline or Create as the first lifecycle fact. No legacy normalization or redundant ownership_start/Rename fields; closed intervals without observed monitoring coverage are Unknown. A derived RAM index accelerates identity lookup; batch and individual saves publish the in-memory state only after successful storage save.
 
 Example:
 
@@ -179,7 +179,7 @@ Persistent requests, analysis, decisions, write plans and processing state for r
 
 Journal supports restart recovery; failed writes are not automatically retried. Separate deletion requests (`queued`, `review`, `failed`) are keyed by storage identity and event ID. Rename revisions are not yet bound to storage identity (FUT-003 in TESTS).
 
-Journal reconciliation indexes entries by Registry ID in RAM. Startup deletion checks load completion evidence once per identity; skip reconstruction only with a recorded deleted marker, completed Keep/Delete and no outstanding request. Missing or incomplete evidence retains recovery; read failures do not establish completion. 0.9.1 adds optional `unknown_intervals` to rename analysis rows; existing Journal and Ledger schemas remain readable. Unknown candidate windows are not approval or write windows.
+Journal reconciliation indexes entries by Registry ID in RAM. Startup deletion checks load completion evidence once per identity; skip reconstruction only with a recorded deleted marker, completed Keep/Delete and no outstanding request. Missing or incomplete evidence retains recovery; read failures do not establish completion. Journal schema is `timeline-processing-v2`; older schema is rejected. Four write-claim entry points reuse a common implementation. Unknown candidate intervals remain in `unknown_intervals`. Unknown candidate windows are not approval or write windows.
 
 ### Ledger
 
@@ -196,7 +196,7 @@ Example of the current view of segments:
 | A | `sensor.bbb` | `sensor.ccc` | 10:00 | 11:00 |
 | A | `sensor.bbb` | `sensor.ccc` | 12:00 | 13:00 |
 
-Migrated segments retain their original logical alias; their current physical alias is `sensor.ccc`. The latest tracked state is selected per exact start/stop interval. `deleted_removed` prevents replay from reviving removed history. Archived history and new `deleted-marker:` audit rows are outside tracked segments. A new deletion audit marker retains the deletion event ID without authorizing any physical interval; Known segments are prepared separately. Old markers and tracked states are preserved. Ledger is passive; it has no background task.
+Migrated segments retain their original logical alias; their current physical alias is `sensor.ccc`. The latest tracked state is selected per exact start/stop interval. `deleted_removed` prevents removed history from becoming active again. Archived history and zero-length `deleted-marker:` audit rows are outside tracked segments. Deletion audit markers retain the event ID without authorizing any physical interval; Known segments are prepared separately. Legacy bootstrap/replay is removed. Completed migration plans with missing required operation evidence fail instead of guessing the physical location. Ledger is passive; it has no background task.
 
 ### Ownership and entity identity
 
@@ -204,7 +204,7 @@ Migrated segments retain their original logical alias; their current physical al
 
 `registry_entry_id` identifies an entity; Entity ID is a time-dependent alias. Rename changes the alias, not the identity.
 
-The model attributes an alias to an identity over a time interval. Missing initial ownership boundaries in legacy events can fall back to the Unix epoch; this does not independently prove ownership.
+The model attributes an alias to an identity over a time interval. The first Baseline/Create observation and recorded monitoring coverage delimit proven history; no epoch fallback.
 
 ```text
 Registry Entry ID A
@@ -228,7 +228,7 @@ Intervals are half-open `[start, stop)`; observed Delete–Restore gaps are unow
 
 ### Automatic migration
 
-Worker derives Known closed intervals for the current identity and resolves physical locations through Ledger. It skips removed segments and treats segments already stored under the target alias as trusted. Unknown candidates are logged as `UNKNOWN WINDOW action=deferred` and stored in Journal; no Unknown record queries or Conflict Repair are added in 0.9.1. Persisted write windows must match a derived Known interval and may not expand their approved scope.
+Worker derives Known closed intervals for the current identity and resolves physical locations through Ledger. It skips removed segments and treats segments already stored under the target alias as trusted. Unknown candidates are logged as `UNKNOWN WINDOW action=deferred` and stored in Journal; no Unknown record queries or new Conflict Repair are enabled in 0.9.2. Persisted write windows must match a derived Known interval and may not expand their approved scope. Missing write plans are rejected rather than reconstructed.
 
 | Analysis result | Decision |
 |---|---|
@@ -368,12 +368,12 @@ Agreed for the owner's pre-release test environment (2026-12-06). A deliberate m
 
 #### Archive Ledger — temporary administrator Action
 
-Proposed Action `entity_history_migrator.archive_ledger`, explicitly invoked in Developer Tools → Actions by the owner after a verified backup. No execution as part of normal setup, diagnostics or automatic upgrade. Use the existing linked backend; confirm the target and exact reserved source measurement `_entity_history_migrator_meta`. Generate the archive name using the date `_entity_history_migrator_meta_archived_YYYY_MM_DD`, then `_1`, `_2`, etc. for collisions. Never overwrite or merge into an existing archive. Distinguish this metadata archive from archival of an entity's measurement history.
+Historical transition Action `entity_history_migrator.archive_ledger` (implemented in 0.9.2-dev.1, removed in 0.9.2), explicitly invoked in Developer Tools → Actions by the owner after a verified backup. No execution as part of normal setup, diagnostics or automatic upgrade. Use the existing linked backend; confirm the target and exact reserved source measurement `_entity_history_migrator_meta`. Generate the archive name using the date `_entity_history_migrator_meta_archived_YYYY_MM_DD`, then `_1`, `_2`, etc. for collisions. Never overwrite or merge into an existing archive. Distinguish this metadata archive from archival of an entity's measurement history.
 
 - Transition build 0.9.2-dev.1: the existing 0.9.1 engine loads normally. Require idle state and no lifecycle changes during the Action, reuse the existing shared history lock and idle gate, and recheck the gate and storage identity before removal. Detach the Registry Listener and close Worker admission immediately before removing the verified source; no separate Maintenance Mode. Disable EHM afterward; do not reload or restart the transition build with the discarded Ledger and old stores. If finalization fails, retain the archive and backup and do not reload until resolved. This is a manual development cutover, not crash-atomic archival.
 - Copy only the exact active Ledger measurement to the unused archive measurement, preserving every field, value/type, tag and timestamp; verify full content equivalence apart from the measurement name and verify unchanged source before removing it. Count equality alone is insufficient. Use exact reviewed measurement predicate and bounded coverage of all source points; no bucket-wide delete. Verify the source is empty and archive intact. No other history or archive measurements may be modified. Verify against an isolated bucket first.
 - Empty source: no-op with a clear result. If verification or copying fails, do not delete the source. If removal fails after verified copy, preserve the archive, report the failure and block cutover until resolved. Never treat a partial reset as complete. Do not assume database atomicity against external writers. Report archive name and counts without credentials.
-- Run `entity_history_migrator.archive_ledger` from Developer Tools → Actions with `dry_run: true` first; to execute set `dry_run: false` and `confirm: true` after a verified backup. The Action reports the destination, bucket and record count. It is temporary and will be removed once the transition is verified. Implementation and execution are distinct: a build never authorizes or triggers archival. No new permanent Archive Ledger list.
+- In 0.9.2-dev.1 the owner ran `entity_history_migrator.archive_ledger` in preview and execution mode, and reported success for all 1,045 records (see TESTS). The Action has been removed in 0.9.2. Implementation and execution are distinct: a build never authorizes or triggers archival. No new permanent Archive Ledger list.
 
 #### Cutover
 
@@ -382,9 +382,9 @@ Proposed Action `entity_history_migrator.archive_ledger`, explicitly invoked in 
 3. Start 0.9.2 with empty ownership metadata and the verified empty active Ledger. Record new Baseline observations; all prior history is pre-baseline, not automatically Known. No bulk inventory or migration of old records on setup. Preserve archived Ledger measurement(s) and historical data. Verify Ignore List and fresh baseline/session/Journal state.
 4. Unknown old schemas, mixed generations or incomplete reset must fail safely rather than silently rebuild ownership or delete data. Normal restart/crash recovery within the new model remains required. A future full install and public upgrade policy must be tested separately.
 
-#### Source review — removal candidates for 0.9.2
+#### Source review — clean-start cleanup
 
-Review of 0.9.1 source at [1e7e304](https://github.com/Combinatix/entity-history-migrator/commit/1e7e304410a98fd765a54b334ea35eaea0a2d016). These are proposed changes, not implemented fixes.
+Review of 0.9.1 source at [1e7e304](https://github.com/Combinatix/entity-history-migrator/commit/1e7e304410a98fd765a54b334ea35eaea0a2d016). 0.9.2 implements the Timeline, Ownership, Journal, legacy Ledger, missing-plan Worker and obsolete per-event Repair cleanup below. Current-format pending-decision support, existing retained backend/Orphanic configuration compatibility and `current_alias_start()` remain. Broader backend scoping, Worker COPY/DELETE refactoring and Ledger query reduction remain pending.
 
 | Component | Remove/simplify after clean start | Preserve |
 |---|---|---|
@@ -463,7 +463,7 @@ EHM cannot prevent HA's InfluxDB integration from writing new samples under a re
 
 ### 0.9.x — Build sequence
 
-0.9.2 prepares and simplifies infrastructure for the explicit development clean start above, including operation metadata and diagnostics, without activating the new resolution policy. 0.9.3 activates ownership analysis, gap handling, conflict resolutions, and aggregate Repairs. See [ROADMAP](../ROADMAP.md). Review exact source structures, backend capabilities and regression impact with the owner before approving 0.9.2; the plan is not build approval.
+0.9.2 is the initial clean-start infrastructure build; runtime acceptance and remaining shared scope/operation metadata infrastructure are pending. 0.9.3 is planned to activate ownership analysis, gap handling, conflict resolutions and aggregate Repairs after backend and recovery review. See [ROADMAP](../ROADMAP.md).
 
 ### 0.9.x — Aggregated Migrator Repairs
 

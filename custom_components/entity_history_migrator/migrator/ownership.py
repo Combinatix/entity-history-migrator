@@ -4,9 +4,6 @@ from __future__ import annotations
 
 from typing import Any, TypedDict
 
-EPOCH = "1970-01-01T00:00:00.000000Z"
-
-
 class OwnershipInterval(TypedDict):
     """One half-open interval owned by one entity ID."""
 
@@ -35,8 +32,7 @@ def _partition_closed_interval(
 ) -> tuple[list[OwnershipInterval], list[UnknownInterval]]:
     """Partition an alias interval using only observed monitoring coverage.
 
-    Closed historical intervals before the first recorded session retain their
-    legacy interpretation. Coverage is never retroactively invented. For a
+    Coverage is never retroactively invented. For a
     reconciled rename, both endpoint aliases are candidates in its final gap.
     """
     if start >= stop:
@@ -50,14 +46,6 @@ def _partition_closed_interval(
         unknown.append({"entity_id": entity_id, "start": left, "stop": right})
         if final and estimated and target and target != entity_id:
             unknown.append({"entity_id": target, "start": left, "stop": right})
-
-    if not coverage or stop < coverage[0][0]:
-        if estimated:
-            gap(start, stop, final=True)
-        else:
-            known.append({"entity_id": entity_id, "start": start, "stop": stop,
-                          "baseline": baseline})
-        return known, unknown
 
     cursor = start
     for session_start, session_stop in coverage:
@@ -92,27 +80,14 @@ def derive_interval_coverage(
 
     ordered = tuple(sorted(events, key=lambda item: str(item["event_timestamp"])))
     first = ordered[0]
-    first_type = str(first.get("event_type", "rename"))
-
-    if first_type == "rename":
-        active_entity_id = str(first.get("previous_entity_id", first.get("old_entity_id", "")))
-        active_start = str(first.get("ownership_start") or EPOCH)
-        baseline = first.get("ownership_start") is None
-    elif first_type == "delete":
-        active_entity_id = str(first.get("entity_id", ""))
-        active_start = str(first.get("ownership_start") or EPOCH)
-        baseline = False
-    elif first_type in {"create", "baseline"}:
-        active_entity_id = None
-        active_start = None
-        baseline = False
-    else:
+    first_type = first["event_type"]
+    if first_type not in {"create", "baseline"}:
         raise OwnershipTimelineError(
             f"Timeline cannot start with lifecycle event {first_type!r}"
         )
-
-    if first_type not in {"create", "baseline"} and not active_entity_id:
-        raise OwnershipTimelineError("Timeline does not identify its initial entity")
+    active_entity_id = None
+    active_start = None
+    baseline = False
 
     intervals: list[OwnershipInterval] = []
     unknown: list[UnknownInterval] = []
@@ -121,7 +96,7 @@ def derive_interval_coverage(
     previous_event: dict[str, Any] | None = None
 
     for event in ordered:
-        event_type = str(event.get("event_type", "rename"))
+        event_type = str(event["event_type"])
         timestamp = str(event["event_timestamp"])
 
         if previous_timestamp is not None and timestamp < previous_timestamp:
@@ -140,9 +115,9 @@ def derive_interval_coverage(
 
         elif event_type == "rename":
             previous_entity_id = str(
-                event.get("previous_entity_id", event.get("old_entity_id", ""))
+                event["previous_entity_id"]
             )
-            new_entity_id = str(event.get("entity_id", event.get("new_entity_id", "")))
+            new_entity_id = str(event["entity_id"])
             if active_entity_id is None or previous_entity_id != active_entity_id:
                 raise OwnershipTimelineError(
                     "Timeline discontinuity: expected current alias "
@@ -226,7 +201,7 @@ def derive_interval_coverage(
 def derive_ownership_intervals(
     events: tuple[dict[str, Any], ...] | list[dict[str, Any]],
 ) -> tuple[str | None, list[OwnershipInterval]]:
-    """Compatibility view: only Known intervals may authorize a DB operation."""
+    """Only Known intervals may authorize a DB operation."""
     current, known, _ = derive_interval_coverage(events)
     return current, known
 

@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.2 — 2026-12-06 — Clean-start metadata infrastructure
+
+- Remove temporary Archive Ledger Action following the owner's manual archive and reset. Reject old Timeline fields and Journal schema; verify the active Ledger is empty and no stale monitoring or Journal data exists before a fresh Timeline start. Remove stale Migrator issues only after fresh-start checks. Preserve the existing config entry, Orphanic Ignore List and history.
+- Remove redundant Timeline ownership and legacy Rename fields, first-event epoch fallback, pre-monitoring Known exceptions, historical Journal conversions and Ledger bootstrap/replay. Deletion audit markers use the event timestamp without claiming an ownership interval. Require persisted per-window write plans and refuse missing completed Ledger evidence. Retain normal crash recovery and current operation decisions.
+- Consolidate Journal write claim routines and derive analysis coverage once; attach monitoring context only to the final detached lifecycle snapshot. Adapt isolated tests to observed monitoring sessions, rejection of old format and missing plans.
+- New conflict policy, per-measurement scope, gap processing, transfer and aggregate Repairs are not activated. Remaining infrastructure work is tracked in ROADMAP. Runtime fresh-start/reload/lifecycle verification pending.
+
 ## 0.9.2-dev.1 — 2026-12-06 — Temporary Ledger archive transition
 
 - Add administrator-only Archive Ledger Action with read-only preview by default and explicit backup confirmation for writes. Preserve the existing 0.9.1 engine and metadata formats; no automatic reset or refactoring in this transition build.
