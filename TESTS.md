@@ -2,7 +2,8 @@
 
 **Last updated:** 2026-12-06 (selected 0.9.1 runtime evidence)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.9.1` (monitoring coverage; selected runtime checks passed)  
+**Feature-branch test build:** `0.9.2-dev.1` (Ledger archive transition; live DB verification pending)  
+**Previous monitoring build:** `0.9.1` (selected runtime checks passed)  
 **Previous lifecycle build:** `0.9.0` (selected runtime scenarios PASS; remaining scenarios below)  
 **Previous development baseline:** `0.8.23` (CI, idle reload and synthetic runtime synchronization PASS; remaining DB scenarios open)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  

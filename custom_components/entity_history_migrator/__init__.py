@@ -30,6 +30,7 @@ from .const import (
 )
 from .helpers import async_history_operation, async_run_write
 from .diagnostics_tests import async_register_diagnostics
+from .ledger_archive_action import async_register_archive_action
 from .migrator.journal import ProcessingJournal
 from .migrator.ledger import (
     completed_deletion_ids,
@@ -605,6 +606,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             async_register_diagnostics(hass, trace)
         )
 
+    hass.data[DOMAIN][entry.entry_id]["unregister_archive"] = async_register_archive_action(
+        hass, entry, backend, timeline, trace, _orphanic_scan_gate, unsubscribe_registry,
+    )
+
     entry.async_create_background_task(
         hass,
         async_worker(hass, entry, timeline, journal, backend, trace),
@@ -653,6 +658,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     domain_data = hass.data.get(DOMAIN, {})
     entry_data = domain_data.get(entry.entry_id)
+    if entry_data is not None and "unregister_archive" in entry_data:
+        await entry_data["unregister_archive"]()
     if entry_data is not None and "unregister_diagnostics" in entry_data:
         await entry_data["unregister_diagnostics"]()
     if entry_data is not None and (stop_monitoring := entry_data.get("stop_monitoring")):

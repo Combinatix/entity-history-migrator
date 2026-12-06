@@ -344,6 +344,10 @@ def main() -> int:
     timeline_tests["run_tests"](COMPONENT)
     check(True, "Lifecycle, Timeline and Monitoring diagnostics passed")
 
+    archive_tests = runpy.run_path(str(ROOT / "scripts" / "test_ledger_archive.py"))
+    archive_tests["run_tests"](COMPONENT)
+    check(True, "Isolated Ledger archive scope, collision and verification tests passed")
+
     python_files = sorted(COMPONENT.rglob("*.py")) + [Path(__file__)]
     for path in python_files:
         source = path.read_text(encoding="utf-8")

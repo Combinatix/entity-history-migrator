@@ -62,3 +62,20 @@ run_test:
           max: 5
           step: 1
           mode: box
+
+archive_ledger:
+  name: Archive Ledger
+  description: Temporary administrator-only development cutover. Back up the database and EHM stores first. Run only when Migrator is idle and do not change entities during the operation. Successful archival stops new lifecycle processing until EHM is disabled.
+  fields:
+    dry_run:
+      name: Dry run
+      description: Preview the destination and record count without changing data.
+      default: true
+      selector:
+        boolean:
+    confirm:
+      name: Confirm backup and archive
+      description: Confirm a verified backup and authorization to archive the active Ledger. Required when Dry run is off.
+      default: false
+      selector:
+        boolean:

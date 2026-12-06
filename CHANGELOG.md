@@ -2,6 +2,12 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.2-dev.1 — 2026-12-06 — Temporary Ledger archive transition
+
+- Add administrator-only Archive Ledger Action with read-only preview by default and explicit backup confirmation for writes. Preserve the existing 0.9.1 engine and metadata formats; no automatic reset or refactoring in this transition build.
+- Archive the reserved active Ledger measurement to a unique dated name, preserving the existing Ledger's exact integer field, tag set and nanosecond timestamps. Refuse unexpected schemas, destination collisions, active/unresolved work or changed storage identity. Verify full point equality before removal, then verify archive and empty source. Stop new lifecycle admission before removal; disable EHM afterward without restarting this build.
+- Only delete the reserved active Ledger measurement within the observed timestamp range. No entity history or Orphanic Ignore List changes. Runtime verification in an isolated bucket remains required.
+
 ## 0.9.1 — 2026-12-05 — Monitoring coverage and interval derivation
 
 - Append global monitoring_start/monitoring_stop events to Timeline, separate from entity lifecycle queries. Store the session ID, running state and last_seen in a small independent HA Store; checkpoint every 60 seconds when the lifecycle queue is drained. Clean unload stops at listener detachment; crash recovery uses the matching durable watermark or a later successfully recorded session fact.
