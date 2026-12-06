@@ -730,7 +730,7 @@ def run_tests(component: Path) -> None:
     status_tree = ast.parse((component / "migrator" / "status.py").read_text(encoding="utf-8"))
     constants_tree = ast.parse((component / "const.py").read_text(encoding="utf-8"))
     status_scope = {"Counter": Counter, "DOMAIN": "entity_history_migrator",
-                    "ISSUE_PREFIX": "history_conflict_", "LEGACY_DELETION_ISSUE_PREFIX": "entity_deleted_"}
+                    "ISSUE_PREFIX": "history_conflict_", "DELETION_ISSUE_FAMILY": "entity_deleted_"}
     for node in constants_tree.body:
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id.startswith("STATUS_"):
             status_scope[node.targets[0].id] = ast.literal_eval(node.value)
