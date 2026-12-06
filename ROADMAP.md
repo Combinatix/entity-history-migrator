@@ -2,14 +2,14 @@
 
 **Current source:** 0.9.1 (monitoring coverage test build, not released)  
 **Last stable packaged baseline:** 0.7.13  
-**Updated:** 2026-12-05
+**Updated:** 2026-12-06
 
 Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | Baseline accepted; end-to-end safety tests pending |
-| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.1 monitoring coverage; ownership and Repairs design pending |
+| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.1 selected runtime checks passed; 0.9.2 and 0.9.3 scope agreed for planning |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -17,15 +17,23 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 
 ## 0.9.x — History ownership
 
-0.9.0 established persistent lifecycle tracking; recorded runtime evidence includes the 11/11 synthetic suite, startup/reload, live Create/Rename/Delete/Restore and a reconciled offline Rename. 0.9.1 adds global monitoring coverage, Known/Unknown interval partitioning and four isolated diagnostics. Runtime verification of the new build is required. Full ownership analysis and conflict resolution remain pending.
+0.9.0 established persistent lifecycle tracking; recorded runtime evidence includes the 11/11 synthetic suite, startup/reload, live Create/Rename/Delete/Restore and a reconciled offline Rename. 0.9.1 adds global monitoring coverage, Known/Unknown interval partitioning and four isolated diagnostics. Selected 0.9.1 runtime checks passed (see [TESTS](TESTS.md)); crash recovery, offline Delete/Restore and full database safety verification remain open. Full ownership analysis and conflict resolution remain pending.
 
 - [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2): detect foreign or unknown history on Create, Rename and Restore, including non-overlapping and target-only history. Proven same-identity history may migrate automatically only when safe.
 - [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3): aggregate Migrator Repairs by problem type with individual and bulk resolution in the native HA UI.
 - [Issue #4](https://github.com/Combinatix/entity-history-migrator/issues/4): Ledger terminology change deferred beyond the next build; exact version and compatibility design require approval.
-- Retain the database-only Ledger and shared history lock. Resolve ownership transfer, legacy evidence, Merge, Ignore, archive, recovery and upgrade rules before implementation.
+- Retain the database-only Ledger and shared history lock. The agreed ownership and resolution rules are in the Developer Guide. Concrete data formats, backend scope, recovery and implementation still require review.
 - Verify ownership and migration/deletion/restoration regressions. Orphanic remains read-only.
 
-Technical requirements and open decisions: [Developer Guide](docs/DEVELOPER_GUIDE.md#planned-architecture-changes).
+### 0.9.2 — Infrastructure & Refactoring (planned)
+
+Review Timeline, Journal, Ledger, ownership derivation, Worker and backend first. Simplify redundant code and variables; prepare shared Known/Unknown/Foreign history structures, per-gap processing status, operation and Merge metadata, ownership transfer/termination/archive representation, domain/unit eligibility and precisely scoped backend operations. Add focused regression and diagnostic tests. Preserve current active behavior; do not activate the new conflict processing in this build. No build authorized yet.
+
+### 0.9.3 — Ownership & Conflict Resolution (planned)
+
+Activate ownership analysis on lifecycle changes, gap processing, pre-baseline Rename decisions, Entity ID reuse detection, Merge/Rename/Archive/Delete resolution and re-analysis before migration. Remove Migrator Ignore. Aggregate Migrator Repairs while preserving individual scopes and decisions. Retain independent Orphanic scanning and the existing global gate; register successfully archived aliases through the existing Orphanic Ignore List. Verify actual database behavior in an isolated bucket. No build authorized yet.
+
+Technical requirements and open implementation decisions: [Developer Guide](docs/DEVELOPER_GUIDE.md#planned-architecture-changes).
 
 ## 0.10.x — Orphanic Deletion (provisional)
 
@@ -44,6 +52,11 @@ Bug fixes, optimization and incremental improvements. Doctor (failure diagnostic
 ## 2.0.0 — Reference Inspector
 
 Separate module and HA device to detect broken Entity ID references after lifecycle changes. Read-only discovery; explicit approval for repairs; no blanket configuration rewrite. Detailed design deferred; not a 1.0.0 prerequisite.
+
+## Future modules and capabilities (unscheduled)
+
+- **Convertor:** separate HA device/module for historical unit conversion, including numerical value conversion between compatible units. Migrator preserves original measurements; no conversion in 0.9.x.
+- **Undo Merge:** future possibility only, where retained operation metadata and current physical history allow safe separation. No per-record backup or promise of reversibility.
 
 ## Related documents
 

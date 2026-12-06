@@ -44,6 +44,12 @@ Working branch for 0.9.x: `feature/ownership-0.9.0` (branched from the 0.8.23 do
 - Preserve unique IDs, device identifiers, storage keys, schemas, Repair IDs, backend abstraction and existing behavior unless approved otherwise. Design upgrades and recovery before changing persisted formats.
 - Use native HA UI and English text. Share code only where genuinely shared; avoid unnecessary folders, abstractions and duplication. Preserve the Migrator/Orphanic boundary and shared infrastructure.
 
+### Design principles
+
+Prefer simple, readable and maintainable solutions for normal Home Assistant use. Entity IDs should be changed for a good reason, not routinely for its own sake; keeping EHM running minimizes unobserved changes. Do not invent elaborate machinery solely for hypothetical combinations of lifecycle events. Document accepted limitations instead, while retaining explicit approval, exact operation scope, ownership checks and data safety. Reuse existing mechanisms before introducing new persistent stores, abstractions or parallel processing paths.
+
+Development builds before the first public release do not need downgrade compatibility or conversion machinery solely for hypothetical external installations. Preserve existing history and metadata evidence; review necessary storage changes and backups with the owner. This is not authorization to reset storage or rewrite history.
+
 ## 4. Issues, ideas and roadmap
 
 Use Issues as the backlog. Search for duplicates; record the problem, expected behavior, reproduction, evidence, alternatives, safety and acceptance criteria as applicable. Separate facts from hypotheses. Use existing labels and link related design, tests, checkpoints and commits. Follow the privacy rules below.

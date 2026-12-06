@@ -364,50 +364,74 @@ Run while Migrator is idle. Use native Reload config entry to measure callbacks.
 
 ### 0.9.x — Ownership conflict rule
 
+Agreed design (2026-12-06), not yet implemented. Stable Registry Entry ID identifies the owner; Entity ID is an alias. Domain and unit/measurement distinguish scopes within an alias.
+
 | Existing history | Decision |
 |---|---|
 | None | Automatic migration, if needed |
-| Demonstrably same Registry Entry ID | Automatic migration/merge only when safe |
-| Different Registry Entry ID | Conflict Repair |
-| Unknown ownership | Conflict Repair |
+| Known: proven same Registry Entry ID | Automatic migration only when safe |
+| Foreign: proven different Registry Entry ID | Conflict Repair |
+| Unknown: ownership unproven | Explicit decision via Conflict Repair when relevant |
 
-Check all relevant existing history under the target Entity ID on Create, Rename and Restore, including zero-source cases. Also query Unknown history on both source and target aliases during unobserved monitoring gaps; if records exist, handle as Unknown ownership under the same conflict policy. No records means no gap-related Repair. History before a Baseline requires the same ownership assessment. The exact resolution actions remain open; Ignore is a candidate for removal, not a decided change. Foreign or unknown ownership is a conflict regardless of temporal overlap. Same identity alone does not permit overwriting or losing records.
+Check all relevant existing history under the target Entity ID on Create, Rename and Restore, including zero-source and non-overlapping history. Foreign and Unknown target history requires a decision even without temporal overlap. A same-identity Restore or rename-back does not revive terminated ownership. No automatic migration may overwrite or remove unresolved Unknown or Foreign history.
+
+### 0.9.x — Monitoring gaps and pre-baseline history
+
+Use a shared Unknown history analysis mechanism, not independent processing engines.
+
+- Give each monitoring gap a stable ID and durable Journal processing status (initially `unchecked`). On startup, analyze gaps relevant to detected lifecycle changes, including known source and target alias candidates. Do not inventory every registered alias on every restart. An unchanged alias may require ownership assessment when a subsequent lifecycle change makes the gap relevant.
+- Query actual records; no records means no gap Repair. Group findings by full Entity ID (including domain), unit/measurement and relevant interval. Mark a gap `checked` only after successful analysis and durable recording of the evaluated results; DB failure leaves it unchecked. Checked status is not proof of ownership and must not suppress a later relevant unevaluated scope. Exact status/scope representation remains a design review item.
+- Leave intermediate aliases not known to Migrator to Orphanic when absent from Registry and State Machine. Reuse of an intermediate alias during downtime may be invisible.
+- No separate pre-baseline scan on installation. Existing registered entities retain their earlier history untouched; Orphanic discovers unregistered physical aliases subject to its normal definition.
+- At Rename, if earlier pre-baseline history under the source exists, offer an explicit choice: Migrate all history (recommended), or Migrate known history only. Recommendation applies only when units/domains are compatible and no other ownership conflict prevents it. Declining the additional migration leaves that history intact for Orphanic when eligible; it does not transfer ownership or ignore a blocking target conflict.
+- Known limitations: missed intermediate aliases and exact transition times; indistinguishable histories of different owners under the same Entity ID and unit without reliable ownership evidence. Do not add blanket scans or speculative reconstruction to solve these cases. Record the limitations, preserve data and require decisions for detectable ambiguous scopes.
 
 ### 0.9.x — Ledger as the ownership authority
 
 Keep the separate database-only Ledger. No per-sample identity metadata or second persistent copy. Extend lookup by physical Entity ID across registry identities; any RAM cache must be derived, invalidatable and storage-scoped.
 
 - One record cannot have two owners; unproven or ambiguous ownership is Unknown.
-- Keep is not consent to transfer ownership; Restore cannot revive ended or transferred ownership.
-- Missing or inconsistent Ledger must not authorize unsafe writes.
-- Preserve historical evidence and deterministic IDs. Design backward-compatible reading, interval splitting, transfer, archive and tombstone semantics before implementation. Legacy epoch fallback cannot by itself prove ownership.
+- Ledger describes effective ownership and physical location. Merge assigns the selected history to the target Registry identity and ends the previous ownership of that scope. Keep is not consent to transfer; Restore cannot revive ended or transferred ownership.
+- Journal records the operation, not a second ownership authority. Prepare Merge metadata: operation ID, timestamp, original and target Registry IDs (unknown where unproven), original and target Entity IDs, precise intervals, units/measurements and record counts. Retain sufficient scope information for potential later separation; do not implement Undo Merge or retain per-record backups now.
+- Missing or inconsistent Ledger must not authorize unsafe writes. Preserve historical evidence and deterministic IDs. Review interval splitting, transfer, termination, archive and tombstone semantics before implementation. Legacy epoch fallback cannot by itself prove ownership. Preserve existing history and metadata; no speculative downgrade/conversion machinery for development builds.
 
-[Issue #4](https://github.com/Combinatix/entity-history-migrator/issues/4): proposed field rename `logical_entity_id` → `original_entity_id` (alias at origin), `physical_entity_id` → `stored_entity_id` (database location). Existing names remain in use. Deferred beyond the next build; version and schema migration require approval.
+[Issue #4](https://github.com/Combinatix/entity-history-migrator/issues/4): proposed field rename `logical_entity_id` → `original_entity_id` (alias at origin), `physical_entity_id` → `stored_entity_id` (database location). Existing names remain in use. Deferred beyond the next build; version and schema changes require approval.
 
 ### 0.9.x — Serialization of database operations
 
 Retain the shared `history_lock` described in [Synchronization and shared helpers](#synchronization-and-shared-helpers); no sole-writer refactor or new metadata queue. Keep Orphanic scans independent. Design durable lifecycle jobs, storage identity binding, revision checks, revalidation and recovery for the new model.
 
+Retain Worker priority for approved conflict resolutions before automatic migrations. Remove the blocking history, verify the result, update durable evidence and re-analyze before admitting the dependent migration. A job becomes Ready only when no blocking conflict remains. Reuse existing Worker processing rather than build a general dependency graph. Failed or unresolved conflicts remain visible and block the affected migration. The existing Migrator gate continues to protect Orphanic scans.
+
 ### 0.9.x — Conflict resolution
 
-Extend existing Conflict Repairs (see [Aggregated Migrator Repairs](#09x--aggregated-migrator-repairs)), not a parallel mechanism. Open proposals:
+Extend existing Conflict Repairs (see [Aggregated Migrator Repairs](#09x--aggregated-migrator-repairs)), not a parallel mechanism.
 
-| Question | Proposed direction |
+| Action | Agreed rule |
 |---|---|
-| Merge with temporal overlap | Disallow |
-| Merge foreign history | Explicit ownership transfer |
-| Merge unknown history | Explicit acceptance of ownership |
-| Ignore | Valid only for the specific evaluated conflict |
-| Archival | Preserve audit of history origin |
-| Old Ledger | Safe upgrade without loss of evidence |
+| Merge | Explicit adoption/transfer to the target owner; compatible units and same domain required |
+| Rename | Move the reviewed conflicting history to another eligible Entity ID |
+| Archive | Move reviewed history to a unique unused archive alias in the original domain, record archive in Ledger and operation in Journal |
+| Delete | Remove only explicitly approved history scope, with verification |
+| Ignore | Remove from Migrator; leave undecided Repair open |
 
-Prevent duplicate or revived ownership after transfer. Resolve exact overlap/point-collision and unit-conversion policy, Ignore scope, legacy evidence, archive and recovery before implementation. EHM cannot prevent HA's InfluxDB integration from writing new samples under a reused alias.
+Keep/Delete for deleted entities remains separate; deletion must not remove unapproved Unknown or archived history. Conflict Repairs close only after resolution, not by ignoring an obstacle. Re-analyze after resolutions.
+
+Retain Home Assistant unit-class compatibility (e.g. V/mV, °C/°F) and identical custom units; reject incompatible units and different domains. Review the existing blanket unitless exemption against the agreed compatibility rule. Preserve original measurements and values; no numerical conversion in Migrator. A separate future Convertor module is unscheduled. Temporal overlap alone is not a categorical Merge ban; point collisions can make an explicitly approved Merge irreversible (accepted limitation). Do not promise Undo Merge. Exact collision handling, approval wording and verification still require implementation review; automatic migration must not destroy data.
+
+An archive alias may use a suffix such as `counter.foo_bar_archived_2026_12_04`, with uniqueness and live Registry/State Machine/backend checks. Preserve archive scope and known origin; exclude archived history from automatic ownership migration. After successful archival, add the archive alias to the existing storage-scoped Orphanic Ignore List via its public mechanism. Orphanic remains an independent auditor: no reads of Migrator Timeline, Journal or Ledger. User can remove the ignored alias later. If Ignore List persistence fails, archival remains valid and Orphanic can report the archive at its next scan. No separate Archive List.
+
+EHM cannot prevent HA's InfluxDB integration from writing new samples under a reused alias. Verify exact unit-scoped count/copy/delete capability and preservation of unrelated records before enabling new resolution paths. Counts alone do not prove content equality (Issue #5).
+
+### 0.9.x — Build sequence
+
+0.9.2 prepares and simplifies infrastructure, including operation metadata and diagnostics, without activating the new resolution policy. 0.9.3 activates ownership analysis, gap handling, conflict resolutions, and aggregate Repairs. See [ROADMAP](../ROADMAP.md). Review exact source structures, backend capabilities and regression impact with the owner before approving 0.9.2; the plan is not build approval.
 
 ### 0.9.x — Aggregated Migrator Repairs
 
 [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3): aggregate Repairs by problem type; support individual and bulk decisions.
 
-Proposed UI: separate Entity Deletion and History Conflicts issues with pending counts. Reuse native group navigation, Select All and explicit subsets; consider device grouping only with reliable evidence. Offer Keep/Delete for selected deletion entries; bulk conflict actions only for independently eligible entries. Conflict categories, Merge/Ignore and archive mapping remain open.
+Proposed UI: separate Entity Deletion and History Conflicts issues with pending counts. Reuse native group navigation, Select All and explicit subsets; consider device grouping only with reliable evidence. Offer Keep/Delete for selected deletion entries; bulk conflict actions only for independently eligible entries. Use the agreed conflict actions above; detailed grouping, action eligibility and archive mapping still require UI design review.
 
 Aggregate presentation only. Preserve per-identity/event/revision decisions, storage identity, approved scope, durable processing and individual outcomes. Revalidate each entry before approval and execution; new or changed entries cannot inherit approval. Preserve restoration, global scan gate, unresolved and failed items. Close only when none remain. Upgrade must reconcile legacy per-entity Repairs without losing work or duplicating approvals. Detailed UI and job admission require approval.
 

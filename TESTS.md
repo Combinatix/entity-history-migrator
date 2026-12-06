@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-05 (0.9.0 runtime evidence and 0.9.1 test plan)  
+**Last updated:** 2026-12-06 (selected 0.9.1 runtime evidence)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.9.1` (monitoring coverage; runtime verification pending)  
+**Feature-branch test build:** `0.9.1` (monitoring coverage; selected runtime checks passed)  
 **Previous lifecycle build:** `0.9.0` (selected runtime scenarios PASS; remaining scenarios below)  
 **Previous development baseline:** `0.8.23` (CI, idle reload and synthetic runtime synchronization PASS; remaining DB scenarios open)  
 **User-reported Orphanic test versions:** `0.8.0` (first scan failed), `0.8.1` (111 orphans displayed)  
@@ -349,8 +349,14 @@ Remaining 0.9.0 scenarios: live identity reuse, offline Delete, real startup cap
 
 ### 0.9.1 — Monitoring coverage (test candidate)
 
-- Isolated/native CI exercises the same 15 diagnostic routines, including monitoring lifecycle, recovery, gaps, persistence; test injected stores, not actual HA disk or InfluxDB. Verify exact CI outcome by commit. Runtime acceptance pending.
-- **NOT TESTED:** Deploy with backup; verify first MONITORING START, small separate monitoring Store, heartbeat after 60 s without rewriting Timeline, clean reload MONITORING STOP/START, no extra Baselines; run `test: all` for 15/15 PASS.
-- **NOT TESTED:** Create and increment a fresh test Counter during monitoring; Disable EHM; increment, rename, increment; Enable. Verify known pre-detach interval, two Unknown alias candidates only for the actual gap, no gap in write plan, count-verified migration of Known data. Independently query both aliases and timestamps to confirm unknown records remain untouched. Repeat unchanged alias across reload, offline Delete and Restore, existing baseline and upgrade boundaries.
-- **NOT TESTED:** Abrupt stop in isolated HA test instance; recover only to matching last_seen or later durably recorded live fact; verify no inferred coverage beyond that boundary. Simulate storage failure, pending event queue, failed capture and shutdown during event processing; no heartbeat extension or new jobs after loss of confidence. Database outages can delay event processing and the heartbeat conservatively. Do not force a crash on production HA.
-- Unknown candidates are deferred (no new Conflict Repair or ownership transfer). Verify existing approval scopes and deletion markers with disposable history; real DB concurrency, recovery, full point content and full conflict policy remain pending.
+**Verification — 2026-12-06 (local date; trace timestamps 2026-12-05 UTC):** exact source [1e7e304](https://github.com/Combinatix/entity-history-migrator/commit/1e7e304410a98fd765a54b334ea35eaea0a2d016), [CI 47580740796](https://github.com/Combinatix/entity-history-migrator/actions/runs/47580740796): validate and native-ha-compatibility PASS. Sanitized summary of user-provided trace, diagnostic response, Store contents and DB export; no private identifiers or raw exports committed.
+
+| Scenario | Status | Result / evidence |
+|---|---|---|
+| Setup and Developer Action | **PASS** | SETUP 3.130 s, MONITORING START, Worker start, four existing restoration notices. All 15 diagnostics PASS, zero failures/errors/skips, 10.014 s; 200 stress operations, peak lock concurrency 1. Monitoring tests used isolated stores, including zero Timeline heartbeat writes and two injected storage failures. |
+| Persistent heartbeat | **PASS (reported Store evidence)** | Matching session, running true, last_seen 23:17:56.076712 UTC after startup at 23:15:52.962910; confirms watermark advanced. Actual Timeline file modification time was not independently checked. |
+| Clean reload | **PASS** | Unload 0.006 s, clean stop 23:19:38.270358, new session starts 23:19:38.283589 (13.231 ms gap); SETUP 2.244 s, no extra Baseline trace. |
+| Offline Rename | **PASS (Known scope)** | Fresh counter, clean disable/enable, estimated Rename. Known interval 41.008432 s; 20 records (4 measurements) copied and source deletion count-verified. Both endpoint aliases reported Unknown for the 45.537045 s gap, action deferred; no gap write in trace. Source CSV confirms three retained gap measurements; complete independent target export/point equality not supplied. |
+| Orphanic after offline Rename | **PASS (reported count)** | Scan found 15 remaining source records (3 measurements, 5 fields each), consistent with retained source CSV. No full inventory regression established. |
+
+Remaining NOT TESTED: unchanged alias across reload and later Rename, offline Delete/Restore, real abrupt stop and recovery in isolated HA, live storage failure and capture/shutdown races, full baseline/upgrade boundary regression, full target point/tag equality, destructive decisions and recovery. No forced production crash. Unknown candidates remain deferred in 0.9.1; no new Conflict Repair or ownership transfer. Test the planned unit-scoped operations and conflict policy in a disposable bucket before activation. Isolated/native diagnostics do not prove actual HA disk or InfluxDB write safety.
