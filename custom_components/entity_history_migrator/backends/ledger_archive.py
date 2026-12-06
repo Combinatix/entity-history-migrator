@@ -75,6 +75,18 @@ def _snapshot(client, settings, measurement: str) -> frozenset[LedgerPoint]:
     return frozenset(points)
 
 
+def _has_points(client, settings, measurement: str) -> bool:
+    """Check name occupancy without assuming an existing archive's schema."""
+    query = (
+        f'from(bucket: {json.dumps(settings["bucket"])})\n'
+        f'  |> range(start: time(v: {MIN_NS}), stop: time(v: {MAX_NS}))\n'
+        f'  |> filter(fn: (r) => r._measurement == {json.dumps(measurement)})\n'
+        '  |> limit(n: 1)'
+    )
+    return any(table.records for table in
+               client.query_api().query(query, org=settings["organization"]))
+
+
 def prepare_archive(backend, date: str) -> ArchivePlan:
     """Pick an unused destination and capture the exact source."""
     if not re.fullmatch(r"[0-9]{4}_[0-9]{2}_[0-9]{2}", date):
@@ -85,7 +97,7 @@ def prepare_archive(backend, date: str) -> ArchivePlan:
         prefix = f"{SOURCE}_archived_{date}"
         for index in range(10000):
             destination = prefix if index == 0 else f"{prefix}_{index}"
-            if not _snapshot(client, backend.settings, destination):
+            if not _has_points(client, backend.settings, destination):
                 return ArchivePlan(destination, points)
         raise RuntimeError("No unused Ledger archive name found")
     finally:
@@ -101,7 +113,7 @@ def copy_archive(backend, plan: ArchivePlan) -> None:
     try:
         if _snapshot(client, backend.settings, SOURCE) != plan.points:
             raise RuntimeError("Ledger changed after review; no archive written")
-        if _snapshot(client, backend.settings, plan.destination):
+        if _has_points(client, backend.settings, plan.destination):
             raise RuntimeError("Archive destination is no longer empty")
         records = []
         for original in plan.points:
