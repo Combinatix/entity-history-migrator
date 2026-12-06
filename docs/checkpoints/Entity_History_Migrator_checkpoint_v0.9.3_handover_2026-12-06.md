@@ -57,3 +57,7 @@ This logging change is planned for 0.9.4; not implemented. Do not publish actual
 2. Review exact source against the Developer Guide, especially analysis admission on Create/Rename/Restore, Journal scope status, physical Ledger ownership and write/recovery paths.
 3. Propose a concrete 0.9.4 scope and test matrix for owner approval; 0.9.5 aggregation remains provisional.
 4. Preserve current storage and existing history unless a separate explicit decision requires changes. No build has been approved beyond the test-only correction.
+
+## Handover verification addendum — 2026-12-06
+
+The corrected source/test baseline CI [47712602797](https://github.com/Combinatix/entity-history-migrator/actions/runs/47712602797) was subsequently observed complete: validate PASS and native-ha-compatibility PASS. The initial checkpoint commit `2bd30cf7326d7b5c6e480326ddcb0ac1eea3be00` changes only documentation relative to that passing test commit. Its workflow [47712778050](https://github.com/Combinatix/entity-history-migrator/actions/runs/47712778050) was still in progress at verification. All integration files are identical to the runtime-tested commit; verify the latest documentation HEAD workflow on resumption. Full database content verification remains outstanding.

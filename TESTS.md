@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-06 (0.9.3 runtime handover)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.9.3` (selected runtime regressions PASS; complete database safety and corrected CI pending)  
+**Feature-branch test build:** `0.9.3` (selected runtime regressions PASS; corrected CI PASS; complete database safety pending)  
 **Previous clean-start build:** `0.9.2` (selected runtime regressions PASS)  
 **Previous transition build:** `0.9.2-dev.1` (Ledger archive Action completed)  
 **Previous monitoring build:** `0.9.1` (selected runtime checks passed)  
@@ -404,7 +404,7 @@ Exact installed source: [c9381cc](https://github.com/Combinatix/entity-history-m
 | ID | Scenario | Version | Status | Result / evidence |
 |---|---|---:|---|---|
 | ST-018 | Static/isolated and native compatibility of original test candidate | 0.9.3 | **PARTIAL** | [CI 47707695719](https://github.com/Combinatix/entity-history-migrator/actions/runs/47707695719): validate PASS; native-ha-compatibility FAIL at obsolete `flux._LEDGER_MEASUREMENT` assertion in `test_imports_and_identity`. Earlier native marker/lookup/COPY-query checks passed. Initial source commit also had a stale history-lock-count assertion, corrected before this run. Preserve both failures as test regressions. |
-| ST-019 | Native Ledger identity test correction | 0.9.3 | **NOT TESTED** | Test-only [d5e4656](https://github.com/Combinatix/entity-history-migrator/commit/d5e465653a0494af0e92a4d16631a2fdb9dba298) replaces obsolete constant assertion with the instance prefix assertion; existing synthetic two-ID and marker tests remain. [CI 47712602797](https://github.com/Combinatix/entity-history-migrator/actions/runs/47712602797) queued at handover preparation. Verify actual result before declaring CI green. Integration source unchanged. |
+| ST-019 | Native Ledger identity test correction | 0.9.3 | **PASS — static** | Test-only [d5e4656](https://github.com/Combinatix/entity-history-migrator/commit/d5e465653a0494af0e92a4d16631a2fdb9dba298) replaces obsolete constant assertion with the instance prefix assertion; existing synthetic two-ID and marker tests remain. [CI 47712602797](https://github.com/Combinatix/entity-history-migrator/actions/runs/47712602797) completed: validate and native-ha-compatibility both PASS. Integration source unchanged. |
 | EH-056 | Clean start and instance Ledger initialization | 0.9.3 | **PASS** | Setup 22:07:56, 705 Baselines, LEDGER INITIALIZED, Monitoring and Worker started; setup 45 ms. Owner confirmed the instance-specific measurement and initialization record in Grafana. No comprehensive old/other Ledger or pre-baseline data comparison. |
 | EH-057 | Reload and existing Ledger marker verification | 0.9.3 | **PASS** | 22:14:43, clean stop/start, LEDGER VERIFIED, no duplicate Baselines, gap 20.444 ms; setup 19 ms. Second enable at 22:25:10 also verified marker. Independent post-reload marker count was not explicitly reported. |
 | EH-058 | Runtime diagnostics, all 15 tests | 0.9.3 | **PASS** | Owner-provided Action result 15/15, zero failures/errors/skips, 10.023 s. Contention 10.002 s wait, peak active 1; stress 20 tasks/200 operations, peak active 1. Cancellation, executor drain, isolated Timeline and Monitoring all passed. |
