@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-06 (Ledger archive runtime response and clean-start build)  
+**Last updated:** 2026-12-06 (0.9.2 selected runtime acceptance)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.9.2` (clean-start infrastructure; runtime pending)  
+**Feature-branch test build:** `0.9.2` (clean-start infrastructure; selected runtime regressions PASS)  
 **Previous transition build:** `0.9.2-dev.1` (Ledger archive Action completed)  
 **Previous monitoring build:** `0.9.1` (selected runtime checks passed)  
 **Previous lifecycle build:** `0.9.0` (selected runtime scenarios PASS; remaining scenarios below)  
@@ -363,7 +363,7 @@ Remaining 0.9.0 scenarios: live identity reuse, offline Delete, real startup cap
 
 Remaining NOT TESTED: unchanged alias across reload and later Rename, offline Delete/Restore, real abrupt stop and recovery in isolated HA, live storage failure and capture/shutdown races, full baseline/upgrade boundary regression, full target point/tag equality, destructive decisions and recovery. No forced production crash. Unknown candidates remain deferred in 0.9.1; no new Conflict Repair or ownership transfer. Test the planned unit-scoped operations and conflict policy in a disposable bucket before activation. Isolated/native diagnostics do not prove actual HA disk or InfluxDB write safety.
 
-### 0.9.2 — Planned clean-start and archive acceptance (NOT TESTED)
+### 0.9.2 — Clean-start and archive acceptance criteria
 
 - Isolated Ledger archive: exact point content, timestamp and all tags/fields preserved, unrelated measurements unchanged, archive-name collision suffix, empty source no-op, copy/verification failure leaves source intact, removal failure retains verified archive; refuse active writes and storage mismatch. No production execution before backup and explicit owner approval.
 - Clean metadata start with existing HA configuration and measurement history: remove only the three agreed active stores after verified archive; preserve Ignore List and archive; new Baselines and monitoring session, no automatic migration or imported ownership, no stale EHM issues. Reject mixed/old formats and incomplete reset safely. Compare representative unrelated history before/after.
@@ -374,4 +374,23 @@ Remaining NOT TESTED: unchanged alias across reload and later Rename, offline De
 - Source commit [d5f0eeb](https://github.com/Combinatix/entity-history-migrator/commit/d5f0eeb358656ce71329a4d2331d38d9c1d8768d), [CI](https://github.com/Combinatix/entity-history-migrator/actions/runs/47697621352): static validation and native HA compatibility both PASS.
 - **PASS — Action response:** the owner supplied a read-only preview reporting 1,045 Ledger records, available dated destination and `source_unchanged: true`, followed by execution reporting 1,045 archived records, `status: archived` and `source_empty: true`. The Action verifies exact source/archive point equality and empty source. No independent full-bucket comparison was supplied; the evidence is the Action response, not a separate audit.
 - **PASS — user confirmed:** after disabling EHM, the owner confirmed backup/reset preparations and removal of the three active metadata stores; the Ignore List is to be retained. No raw metadata, database target name or runtime entity identifiers are committed.
-- **NOT TESTED:** 0.9.2 clean initialization, reload and live lifecycle regressions; compare retained Ignore List and archive, run all 15 diagnostics, and test a new disposable entity with samples recorded after its Create/Baseline. No new conflict policy yet.
+- Subsequent 0.9.2 runtime evidence is recorded below. Independent archive and unrelated-history comparison remains NOT TESTED.
+
+### 0.9.2 — Runtime regression evidence (2026-12-06)
+
+Exact installed source: [c9381cc](https://github.com/Combinatix/entity-history-migrator/commit/c9381ccc79f80795d2711bd1bff56b8757dfa483), branch `feature/ownership-0.9.0`. [CI run 47700585799](https://github.com/Combinatix/entity-history-migrator/actions/runs/47700585799): both validate and native-ha-compatibility completed successfully. Evidence supplied by the owner in the development chat: diagnostic Action response, UTC trace excerpts, Grafana display/export and Orphanic scan/Ignore trace. Entity aliases A–D below are sanitized names for a single newly created test Counter in the existing private bucket, not a disposable bucket. No raw runtime logs, identifiers or exports are retained in Git.
+
+| ID | Scenario | Version | Status | Result / evidence |
+|---|---|---:|---|---|
+| ST-017 | Static/isolated validation and native HA compatibility | 0.9.2 | **PASS — static** | Both CI jobs successful for the exact source commit above; native HA compatibility is not production runtime evidence. |
+| EH-047 | Clean metadata initialization | 0.9.2 | **PASS** | 20:58:19 UTC: 704 Baselines at one snapshot timestamp; new monitoring session, Worker started, setup 0.021 s. Existing configuration retained. Full installation and independent preservation audit not tested. |
+| EH-048 | All 15 runtime diagnostic Action tests | 0.9.2 | **PASS** | 20:59:29–39 UTC: 15/15 passed, zero failed/skipped/errors, 10.012 s. Six synchronization, five Timeline and four Monitoring checks. Lock stress 200 operations, peak active 1; executor drained before follower; heartbeat made zero Timeline writes. Isolated storage/monitoring fixtures, not a real crash during a database write. |
+| EH-049 | Idle reload following clean initialization | 0.9.2 | **PASS** | 21:00:16 UTC: unload 0.005 s, setup 0.012 s, clean stop and distinct new monitoring session; observed coverage gap 9.806 ms; no repeated Baseline in trace. |
+| EH-050 | New Counter A → B | 0.9.2 | **PASS** | Create 21:03:49, Rename 21:04:33 UTC; one Known interval, 11 HA state measurements / 66 field records, zero unknown target records in checked scope. Observed and ready Ledger entries, COPY/DELETE verified, WRITE DONE 21:05:16. Analysis 0.018 s, write elapsed from trace 0.112 s. Owner confirmed Grafana displayed history after refresh; export supplied. |
+| EH-051 | Repeated Rename B → C | 0.9.2 | **PASS** | 21:13:22–21:14:07 UTC: two separate logical intervals resolved to physical B; 66 records each, 132 total / 22 state measurements, both COPY/DELETE verifications and ready Ledger entries succeeded. Analysis 0.041 s, write 0.197 s. |
+| EH-052 | Delete C → Keep → Restore same identity | 0.9.2 | **PASS** | Delete 21:15:38 UTC, zero-length deleted marker; third observed segment with 66 records. Keep decision 21:15:47, pending and complete markers with 198 records and three deleted_kept segments of 66 each. Restore 21:16:00 UTC used same Registry Entry ID; deletion Repair closed. No history delete requested. |
+| EH-053 | Rename C → D after Restore | 0.9.2 | **PASS** | 21:17:35–21:18:17 UTC: four Known intervals (A, B, C before Delete, C after Restore), 66 records each, 264 total / 44 state measurements. The 22.440155 s Delete–Restore gap excluded from all write scopes. All four COPY/DELETE checks and ready Ledger entries succeeded. Analysis 0.079 s, write 0.437 s. |
+| EH-054 | Reload with populated metadata | 0.9.2 | **PASS** | 21:20:30 UTC: unload 0.005 s, setup 0.021 s, clean stop and distinct new session, coverage gap 10.509 ms. No repeated Baseline or setup failure in supplied trace. No extended post-reload trace or additional migration after this reload supplied. |
+| EH-055 | Orphanic Scan and retained Ignore List | 0.9.2 | **PASS** | 21:22:26–37 UTC: scan 11.302 s, 520 physical IDs, 119 orphans including 116 ignored. Two subsequent Ignore operations accepted the remaining 2 + 1 findings. Existing Ignore List survived the clean start; independent inventory comparison, post-ignore rescan and persistence of newly added entries after another reload not verified. |
+
+**Acceptance:** selected runtime regressions passed; no regression observed in the supplied scenarios. COPY/DELETE verification establishes field-record counts in the reviewed windows, not full point equality (timestamps, values, fields, additional tags and collision behavior; Issue #5). No pre-baseline Rename test was performed; the owner deferred it until the new policy is implemented. No real destructive deletion decision, conflict resolution, offline lifecycle scenario, interrupted-write recovery, malformed/mixed-store startup or separate full installation test was performed in 0.9.2. No independent audit of the archived Ledger or unrelated production history. Full ownership policy and remaining infrastructure are still pending; see ROADMAP and Developer Guide. This is not a public release or authorization for further production write tests.

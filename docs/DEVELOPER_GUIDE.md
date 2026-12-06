@@ -463,7 +463,7 @@ EHM cannot prevent HA's InfluxDB integration from writing new samples under a re
 
 ### 0.9.x — Build sequence
 
-0.9.2 is the initial clean-start infrastructure build; runtime acceptance and remaining shared scope/operation metadata infrastructure are pending. 0.9.3 is planned to activate ownership analysis, gap handling, conflict resolutions and aggregate Repairs after backend and recovery review. See [ROADMAP](../ROADMAP.md).
+0.9.2 is the initial clean-start infrastructure build; selected runtime regressions passed (see [TESTS](../TESTS.md#092--runtime-regression-evidence-2026-12-06)). Remaining shared scope/operation metadata infrastructure and full database safety verification are pending. 0.9.3 is planned to activate ownership analysis, gap handling, conflict resolutions and aggregate Repairs after backend and recovery review. See [ROADMAP](../ROADMAP.md).
 
 ### 0.9.x — Aggregated Migrator Repairs
 
