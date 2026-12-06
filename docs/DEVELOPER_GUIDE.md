@@ -362,6 +362,44 @@ Run while Migrator is idle. Use native Reload config entry to measure callbacks.
 
 **Full ownership revision not yet implemented.** 0.9.0 adds lifecycle tracking; 0.9.1 adds monitoring coverage and Unknown candidate intervals as the foundation. The following sections describe agreed direction and open proposals. Detailed design and implementation require approval. Milestone scope: [ROADMAP](../ROADMAP.md).
 
+### 0.9.x — Development clean start
+
+Agreed for the owner's pre-release test environment (2026-12-06). A deliberate metadata reset replaces the previously considered legacy-format conversion. Preserve all measurement history. The old Ledger is archived, not discarded; keep a matched backup of Timeline, Journal, Monitoring and Ledger for audit/recovery. Retain the existing HA configuration entry, device/unique IDs, linked backend and storage-scoped Orphanic Ignore List. No blanket removal of HA storage, Registry entries, ignored entities or unrelated measurements. No automatic reset on install/upgrade.
+
+#### Archive Ledger — temporary administrator Action
+
+Proposed Action `entity_history_migrator.archive_ledger`, explicitly invoked in Developer Tools → Actions by the owner after a verified backup. No execution as part of normal setup, diagnostics or automatic upgrade. Use the existing linked backend; confirm the target and exact reserved source measurement `_entity_history_migrator_meta`. Generate the archive name using the date `_entity_history_migrator_meta_archived_YYYY_MM_DD`, then `_1`, `_2`, etc. for collisions. Never overwrite or merge into an existing archive. Distinguish this metadata archive from archival of an entity's measurement history.
+
+- Provide a maintenance-only execution path: stop new lifecycle processing and Worker admissions, drain pending work and in-flight writes, and exclude other EHM history operations. Do not resume the old engine after archiving its active Ledger. Require explicit confirmation, check storage identity and refuse a busy or unresolved state. Determine the delivery/registration mechanism before implementation so the Action remains callable without running old metadata writers or loading old formats into the new engine.
+- Copy only the exact active Ledger measurement to the unused archive measurement, preserving every field, value/type, tag and timestamp; verify full content equivalence apart from the measurement name and verify unchanged source before removing it. Count equality alone is insufficient. Use exact reviewed measurement predicate and bounded coverage of all source points; no bucket-wide delete. Verify the source is empty and archive intact. No other history or archive measurements may be modified. Verify against an isolated bucket first.
+- Empty source: no-op with a clear result. If verification or copying fails, do not delete the source. If removal fails after verified copy, preserve the archive, report the failure and block cutover until resolved. Never treat a partial reset as complete. Do not assume database atomicity against external writers. Report archive name and counts without credentials.
+- Action is temporary and will be removed once the transition is verified. Implementation and execution are distinct: a build never authorizes or triggers archival. No new permanent Archive Ledger list.
+
+#### Cutover
+
+1. Confirm backup and idle state; archive the active Ledger and verify successful completion. Keep old metadata and archived Ledger together for possible manual restoration.
+2. With EHM fully stopped, back up/move only the three active stores (`entity_history_migrator.timeline`, `entity_history_migrator.journal`, `entity_history_migrator.monitoring`) out of the active storage location. Keep `entity_history_migrator.orphanic`. Remove only stale EHM migration/deletion Repairs that refer to the discarded metadata, not unrelated HA issues. Do not restart the old engine in between.
+3. Start 0.9.2 with empty ownership metadata and the verified empty active Ledger. Record new Baseline observations; all prior history is pre-baseline, not automatically Known. No bulk inventory or migration of old records on setup. Preserve archived Ledger measurement(s) and historical data. Verify Ignore List and fresh baseline/session/Journal state.
+4. Unknown old schemas, mixed generations or incomplete reset must fail safely rather than silently rebuild ownership or delete data. Normal restart/crash recovery within the new model remains required. A future full install and public upgrade policy must be tested separately.
+
+#### Source review — removal candidates for 0.9.2
+
+Review of 0.9.1 source at [1e7e304](https://github.com/Combinatix/entity-history-migrator/commit/1e7e304410a98fd765a54b334ea35eaea0a2d016). These are proposed changes, not implemented fixes.
+
+| Component | Remove/simplify after clean start | Preserve |
+|---|---|---|
+| Timeline / lifecycle listener | `ownership_start`, duplicate legacy Rename keys, `_normalize_event()` conversion, legacy `RenameTimeline` / `RenameEvent` aliases and unused `rename_events_through()`; remove `monitoring_aware` if every deletion is a current-format audit marker | Baseline/Create/Rename/Delete/Restore, stable event IDs, capture ordering, estimated boundaries, monitoring sessions, persistent save semantics |
+| Ownership | First-event Rename/Delete epoch fallback, pre-monitoring legacy Known interval exception, old key fallbacks; derive intervals once and pass derived coverage explicitly | Unknown gaps, half-open intervals, current monitoring boundary and valid open/closed interval derivation |
+| Journal | `_ledger_model_version`, `_measurement_count_model_version`, old `approved_replace` and missing-old-analysis-field conversions; common claim implementation | Durable approved scope, storage binding, current revision checks, failed/superseded states and recovery of current-format interrupted jobs |
+| Ledger | Legacy baseline bootstrap and replay of pre-Ledger completed writes in `ensure_ledger()`, `_journal_plan()` / `_events_through_id()` where only used by replay, legacy non-marker deletion branch and epoch fallbacks in decision markers | Recording new Known segments, physical location, idempotent metadata, verified deletion and ownership termination; existing startup completion optimization and live recovery |
+| Worker | Legacy reconstruction of missing approved write plans in `_async_build_write_plan()`; reuse common validation/COPY/DELETE verification and claim mechanics where genuinely shared | Mandatory persisted exact scope, verification, stale checks, failure handling and normal retry/recovery, Worker priority and shared lock |
+| Repairs | Old informational deletion issue compatibility after explicit stale-issue cleanup; review legacy Ledger-only interrupted-decision exception | Current deletion/restoration workflow, queued approvals, stale-dialog safety; do not remove active pending-decision support merely because its comments say legacy |
+| Orphanic / backend configuration | Remove old scan-cache cleanup or legacy backend configuration branches only if actual retained storage/config has been verified compatible | Existing Ignore List, independent scan and gate, existing config entry, backend abstraction |
+
+Do not globally remove epoch constants: full-history inventory and explicit pre-baseline queries still need a history lower bound, but it is never evidence of ownership. `current_alias_start()` has diagnostic coverage; remove it only together with an intentional test revision if genuinely unused. Keep `old_entity_id` where supplied by HA Registry event payloads; do not confuse it with duplicate persisted Timeline keys. Review Journal's self-contained approval snapshots separately from Timeline redundancy. Issue #4 terminology is still deferred unless specifically approved.
+
+Use explicit new-format schema validation, not silent fallback, after the deliberate reset. Source line reduction is a goal, not a quota. Reassess the exact diff, tests and API contracts before the build. Do not activate new conflict rules or remove Migrator Ignore until 0.9.3 unless scope is separately approved.
+
 ### 0.9.x — Ownership conflict rule
 
 Agreed design (2026-12-06), not yet implemented. Stable Registry Entry ID identifies the owner; Entity ID is an alias. Domain and unit/measurement distinguish scopes within an alias.
@@ -393,7 +431,7 @@ Keep the separate database-only Ledger. No per-sample identity metadata or secon
 - One record cannot have two owners; unproven or ambiguous ownership is Unknown.
 - Ledger describes effective ownership and physical location. Merge assigns the selected history to the target Registry identity and ends the previous ownership of that scope. Keep is not consent to transfer; Restore cannot revive ended or transferred ownership.
 - Journal records the operation, not a second ownership authority. Prepare Merge metadata: operation ID, timestamp, original and target Registry IDs (unknown where unproven), original and target Entity IDs, precise intervals, units/measurements and record counts. Retain sufficient scope information for potential later separation; do not implement Undo Merge or retain per-record backups now.
-- Missing or inconsistent Ledger must not authorize unsafe writes. Preserve historical evidence and deterministic IDs. Review interval splitting, transfer, termination, archive and tombstone semantics before implementation. Legacy epoch fallback cannot by itself prove ownership. Preserve existing history and metadata; no speculative downgrade/conversion machinery for development builds.
+- Missing or inconsistent Ledger must not authorize unsafe writes. Preserve historical evidence and deterministic IDs. Review interval splitting, transfer, termination, archive and tombstone semantics before implementation. No legacy epoch fallback in the clean-start model. Preserve measurement history and archived metadata evidence as described in the development clean-start section; no speculative downgrade/conversion machinery.
 
 [Issue #4](https://github.com/Combinatix/entity-history-migrator/issues/4): proposed field rename `logical_entity_id` → `original_entity_id` (alias at origin), `physical_entity_id` → `stored_entity_id` (database location). Existing names remain in use. Deferred beyond the next build; version and schema changes require approval.
 
@@ -425,7 +463,7 @@ EHM cannot prevent HA's InfluxDB integration from writing new samples under a re
 
 ### 0.9.x — Build sequence
 
-0.9.2 prepares and simplifies infrastructure, including operation metadata and diagnostics, without activating the new resolution policy. 0.9.3 activates ownership analysis, gap handling, conflict resolutions, and aggregate Repairs. See [ROADMAP](../ROADMAP.md). Review exact source structures, backend capabilities and regression impact with the owner before approving 0.9.2; the plan is not build approval.
+0.9.2 prepares and simplifies infrastructure for the explicit development clean start above, including operation metadata and diagnostics, without activating the new resolution policy. 0.9.3 activates ownership analysis, gap handling, conflict resolutions, and aggregate Repairs. See [ROADMAP](../ROADMAP.md). Review exact source structures, backend capabilities and regression impact with the owner before approving 0.9.2; the plan is not build approval.
 
 ### 0.9.x — Aggregated Migrator Repairs
 
@@ -433,7 +471,7 @@ EHM cannot prevent HA's InfluxDB integration from writing new samples under a re
 
 Proposed UI: separate Entity Deletion and History Conflicts issues with pending counts. Reuse native group navigation, Select All and explicit subsets; consider device grouping only with reliable evidence. Offer Keep/Delete for selected deletion entries; bulk conflict actions only for independently eligible entries. Use the agreed conflict actions above; detailed grouping, action eligibility and archive mapping still require UI design review.
 
-Aggregate presentation only. Preserve per-identity/event/revision decisions, storage identity, approved scope, durable processing and individual outcomes. Revalidate each entry before approval and execution; new or changed entries cannot inherit approval. Preserve restoration, global scan gate, unresolved and failed items. Close only when none remain. Upgrade must reconcile legacy per-entity Repairs without losing work or duplicating approvals. Detailed UI and job admission require approval.
+Aggregate presentation only. Preserve per-identity/event/revision decisions, storage identity, approved scope, durable processing and individual outcomes. Revalidate each entry before approval and execution; new or changed entries cannot inherit approval. Preserve restoration, global scan gate, unresolved and failed items. Close only when none remain. Upgrade from the new 0.9.2 format to aggregated Repairs must reconcile existing per-entity decisions without losing work or duplicating approvals; the explicit pre-0.9.2 clean start is a separate maintenance operation. Detailed UI and job admission require approval.
 
 ### 0.10.x — Orphanic deletion
 
