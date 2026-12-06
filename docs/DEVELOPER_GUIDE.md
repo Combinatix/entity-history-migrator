@@ -402,7 +402,7 @@ Use explicit new-format schema validation, not silent fallback, after the delibe
 
 ### 0.9.x — Ownership conflict rule
 
-Agreed design (2026-12-06), not yet implemented. Stable Registry Entry ID identifies the owner; Entity ID is an alias. Domain and unit/measurement distinguish scopes within an alias.
+Agreed design (2026-12-06), not yet implemented. Stable Registry Entry ID identifies the owner; Entity ID is an alias. Ownership and history operation scopes use full Entity ID (including domain), time interval and Registry identity where known, not individual measurements or units.
 
 | Existing history | Decision |
 |---|---|
@@ -418,7 +418,7 @@ Check all relevant existing history under the target Entity ID on Create, Rename
 Use a shared Unknown history analysis mechanism, not independent processing engines.
 
 - Give each monitoring gap a stable ID and durable Journal processing status (initially `unchecked`). On startup, analyze gaps relevant to detected lifecycle changes, including known source and target alias candidates. Do not inventory every registered alias on every restart. An unchanged alias may require ownership assessment when a subsequent lifecycle change makes the gap relevant.
-- Query actual records; no records means no gap Repair. Group findings by full Entity ID (including domain), unit/measurement and relevant interval. Mark a gap `checked` only after successful analysis and durable recording of the evaluated results; DB failure leaves it unchecked. Checked status is not proof of ownership and must not suppress a later relevant unevaluated scope. Exact status/scope representation remains a design review item.
+- Query actual records; no records means no gap Repair. Group findings by full Entity ID (including domain) and relevant interval; retain unit/measurement information for compatibility assessment, not separate ownership or write scopes. Mark a gap `checked` only after successful analysis and durable recording of the evaluated results; DB failure leaves it unchecked. Checked status is not proof of ownership and must not suppress a later relevant unevaluated scope. Exact status/scope representation remains a design review item.
 - Leave intermediate aliases not known to Migrator to Orphanic when absent from Registry and State Machine. Reuse of an intermediate alias during downtime may be invisible.
 - No separate pre-baseline scan on installation. Existing registered entities retain their earlier history untouched; Orphanic discovers unregistered physical aliases subject to its normal definition.
 - At Rename, if earlier pre-baseline history under the source exists, offer an explicit choice: Migrate all history (recommended), or Migrate known history only. Recommendation applies only when units/domains are compatible and no other ownership conflict prevents it. Declining the additional migration leaves that history intact for Orphanic when eligible; it does not transfer ownership or ignore a blocking target conflict.
@@ -455,11 +455,13 @@ Extend existing Conflict Repairs (see [Aggregated Migrator Repairs](#09x--aggreg
 
 Keep/Delete for deleted entities remains separate; deletion must not remove unapproved Unknown or archived history. Conflict Repairs close only after resolution, not by ignoring an obstacle. Re-analyze after resolutions.
 
-Retain Home Assistant unit-class compatibility (e.g. V/mV, °C/°F) and identical custom units; reject incompatible units and different domains. Review the existing blanket unitless exemption against the agreed compatibility rule. Preserve original measurements and values; no numerical conversion in Migrator. A separate future Convertor module is unscheduled. Temporal overlap alone is not a categorical Merge ban; point collisions can make an explicitly approved Merge irreversible (accepted limitation). Do not promise Undo Merge. Exact collision handling, approval wording and verification still require implementation review; automatic migration must not destroy data.
+Retain Home Assistant unit-class compatibility (e.g. V/mV, °C/°F) and identical custom units; reject incompatible units and different domains for Merge. Review the existing blanket unitless exemption against the agreed compatibility rule.
+
+**Agreed scope rule (2026-12-06):** Compatible units such as V and mV are one history scope. Do not split ownership, Ledger segments, Rename, COPY, DELETE or Merge operations by measurement or unit. Process all measurements within the reviewed entity/time scope together; measurement and unit information is used for compatibility assessment, not for selecting subsets of a write. If the combined history is incompatible, do not offer a partial unit-selective Merge. Preserve original measurements, values and types without numerical conversion or unit normalization. Selective measurement conversion or consolidation belongs to a separate future Convertor device/module, not Migrator; it is unscheduled. Temporal overlap alone is not a categorical Merge ban; point collisions can make an explicitly approved Merge irreversible (accepted limitation). Do not promise Undo Merge. Exact collision handling, approval wording and verification still require implementation review; automatic migration must not destroy data.
 
 An archive alias may use a suffix such as `counter.foo_bar_archived_2026_12_04`, with uniqueness and live Registry/State Machine/backend checks. Preserve archive scope and known origin; exclude archived history from automatic ownership migration. After successful archival, add the archive alias to the existing storage-scoped Orphanic Ignore List via its public mechanism. Orphanic remains an independent auditor: no reads of Migrator Timeline, Journal or Ledger. User can remove the ignored alias later. If Ignore List persistence fails, archival remains valid and Orphanic can report the archive at its next scan. No separate Archive List.
 
-EHM cannot prevent HA's InfluxDB integration from writing new samples under a reused alias. Verify exact unit-scoped count/copy/delete capability and preservation of unrelated records before enabling new resolution paths. Counts alone do not prove content equality (Issue #5).
+EHM cannot prevent HA's InfluxDB integration from writing new samples under a reused alias. Verify entity/time-scoped count/copy/delete behavior, preservation of all original measurements, fields, values, types, timestamps and tags (apart from the intended alias change), and preservation of unrelated records before enabling new resolution paths. Measurement-specific history write APIs are not required by the agreed Migrator scope. Counts alone do not prove content equality (Issue #5).
 
 ### 0.9.x — Build sequence
 
