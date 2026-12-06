@@ -244,7 +244,9 @@ def run_tests(component: Path):
     assert "_async_process_analysis(hass, entry, timeline, journal, trace, backend, job)" in source
     assert "async with lock:" in source  # lifetime lock retained
     integration = (component / "__init__.py").read_text(encoding="utf-8")
-    assert integration.count("async with async_history_operation(") == 2
+    assert integration.count("async with async_history_operation(") == 3
+    assert integration.index("backend.initialize_ledger") < integration.index("await timeline.async_append_baselines(")
+    assert 'source=Startup action=initialize_ledger' in integration
     # Setup timer starts before any backend or store work; Worker retains its
     # independent lifecycle markers, without a second session separator.
     assert integration.index("started = monotonic()") < integration.index("backend = create_backend(")
