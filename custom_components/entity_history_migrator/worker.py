@@ -375,6 +375,13 @@ async def _async_process_segment_write(hass, timeline, journal, trace, backend, 
                 raise WriteVerificationError("Operation marker count mismatch")
             return True
 
+        committed_segments = {row["segment_id"]: row for row in evidence
+                              if row["record_type"] == "segment"}
+        if "migration_complete" in markers:
+            for w in plan:
+                if ((w["source_records"] and w["segment_id"] not in committed_segments)
+                        or (w["unknown_target_records"] and w["target_segment_id"] not in committed_segments)):
+                    raise WriteVerificationError("Completed operation lacks segment evidence")
         if "migration_started" not in markers:
             if evidence:
                 raise WriteVerificationError("Operation evidence exists without start marker")
@@ -398,6 +405,9 @@ async def _async_process_segment_write(hass, timeline, journal, trace, backend, 
             source_now = await count(source, start, stop)
             target_now = await count(target, start, stop)
             archive_now = await count(archive, start, stop) if archive else 0
+            if (sid in committed_segments or "migration_complete" in markers) and (
+                    source_now != 0 or target_now != src_expected):
+                raise WriteVerificationError("Data changed after the segment was committed")
             cleared = f"target_cleared:{target_sid}"
             target_intent = f"target_delete_intent:{target_sid}"
             archive_verified = f"archive_copy_count_verified:{target_sid}"
@@ -421,6 +431,8 @@ async def _async_process_segment_write(hass, timeline, journal, trace, backend, 
                         elif archive_now != conflict:
                             raise WriteVerificationError("Verified archive content count changed")
                     if target_now:
+                        if has_mark(target_intent, conflict):
+                            raise WriteVerificationError("Target contains data after a prior deletion intent")
                         require_current()
                         if (await count(target, start, stop) != conflict
                                 or await count(source, start, stop) != src_expected):
@@ -474,6 +486,8 @@ async def _async_process_segment_write(hass, timeline, journal, trace, backend, 
                 raise WriteVerificationError("Verified source/target count changed")
             source_now = await count(source, start, stop)
             if source_now:
+                if has_mark(source_intent, src_expected):
+                    raise WriteVerificationError("Source contains data after a prior deletion intent")
                 require_current()
                 if source_now != src_expected or await count(target, start, stop) != src_expected:
                     raise WriteVerificationError("Source changed before DELETE")

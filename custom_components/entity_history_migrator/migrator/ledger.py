@@ -106,11 +106,14 @@ def physical_segment_states(backend: HistoryBackend, entity_id: str) -> list[Led
     """Find current claims using all revisions of every historically matching UUID."""
     ids = {row["segment_id"] for row in backend.list_ledger_entries_by_physical(entity_id)
            if row["record_type"] == "segment"}
-    return [
-        row for sid in sorted(ids)
-        for row in latest_segment_states(backend.list_ledger_entries_by_segment(sid)).values()
-        if row["physical_entity_id"] == entity_id and row["segment_state"] != "deleted"
-    ]
+    result = []
+    for sid in sorted(ids):
+        row = latest_segment_states(backend.list_ledger_entries_by_segment(sid)).get(sid)
+        if row is None:
+            raise ValueError("Missing complete Ledger segment history")
+        if row["physical_entity_id"] == entity_id and row["segment_state"] != "deleted":
+            result.append(row)
+    return result
 
 
 def assert_exclusive_scope(backend: HistoryBackend, entity_id: str, start: str,
@@ -525,6 +528,8 @@ def delete_deletion_history(
             if before == 0 and original_count > 0 and intent not in intents:
                 raise DeletionPlanChanged("History disappeared without deletion intent")
             if before:
+                if intent in intents:
+                    raise DeletionPlanChanged("History remains after a prior deletion intent; review required")
                 append_operation_marker(
                     backend, registry_entry_id=str(event["registry_entry_id"]),
                     timeline_event_id=str(event["id"]), operation_id=operation_id,

@@ -100,6 +100,9 @@ def run_tests(component: Path):
                 raise Interrupted()
 
         def delete_records(self, alias, *, start, stop):
+            if self.interrupt == ("before_delete", alias):
+                self.interrupt = None
+                raise Interrupted()
             self.mutations.append(("delete", alias))
             self.data[alias, start, stop] = 0
             if self.interrupt == ("delete", alias):
@@ -199,6 +202,15 @@ def run_tests(component: Path):
         again = Journal()
         await process(backend, plan, again)
         assert again.completed and before == (len(backend.rows), len(backend.mutations))
+        # A committed segment's former alias must not be deleted again,
+        # even if new data happens to have exactly the approved record count.
+        backend.data["sensor.a", start, stop] = 10
+        stale = Journal()
+        await process(backend, plan, stale)
+        assert not stale.completed and "Data changed after the segment was committed" in stale.error
+        assert backend.count_all_history("sensor.a") == 10
+        assert before == (len(backend.rows), len(backend.mutations))
+        backend.data["sensor.a", start, stop] = 0
         next_plan = job(sid, source="sensor.b", target="sensor.c", revision=2)
         again = Journal()
         await process(backend, next_plan, again)
@@ -219,6 +231,24 @@ def run_tests(component: Path):
         journal = Journal()
         await process(backend, plan, journal)
         assert not journal.completed and "lacks verification evidence" in journal.error
+        assert backend.count_all_history("sensor.a") == 10
+        assert all(mutation[0] != "delete" for mutation in backend.mutations)
+
+        # A crash with durable deletion intent but still-populated source
+        # is ambiguous: the source might have been recreated. Do not retry DELETE.
+        backend = Backend()
+        sid = seed(backend)
+        plan = job(sid)
+        backend.interrupt = ("before_delete", "sensor.a")
+        try:
+            await process(backend, plan, Journal())
+        except Interrupted:
+            pass
+        else:
+            raise AssertionError("Expected simulated interruption")
+        journal = Journal()
+        await process(backend, plan, journal)
+        assert not journal.completed and "prior deletion intent" in journal.error
         assert backend.count_all_history("sensor.a") == 10
         assert all(mutation[0] != "delete" for mutation in backend.mutations)
 
