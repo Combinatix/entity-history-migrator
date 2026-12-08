@@ -48,7 +48,13 @@ Working branch for 0.9.x: `feature/ownership-0.9.0` (branched from the 0.8.23 do
 
 Prefer simple, readable and maintainable solutions for normal Home Assistant use. Entity IDs should be changed for a good reason, not routinely for its own sake; keeping EHM running minimizes unobserved changes. Do not invent elaborate machinery solely for hypothetical combinations of lifecycle events. Document accepted limitations instead, while retaining explicit approval, exact operation scope, ownership checks and data safety. Reuse existing mechanisms before introducing new persistent stores, abstractions or parallel processing paths.
 
-Development builds before the first public release do not need downgrade compatibility or conversion machinery solely for hypothetical external installations. Preserve existing history and metadata evidence; review necessary storage changes and backups with the owner. This is not authorization to reset storage or rewrite history.
+### Development storage compatibility policy
+
+Until the owner explicitly decides otherwise, do not implement backward compatibility for changing EHM persistence formats during development. Do not add legacy schema readers, conversion routines, automatic upgrades, fallback formats or downgrade support merely to retain compatibility with earlier development builds. Keep the current schema explicit and reject incompatible persisted formats rather than silently accepting or resetting them.
+
+For every approved build with an incompatible format change, explicitly notify the owner before installation which exact storage file(s) must be backed up and manually removed, and how the current-format store will be recreated. Identify any dependent metadata, pending operations, ownership evidence and database Ledger implications before recommending a reset. A reset is a separate, owner-controlled maintenance step; never automatically remove or recreate an incompatible store, discard historical measurements, or reset the Ledger without explicit approval. Preserve existing history and metadata evidence through appropriate backups. Normal restart and recovery within the current format remain required.
+
+Backward compatibility work resumes only after an explicit owner decision. This policy concerns EHM persistence formats, not native Home Assistant API compatibility.
 
 ## 4. Issues, ideas and roadmap
 
