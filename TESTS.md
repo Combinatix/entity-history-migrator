@@ -430,3 +430,8 @@ Exact installed source: [c9381cc](https://github.com/Combinatix/entity-history-m
 | Actual HA runtime, clean installation, reload, crash and populated bucket regression | NOT TESTED | Owner-controlled isolated HA/InfluxDB environment; no production writes |
 
 A successful fixture test does not prove all real-world points or all external-writer/recovery combinations. Native Reset Repair, storage-generation mismatch handling and full per-operation content verification remain open. No old-format conversion.
+
+#### Initial CI results and DELETE boundary correction
+
+- [CI 48183368731](https://github.com/Combinatix/entity-history-migrator/actions/runs/48183368731) and [CI 48183721379](https://github.com/Combinatix/entity-history-migrator/actions/runs/48183721379): static/isolated and native HA compatibility checks passed; InfluxDB OSS 2.7.12 exact COPY and retry passed for 12 field records. Bounded DELETE failed full-fixture equality; packaging was skipped. Actual Ledger roundtrip was not reached. These failures are retained as regression evidence.
+- Root-cause correction: the [2.7.12 HTTP handler](https://github.com/influxdata/influxdb/blob/v2.7.12/http/delete_handler.go#L289-L304) forwards RFC3339Nano stop unchanged to the [inclusive storage range](https://github.com/influxdata/influxdb/blob/v2.7.12/storage/engine.go#L334-L352). Translate EHM's half-open interval to an inclusive DELETE by subtracting exactly one nanosecond from stop. Preserve nanosecond precision and explicit offsets. Extend the fixture to cover start-1ns, start, stop-1ns, stop and stop+1ns. Verification of this correction and the Ledger roundtrip remains pending for the corrected commit.

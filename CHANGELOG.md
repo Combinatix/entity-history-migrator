@@ -266,3 +266,5 @@ Notable changes to Entity History Migrator are recorded here.
 - Clarified the destructive Confirm delete warning.
 - Used `Not identified` for an unidentified physical quantity and `No unit` only when no unit is configured.
 - No migration engine or database-write behavior changed.
+
+- Correct the InfluxDB 2 DELETE upper bound to preserve half-open segment semantics; include exact nanosecond boundary regression coverage. The earlier real-database DELETE failure blocks the package until the corrected fixture passes.

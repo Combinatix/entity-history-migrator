@@ -9,7 +9,7 @@ migration engine.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import hashlib
 import json
 import re
@@ -108,9 +108,44 @@ def _flux_string(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _utc_nanoseconds(timestamp: str) -> tuple[datetime, int]:
+    """Normalize an explicitly zoned RFC3339 timestamp without losing precision."""
+    match = re.fullmatch(
+        r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})",
+        timestamp,
+    )
+    if match is None:
+        raise ValueError(f"Invalid RFC3339 timestamp: {timestamp!r}")
+    whole = datetime.fromisoformat(match[1] + match[3]).astimezone(UTC)
+    return whole, int((match[2] or "").ljust(9, "0"))
+
+
+def _format_nanoseconds(whole: datetime, fraction: int) -> str:
+    return f"{whole:%Y-%m-%dT%H:%M:%S}.{fraction:09d}Z"
+
+
 def _flux_time(timestamp: str) -> str:
-    value = datetime.fromisoformat(timestamp).astimezone(UTC)
-    return value.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return _format_nanoseconds(*_utc_nanoseconds(timestamp))
+
+
+def _delete_bounds(start: str, stop: str) -> tuple[str, str]:
+    """Translate EHM's [start, stop) to the inclusive InfluxDB 2 DELETE range.
+
+    InfluxDB 2.7.12 passes RFC3339Nano start/stop directly to
+    DeleteBucketRangePredicate, whose documented interval is [min, max].
+    Keep the final point before stop, but never delete the point at stop.
+    """
+    begin = _utc_nanoseconds(start)
+    end = _utc_nanoseconds(stop)
+    if begin >= end:
+        raise ValueError("DELETE requires a nonempty half-open interval")
+    whole, fraction = end
+    if fraction == 0:
+        whole -= timedelta(seconds=1)
+        fraction = 999_999_999
+    else:
+        fraction -= 1
+    return _format_nanoseconds(*begin), _format_nanoseconds(whole, fraction)
 
 
 def _count_query(bucket: str, entity_id: str, *, start: str, stop: str | None) -> str:
@@ -503,11 +538,12 @@ class InfluxDBFluxBackend(HistoryBackend):
         start: str,
         stop: str,
     ) -> None:
+        inclusive_start, inclusive_stop = _delete_bounds(start, stop)
         client = self._new_client()
         try:
             client.delete_api().delete(
-                start=_flux_time(start),
-                stop=_flux_time(stop),
+                start=inclusive_start,
+                stop=inclusive_stop,
                 predicate=_delete_predicate(entity_id),
                 bucket=self.settings["bucket"],
                 org=self.settings["organization"],

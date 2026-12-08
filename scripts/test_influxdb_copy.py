@@ -20,7 +20,7 @@ from influxdb_client.client.write_api import SYNCHRONOUS
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from custom_components.entity_history_migrator.backends.influxdb_flux import (
-    InfluxDBFluxBackend, _flux_string,
+    InfluxDBFluxBackend, _delete_bounds, _flux_string,
 )
 
 from custom_components.entity_history_migrator.migrator.ledger import (
@@ -65,6 +65,12 @@ def main():
     }
     require(args.confirm_disposable_bucket and settings["bucket"].startswith("ehm_test_"),
             "Require an explicitly confirmed disposable ehm_test_ bucket")
+    require(_delete_bounds("2026-01-01T01:00:00+01:00", "2026-01-01T00:00:01Z")
+            == ("2026-01-01T00:00:00.000000000Z", "2026-01-01T00:00:00.999999999Z"),
+            "DELETE whole-second boundary conversion differs")
+    require(_delete_bounds("2026-01-01T00:00:00Z", "2026-01-01T00:00:00.123456789Z")[1]
+            == "2026-01-01T00:00:00.123456788Z",
+            "DELETE fractional boundary conversion differs")
     backend = InfluxDBFluxBackend(settings)
     client = backend._new_client()
     try:
@@ -84,10 +90,14 @@ def main():
         points = []
         expected = Counter()
         for measurement, timestamp, entity, channel, value in (
+            ("V", ns - 1, "source", "a", 0.25),  # before start
+            ("V", ns, "source", "a", 0.75),  # start included
             ("V", ns + 123, "source", "a", 1.25),
             ("V", ns + 123, "source", "b", 2.5),
             ("mV", ns + 987, "source", "a", 1250.0),
+            ("V", ns + 9_999_999_999, "source", "a", 3.25),  # final included ns
             ("V", ns + 10_000_000_000, "source", "a", 3.75),  # stop excluded
+            ("V", ns + 10_000_000_001, "source", "a", 4.0),  # after stop
             ("V", ns + 123, "unrelated", "a", 4.5),
         ):
             tags = {"domain": "sensor", "entity_id": entity, "channel": channel,
@@ -125,8 +135,10 @@ def main():
         print(f"PASS COPY and idempotent retry: {sum(target.values())} exact field records")
         # Only the test's own verified source window may now be deleted.
         backend.delete_records("sensor.source", start=start.isoformat(), stop=stop.isoformat())
-        require(snapshot(client, settings) == before + target - source,
-                "DELETE scope or retained content differs")
+        actual = snapshot(client, settings)
+        wanted = before + target - source
+        require(actual == wanted,
+                f"DELETE scope or retained content differs; missing={wanted - actual!r}; extra={actual - wanted!r}")
         print("PASS bounded DELETE and preservation of all other fixture records")
 
         # Verify actual segment and operation lookup using this disposable bucket.
