@@ -340,6 +340,10 @@ def main() -> int:
     history_tests["run_tests"](COMPONENT)
     check(True, "History synchronization and cancellation tests passed")
 
+    segment_tests = runpy.run_path(str(ROOT / "scripts" / "test_segment_model.py"))
+    segment_tests["run_tests"](COMPONENT)
+    check(True, "Isolated segment revision model passed")
+
     timeline_tests = runpy.run_path(str(ROOT / "scripts" / "test_timeline.py"))
     timeline_tests["run_tests"](COMPONENT)
     check(True, "Lifecycle, Timeline and Monitoring diagnostics passed")

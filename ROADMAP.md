@@ -39,6 +39,8 @@ Compatible units belong to one history scope; no measurement-scoped migration or
 
 ### 0.9.4 — Segment-based Ledger (planned)
 
+**Implementation checkpoint:** isolated segment snapshot model and regression tests added. Not wired to the active Ledger, Journal, Worker or backend. No installable 0.9.4-dev.1 build yet; 0.9.3 runtime behavior is unchanged.
+
 Owner-agreed scope split, 2026-12-08. First development build: **0.9.4-dev.1**. Isolate the Ledger refactor from the previously agreed ownership and conflict decision changes, which move to 0.9.5 below. Keep the existing user-facing decision logic wherever compatible with the new whole-segment model. Adapt existing Rename, deletion/Keep and restoration workflows and their recovery paths; do not activate the new conflict or Unknown-adoption rules in this build. **Temporarily disable Merge in both Repairs UI and Worker admission/execution**, including queued or stale approvals. No source implementation/build is authorized by this documentation update alone.
 
 - Introduce the **segment-based Ledger**: append-only complete snapshots, immutable UUID `segment_id` and immutable half-open time bounds. The latest valid row for each segment determines its owner, physical location and state. Resolve latest state before filtering by owner or alias.
