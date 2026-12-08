@@ -289,7 +289,7 @@ def test_instance_ledger():
          patch.object(flux.InfluxDBFluxBackend, "has_ledger_records", return_value=False):
         assert backend.initialize_ledger(True)
         point = client.write_api.return_value.write.call_args.kwargs["record"]
-        assert point.to_line_protocol().startswith(backend.ledger_measurement + ",kind=initialized initialized=1i ")
+        assert point.to_line_protocol().startswith(backend.ledger_measurement + ",record_type=initialization initialized=2i ")
     client.reset_mock()
     with patch.object(flux.InfluxDBFluxBackend, "_new_client", return_value=client), \
          patch.object(flux.InfluxDBFluxBackend, "_ledger_initialized", return_value=True), \
@@ -320,7 +320,7 @@ def test_instance_ledger():
         assert "_entity_history_migrator_meta" not in query
         client.query_api.return_value.query.return_value = [
             SimpleNamespace(records=[SimpleNamespace(
-                values={"kind": "initialized"}, get_value=lambda: 1)])]
+                values={"record_type": "initialization"}, get_value=lambda: 2)])]
         assert backend._ledger_initialized()
         query = client.query_api.return_value.query.call_args.args[0]
         assert backend.ledger_measurement in query and 'r._field == "initialized"' in query

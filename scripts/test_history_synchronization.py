@@ -40,7 +40,8 @@ def run_tests(component: Path):
                            {"HISTORY_TRACE": trace_context})["trace_ledger_event"]
     entry = {
         "registry_entry_id": "registry", "timeline_event_id": "event",
-        "record_id": "record", "operation_id": "test", "kind": "observed",
+        "record_id": "record", "operation_id": "test", "record_type": "marker",
+        "marker": "test", "segment_id": "", "segment_revision": 0, "segment_state": "",
         "logical_entity_id": "sensor.logical", "physical_entity_id": "sensor.physical",
         "start": "2026-12-04T10:00:00+00:00", "stop": "2026-12-04T10:01:00+00:00",
         "created_at": "2026-12-04T10:01:00+00:00", "record_count": 1,
@@ -111,16 +112,16 @@ def run_tests(component: Path):
             write_api=lambda **_: SimpleNamespace(write=lambda **kw: writes.append(kw)),
             close=lambda: None,
         )
-        backend = SimpleNamespace(list_ledger_entries=lambda _: [],
+        backend = SimpleNamespace(list_ledger_entries_by_operation=lambda _: [],
                                   ledger_measurement="_ehm_ledger_test",
                                   settings={"bucket": "test", "organization": "test"},
                                   _new_client=lambda: client)
         async with operation(hass, trace, "source=ledger_test", verbose=True):
             op = trace_context.get()[1]
             await run_write(hass, append, backend, entry)
-            backend.list_ledger_entries = lambda _: [entry]
+            backend.list_ledger_entries_by_operation = lambda _: [entry]
             await run_write(hass, append, backend, entry)
-            backend.list_ledger_entries = lambda _: []
+            backend.list_ledger_entries_by_operation = lambda _: []
             def fail():
                 raise OSError("test database outage")
             backend._new_client = fail

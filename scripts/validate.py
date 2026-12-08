@@ -351,7 +351,7 @@ def main() -> int:
     check(not (COMPONENT / "ledger_archive_action.py").exists()
           and not (COMPONENT / "backends" / "ledger_archive.py").exists(),
           "Temporary Ledger archive code removed")
-    check('timeline-processing-v3' in const_text
+    check('timeline-processing-v4' in const_text
           and "backend.initialize_ledger" in integration_text
           and "has_processing_state()" in integration_text
           and "_ehm_ledger_" in flux_text

@@ -9,6 +9,7 @@ import logging
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
+from uuid import uuid4
 
 
 def extract(path, names, scope, class_name=None):
@@ -32,7 +33,7 @@ def run_tests(component: Path):
         "_DELETION_DECISION_KINDS": {"deleted_keep_complete": "keep_complete",
                                      "deleted_delete_complete": "delete_complete"},
     })["completed_deletion_ids"]
-    rows = [{"timeline_event_id": event, "kind": kind} for event, kind in (
+    rows = [{"timeline_event_id": event, "marker": kind} for event, kind in (
         ("keep", "deleted"), ("keep", "deleted_keep_complete"),
         ("delete", "deleted"), ("delete", "deleted_delete_complete"),
         ("pending", "deleted"), ("pending", "deleted_delete_pending"),
@@ -45,7 +46,7 @@ def run_tests(component: Path):
     Timeline = type("Timeline", (), {name: life[name] for name in ("grouped", "restoration_for_deletion")})
     journal_methods = {"deletion_request", "async_deletion_request_snapshot",
                        "async_enqueue_deletion_request", "_async_replace_deletion_request"}
-    js = extract(component / "migrator" / "journal.py", journal_methods, {}, "ProcessingJournal")
+    js = extract(component / "migrator" / "journal.py", journal_methods, {"uuid4": uuid4}, "ProcessingJournal")
     Journal = type("Journal", (), {name: js[name] for name in journal_methods})
     repairs_path = component / "migrator" / "repairs.py"
     closed = []
@@ -175,9 +176,10 @@ def run_tests(component: Path):
     asyncio.run(exercise())
 
     # Confirm the existing physical deletion scope excludes post-deletion data.
-    before = {"kind": "owned", "logical_entity_id": "counter.test", "physical_entity_id": "counter.test",
+    before = {"segment_state": "normal", "segment_id": "before", "segment_revision": 1,
+              "registry_entry_id": "same", "logical_entity_id": "counter.test", "physical_entity_id": "counter.test",
               "start": "2026-12-04T09:00:00+00:00", "stop": d1["event_timestamp"]}
-    after = {**before, "start": restore["event_timestamp"], "stop": d2["event_timestamp"]}
+    after = {**before, "segment_id": "after", "start": restore["event_timestamp"], "stop": d2["event_timestamp"]}
     calls = []
     physical = SimpleNamespace(list_ledger_entries=lambda _: [before, after],
         count_records=lambda entity_id, **kw: calls.append((entity_id, kw)) or 5,

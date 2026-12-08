@@ -6,6 +6,7 @@ import ast
 import asyncio
 import json
 import hashlib
+import runpy
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal, NotRequired, TypedDict
@@ -47,9 +48,9 @@ def run_tests(component):
 
     # Exercise the production Ledger audit filtering and write-plan admission
     # without any database or Home Assistant runtime.
+    scope.update(runpy.run_path(str(component / "migrator" / "segment_model.py")))
     execute(component / "migrator" / "ledger.py", lambda n:
-            (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_TRACKED_KINDS" for t in n.targets))
-            or (isinstance(n, ast.FunctionDef) and n.name in {"latest_segment_states", "physical_ledger_scopes"}))
+            isinstance(n, ast.FunctionDef) and n.name in {"latest_segment_states", "physical_segment_states", "physical_ledger_scopes"})
     execute(component / "worker.py", lambda n:
             isinstance(n, ast.ClassDef) and n.name == "WriteVerificationError"
             or isinstance(n, ast.AsyncFunctionDef) and n.name == "_async_build_write_plan")
@@ -102,7 +103,6 @@ def run_tests(component):
         )
         for operation, status, claim, source, target in (
             ("ready", "ready", "ready", 10, 0),
-            ("merge", "approved_merge", "merge", 10, 2),
             ("delete", "approved_delete", "delete", 0, 2),
             ("custom_target", "approved_custom_target", "custom_target", 0, 2),
         ):
@@ -119,25 +119,25 @@ def run_tests(component):
             assert claimed["write_attempts"] == 1 and claimed["write_expected_records"] == source
             if operation in {"delete", "custom_target"}:
                 assert claimed["write_expected_target_records"] == target
-            if operation == "merge":
-                adoption = claimed["merge_adoption_plan"][0]
-                assert adoption["source_registry_entry_id"] is None
-                assert adoption["target_registry_entry_id"] == operation
-                assert adoption["source_entity_id"] == adoption["target_entity_id"] == "counter.new"
-                assert adoption["units"] == ["V", "mV"] and adoption["record_count"] == 2
-                assert adoption["operation_id"] == operation
+            assert claimed["operation_id"] and claimed["operation_id"] != operation
+            if operation in {"delete", "custom_target"}:
+                assert claimed["analysis_windows"][0]["target_segment_id"]
             assert await getattr(journal, f"async_claim_{claim}_for_write")(timeline) is None
             # A normal restart must restore the operation, not discard its approval.
             timeline.rename_grouped = lambda: {operation: ({"id": operation},)}
             await journal.async_reconcile(timeline)
             assert journal._entries[0]["status"] == status
             assert journal._entries[0]["write_attempts"] == 1
+            again = await getattr(journal, f"async_claim_{claim}_for_write")(timeline)
+            assert again["operation_id"] == claimed["operation_id"]
 
+        assert await journal.async_claim_merge_for_write(timeline) is None
         known = {"entity_id": "counter.old", "start": "2026-01-01T01:00:00+00:00",
                  "stop": "2026-01-01T02:00:00+00:00", "baseline": False}
         plan = {"entity_id": "counter.physical", "logical_entity_id": "counter.old",
                 "start": known["start"], "stop": known["stop"],
-                "source_records": 10, "unknown_target_records": 0}
+                "source_records": 10, "unknown_target_records": 0,
+                "segment_id": str(uuid4()), "segment_revision": 1, "target_segment_id": None}
         build = scope["_async_build_write_plan"]
         assert await build(None, None, {"analysis_windows": [plan]}, "counter.new", [known]) == [plan]
         try:
@@ -152,42 +152,40 @@ def run_tests(component):
             pass
         else:
             raise AssertionError("Missing approval plan reconstructed")
-        marker = {"kind": "deleted", "operation_id": "deleted-marker:test",
-                  "start": known["stop"], "stop": known["stop"], "created_at": known["stop"]}
-        segment = {"kind": "observed", "operation_id": "observed:test",
-                   "start": known["start"], "stop": known["stop"], "created_at": known["stop"]}
         # Without a monitoring session, a closed interval is Unknown, never Known.
         _, intervals, unknown = scope["derive_interval_coverage"]([
             {"event_type": "baseline", "entity_id": "counter.old", "event_timestamp": known["start"]},
             {"event_type": "rename", "previous_entity_id": "counter.old", "entity_id": "counter.new", "event_timestamp": known["stop"]},
         ])
         assert len(intervals) == 1 and intervals[0]["stop"] is None and len(unknown) == 1
-        assert scope["latest_segment_states"]([marker, segment]) == {
-            (known["start"], known["stop"]): segment,
-        }
-
-        def evidence(owner, start, stop, alias, created, kind="observed"):
+        # Resolve all segment revisions before filtering by the current alias.
+        def evidence(owner, start, stop, alias, created, sid=None, revision=1, state="normal", logical=None):
+            sid = sid or str(uuid4())
             return {"registry_entry_id": owner, "start": start, "stop": stop,
-                    "physical_entity_id": alias, "created_at": created, "kind": kind,
-                    "record_count": 5}
-
+                    "physical_entity_id": alias, "logical_entity_id": logical or alias,
+                    "created_at": created, "record_type": "segment", "marker": "",
+                    "record_id": scope["segment_record_id"](sid, revision),
+                    "segment_id": sid, "segment_revision": revision, "segment_state": state,
+                    "record_count": 0 if state == "deleted" else 5,
+                    "operation_id": str(uuid4()), "timeline_event_id": "event"}
         alias = "counter.reused"
         a = evidence("a", t0, t1, alias, t1)
         b = evidence("b", t1, t2, alias, t2)
         c = evidence("c", t2, t3, alias, t2)
-        moved = evidence("c", t2, t3, "counter.moved", t3, "ready")
-        removed = evidence("d", t2, t3, alias, t3, "deleted_removed")
-        histories = {"a": [a], "b": [b], "c": [c, moved], "d": [removed]}
+        moved = evidence("c", t2, t3, "counter.moved", t3, c["segment_id"], 2, logical=alias)
+        removed = evidence("d", t2, t3, alias, t3, state="deleted")
+        histories = {a["segment_id"]: [a], b["segment_id"]: [b],
+                     c["segment_id"]: [c, moved], removed["segment_id"]: [removed]}
         backend = SimpleNamespace(
             list_ledger_entries_by_physical=lambda _: [a, b, c, removed],
-            list_ledger_entries=lambda owner: histories[owner],
+            list_ledger_entries_by_segment=lambda sid: histories[sid],
         )
         lookup = scope["physical_ledger_scopes"]
         found = lookup(backend, alias, "a")
         assert [(item["classification"], item["owner_registry_entry_id"]) for item in found] == [
             ("known", "a"), ("foreign", "b")]
         assert all(item["record_count"] is None for item in found)
-        histories["b"] = [evidence("b", t0, t2, alias, t2)]
+        histories[b["segment_id"]] = [evidence("b", t0, t2, alias, t2, b["segment_id"])]
         found = lookup(backend, alias, "a")
         assert all(item["classification"] == "unknown" and item["owner_registry_entry_id"] is None
                    for item in found)
