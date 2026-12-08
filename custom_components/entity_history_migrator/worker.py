@@ -45,6 +45,9 @@ from .migrator.ledger import (
     ensure_ledger,
     keep_deletion_history,
     latest_segment_states,
+    owner_interval_states,
+    assert_exclusive_scope,
+    append_operation_marker,
 )
 from .migrator.repairs import (
     async_create_deletion_issue,
@@ -82,6 +85,8 @@ class WindowCount(TypedDict):
     logical_entity_id: str
     start: str
     stop: str
+    segment_id: str | None
+    segment_revision: int
     source_records: int
     unknown_target_records: int
     source_measurements: int
@@ -210,1412 +215,312 @@ def _registry_target_is_current(
     return registry_entry is not None and registry_entry.id == registry_entry_id
 
 
-async def _async_process_ready_write(
-    hass: HomeAssistant,
-    timeline: EntityTimeline,
-    journal: ProcessingJournal,
-    trace: TraceLog,
-    backend: HistoryBackend,
-    job,
-) -> None:
-    """Migrate one current ready revision using physical ledger locations."""
-    registry_entry_id = job["registry_entry_id"]
-    revision = job["timeline_event_id"]
-    expected_records = int(job.get("write_expected_records", 0))
-    write_attempt = int(job.get("write_attempts", 1))
-
-    if not backend.write_enabled:
-        error = f"writes are disabled for backend target {backend.target_name!r}"
-        await journal.async_mark_write_failed(revision, error)
-        await trace.async_write(
-            "WRITE BLOCKED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-        return
-
-    try:
-        events = timeline.lifecycle_events_through(registry_entry_id, revision)
-        current_entity_id, intervals = _derive_intervals(events)
-        plan = await _async_build_write_plan(
-            hass, backend, job, current_entity_id, intervals
-        )
-    except (KeyError, TimelineError, WriteVerificationError) as err:
-        error = f"{type(err).__name__}: {err}"
-        await journal.async_mark_write_failed(revision, error)
-        await trace.async_write(
-            "WRITE FAILED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-        return
-
-    if expected_records <= 0:
-        error = f"invalid expected record count {expected_records}"
-        await journal.async_mark_write_failed(revision, error)
-        await trace.async_write(
-            "WRITE FAILED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-        return
-
-    if sum(int(w["source_records"]) for w in plan) != expected_records:
-        error = "persisted Ready source count does not match approval"
-        await journal.async_mark_write_failed(revision, error)
-        await trace.async_write(
-            "WRITE FAILED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-        return
-    if any(int(w["unknown_target_records"]) != 0 for w in plan):
-        error = "Ready write plan unexpectedly contains target conflicts"
-        await journal.async_mark_write_failed(revision, error)
-        await trace.async_write(
-            "WRITE FAILED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-        return
-
-    if (
-        timeline.latest_rename_revision(registry_entry_id) != revision
-        or not _registry_target_is_current(hass, registry_entry_id, current_entity_id)
-    ):
-        await journal.async_mark_superseded(revision)
-        await trace.async_write(
-            "WRITE STALE "
-            f"registry={registry_entry_id} revision={revision} phase=before-start"
-        )
-        return
-
-    await trace.async_write(
-        "WRITE START "
-        f"registry={registry_entry_id} revision={revision} attempt={write_attempt} "
-        f"current={current_entity_id} backend={backend.backend_type} "
-        f"target={backend.target_name} expected_records={expected_records} "
-        f"windows={len(plan)}"
-    )
-
-    try:
-        for window in plan:
-            expected_source = int(window["source_records"])
-            if expected_source == 0:
-                continue
-            source_entity_id = str(window["entity_id"])
-            logical_entity_id = str(
-                window.get("logical_entity_id", source_entity_id)
-            )
-            start = str(window["start"])
-            stop = str(window["stop"])
-
-            if source_entity_id == current_entity_id:
-                raise WriteVerificationError(
-                    "Ready plan contains source already at current target"
-                )
-
-            snapshot = await hass.async_add_executor_job(
-                lambda se=source_entity_id, st=start, sp=stop: _window_snapshot(
-                    backend, se, current_entity_id, start=st, stop=sp
-                )
-            )
-            source_now = snapshot["source_records"]
-            target_now = snapshot["target_records"]
-            await trace.async_write(
-                "WRITE WINDOW CHECK "
-                f"registry={registry_entry_id} logical={logical_entity_id} "
-                f"source={source_entity_id} target={current_entity_id} "
-                f"start={start} stop={stop} source_records={source_now} "
-                f"target_records={target_now} expected_source={expected_source}"
-            )
-
-            if write_attempt == 1 and (
-                source_now != expected_source or target_now != 0
-            ):
-                raise WriteVerificationError(
-                    "initial Ready state changed before write: "
-                    f"source={source_now}/{expected_source}, target={target_now}/0"
-                )
-
-            if source_now == 0 and target_now == expected_source:
-                await trace.async_write(
-                    "WRITE WINDOW ALREADY DONE "
-                    f"registry={registry_entry_id} source={source_entity_id} "
-                    f"target={current_entity_id} records={target_now}"
-                )
-            else:
-                if source_now != expected_source:
-                    raise WriteVerificationError(
-                        "unexpected Ready source count: "
-                        f"source={source_now}, expected={expected_source}"
-                    )
-
-                if target_now == 0:
-                    await trace.async_write(
-                        "WRITE COPY START "
-                        f"registry={registry_entry_id} source={source_entity_id} "
-                        f"target={current_entity_id} start={start} stop={stop} "
-                        f"records={expected_source}"
-                    )
-                    await _async_run_write(
-                        hass,
-                        lambda se=source_entity_id, st=start, sp=stop: backend.copy_records(
-                            se, current_entity_id, start=st, stop=sp
-                        )
-                    )
-                    copied = await hass.async_add_executor_job(
-                        lambda se=source_entity_id, st=start, sp=stop: _window_snapshot(
-                            backend, se, current_entity_id, start=st, stop=sp
-                        )
-                    )
-                    if (
-                        copied["source_records"] != expected_source
-                        or copied["target_records"] != expected_source
-                    ):
-                        raise WriteVerificationError(
-                            "Ready copy verification failed: "
-                            f"source={copied['source_records']} "
-                            f"target={copied['target_records']} expected={expected_source}"
-                        )
-                    await trace.async_write(
-                        "WRITE COPY VERIFIED "
-                        f"registry={registry_entry_id} source={source_entity_id} "
-                        f"target={current_entity_id} records={expected_source}"
-                    )
-                elif target_now == expected_source:
-                    await trace.async_write(
-                        "WRITE COPY ALREADY VERIFIED "
-                        f"registry={registry_entry_id} source={source_entity_id} "
-                        f"target={current_entity_id} records={expected_source}"
-                    )
-                else:
-                    raise WriteVerificationError(
-                        "unexpected Ready target count before delete: "
-                        f"target={target_now}, expected=0 or {expected_source}"
-                    )
-
-                if (
-                    timeline.latest_rename_revision(registry_entry_id) != revision
-                    or not _registry_target_is_current(
-                        hass, registry_entry_id, current_entity_id
-                    )
-                ):
-                    await journal.async_mark_superseded(revision)
-                    await trace.async_write(
-                        "WRITE STALE "
-                        f"registry={registry_entry_id} revision={revision} "
-                        "phase=after-copy source_retained=True"
-                    )
-                    return
-
-                await trace.async_write(
-                    "WRITE DELETE START "
-                    f"registry={registry_entry_id} source={source_entity_id} "
-                    f"start={start} stop={stop} records={expected_source}"
-                )
-                await _async_run_write(
-                    hass,
-                    lambda se=source_entity_id, st=start, sp=stop: backend.delete_records(
-                        se, start=st, stop=sp
-                    )
-                )
-                final_window = await hass.async_add_executor_job(
-                    lambda se=source_entity_id, st=start, sp=stop: _window_snapshot(
-                        backend, se, current_entity_id, start=st, stop=sp
-                    )
-                )
-                if (
-                    final_window["source_records"] != 0
-                    or final_window["target_records"] != expected_source
-                ):
-                    raise WriteVerificationError(
-                        "Ready delete verification failed: "
-                        f"source={final_window['source_records']} "
-                        f"target={final_window['target_records']} "
-                        f"expected={expected_source}"
-                    )
-                await trace.async_write(
-                    "WRITE DELETE VERIFIED "
-                    f"registry={registry_entry_id} source={source_entity_id} "
-                    f"target={current_entity_id} records={expected_source}"
-                )
-
-            await _async_run_write(
-                hass,
-                lambda le=logical_entity_id, st=start, sp=stop, cnt=expected_source: append_segment_state(
-                    backend,
-                    registry_entry_id=registry_entry_id,
-                    timeline_event_id=revision,
-                    operation_id=revision,
-                    kind="ready",
-                    logical_entity_id=le,
-                    physical_entity_id=current_entity_id,
-                    start=st,
-                    stop=sp,
-                    record_count=cnt,
-                )
-            )
-
-        completed = await journal.async_mark_write_completed(revision, timeline)
-        if not completed:
-            await trace.async_write(
-                "WRITE STALE "
-                f"registry={registry_entry_id} revision={revision} "
-                "phase=complete journal=superseded"
-            )
-            return
-
-        await trace.async_write(
-            "WRITE DONE "
-            f"registry={registry_entry_id} revision={revision} "
-            f"current={current_entity_id} records={expected_records}"
-        )
-    except Exception as err:  # noqa: BLE001
-        error = f"{type(err).__name__}: {err}"
-        await journal.async_mark_write_failed(revision, error)
-        _LOGGER.error(
-            "History write failed for registry %s: %s",
-            registry_entry_id,
-            error,
-        )
-        await trace.async_write(
-            "WRITE FAILED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-
-async def _async_process_merge_write(
-    hass: HomeAssistant,
-    timeline: EntityTimeline,
-    journal: ProcessingJournal,
-    trace: TraceLog,
-    backend: HistoryBackend,
-    job,
-) -> None:
-    """Accept target conflict history and merge proven source history into it."""
-    registry_entry_id = job["registry_entry_id"]
-    revision = job["timeline_event_id"]
-    expected_source_total = int(job.get("write_expected_records", 0))
-    expected_conflict_total = int(job.get("unknown_target_records", 0))
-    write_attempt = int(job.get("write_attempts", 1))
-
-    if not backend.write_enabled:
-        error = f"writes are disabled for backend target {backend.target_name!r}"
-        await journal.async_mark_write_failed(revision, error)
-        await trace.async_write(
-            "WRITE MERGE BLOCKED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-        return
-
-    try:
-        events = timeline.lifecycle_events_through(registry_entry_id, revision)
-        current_entity_id, intervals = _derive_intervals(events)
-        plan = await _async_build_write_plan(
-            hass, backend, job, current_entity_id, intervals
-        )
-    except (KeyError, TimelineError, WriteVerificationError) as err:
-        error = f"{type(err).__name__}: {err}"
-        await journal.async_mark_write_failed(revision, error)
-        await trace.async_write(
-            "WRITE MERGE FAILED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-        return
-
-    if expected_source_total <= 0 or expected_conflict_total <= 0:
-        error = (
-            "invalid approved Merge counts: "
-            f"source={expected_source_total}, target_before={expected_conflict_total}"
-        )
-        await journal.async_mark_write_failed(revision, error)
-        await trace.async_write(
-            "WRITE MERGE FAILED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-        return
-    if not bool(job.get("merge_allowed", False)):
-        error = "Merge is not allowed for the detected historical units"
-        await journal.async_mark_write_failed(revision, error)
-        await trace.async_write(
-            "WRITE MERGE FAILED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-        return
-    if sum(int(w["source_records"]) for w in plan) != expected_source_total:
-        await journal.async_mark_write_failed(
-            revision, "persisted Merge source count does not match approval"
-        )
-        return
-    if sum(int(w["unknown_target_records"]) for w in plan) != expected_conflict_total:
-        await journal.async_mark_write_failed(
-            revision, "persisted Merge target count does not match approval"
-        )
-        return
-
-    if (
-        timeline.latest_rename_revision(registry_entry_id) != revision
-        or not _registry_target_is_current(hass, registry_entry_id, current_entity_id)
-    ):
-        await journal.async_mark_superseded(revision)
-        await trace.async_write(
-            "WRITE MERGE STALE "
-            f"registry={registry_entry_id} revision={revision} phase=before-start"
-        )
-        return
-
-    await trace.async_write(
-        "WRITE MERGE START "
-        f"registry={registry_entry_id} revision={revision} attempt={write_attempt} "
-        f"current={current_entity_id} backend={backend.backend_type} "
-        f"target={backend.target_name} source_expected={expected_source_total} "
-        f"target_before_expected={expected_conflict_total} "
-        f"target_final_expected={expected_source_total + expected_conflict_total} "
-        f"windows={len(plan)}"
-    )
-
-    try:
-        final_total = 0
-        for window in plan:
-            source_entity_id = str(window["entity_id"])
-            logical_entity_id = str(
-                window.get("logical_entity_id", source_entity_id)
-            )
-            start = str(window["start"])
-            stop = str(window["stop"])
-            expected_source = int(window["source_records"])
-            expected_conflict = int(window["unknown_target_records"])
-            expected_final = expected_source + expected_conflict
-
-            if source_entity_id == current_entity_id and expected_source > 0:
-                raise WriteVerificationError(
-                    "Merge plan contains source already at current target"
-                )
-
-            source_now = 0
-            if expected_source > 0:
-                source_now = await hass.async_add_executor_job(
-                    lambda se=source_entity_id, st=start, sp=stop: backend.count_records(
-                        se, start=st, stop=sp
-                    )
-                )
-            target_now = await hass.async_add_executor_job(
-                lambda st=start, sp=stop: backend.count_records(
-                    current_entity_id, start=st, stop=sp
-                )
-            )
-
-            await trace.async_write(
-                "WRITE MERGE CHECK "
-                f"registry={registry_entry_id} logical={logical_entity_id} "
-                f"source={source_entity_id} start={start} stop={stop} "
-                f"source_records={source_now} target_records={target_now} "
-                f"expected_source={expected_source} expected_conflict={expected_conflict} "
-                f"expected_final={expected_final}"
-            )
-
-            if write_attempt == 1 and (
-                source_now != expected_source or target_now != expected_conflict
-            ):
-                raise WriteVerificationError(
-                    "Merge state changed after approval and before first write: "
-                    f"source={source_now}/{expected_source}, "
-                    f"target={target_now}/{expected_conflict}"
-                )
-
-            if expected_source == 0:
-                if target_now != expected_conflict:
-                    raise WriteVerificationError(
-                        "Merge conflict-only window changed: "
-                        f"target={target_now}, expected={expected_conflict}"
-                    )
-            elif source_now == 0 and target_now == expected_final:
-                await trace.async_write(
-                    "WRITE MERGE WINDOW ALREADY DONE "
-                    f"registry={registry_entry_id} target={current_entity_id} "
-                    f"records={target_now}"
-                )
-            else:
-                if source_now != expected_source:
-                    raise WriteVerificationError(
-                        "Merge source count changed before copy: "
-                        f"source={source_now}, expected={expected_source}"
-                    )
-
-                if target_now < expected_final:
-                    if not (expected_conflict <= target_now <= expected_final):
-                        raise WriteVerificationError(
-                            "unexpected Merge target count: "
-                            f"target={target_now}, expected range="
-                            f"{expected_conflict}..{expected_final}"
-                        )
-                    await trace.async_write(
-                        "WRITE MERGE COPY START "
-                        f"registry={registry_entry_id} source={source_entity_id} "
-                        f"target={current_entity_id} start={start} stop={stop} "
-                        f"records={expected_source}"
-                    )
-                    await _async_run_write(
-                        hass,
-                        lambda se=source_entity_id, st=start, sp=stop: backend.copy_records(
-                            se, current_entity_id, start=st, stop=sp
-                        )
-                    )
-                    source_verify = await hass.async_add_executor_job(
-                        lambda se=source_entity_id, st=start, sp=stop: backend.count_records(
-                            se, start=st, stop=sp
-                        )
-                    )
-                    target_verify = await hass.async_add_executor_job(
-                        lambda st=start, sp=stop: backend.count_records(
-                            current_entity_id, start=st, stop=sp
-                        )
-                    )
-                    if source_verify != expected_source or target_verify != expected_final:
-                        raise WriteVerificationError(
-                            "Merge copy verification failed: "
-                            f"source={source_verify}, target={target_verify}, "
-                            f"expected_source={expected_source}, expected_target={expected_final}"
-                        )
-                    await trace.async_write(
-                        "WRITE MERGE COPY VERIFIED "
-                        f"registry={registry_entry_id} source_records={source_verify} "
-                        f"target_records={target_verify}"
-                    )
-                elif target_now == expected_final:
-                    await trace.async_write(
-                        "WRITE MERGE COPY ALREADY VERIFIED "
-                        f"registry={registry_entry_id} source_records={source_now} "
-                        f"target_records={target_now}"
-                    )
-                else:
-                    raise WriteVerificationError(
-                        f"Merge target exceeds expected final count: {target_now}"
-                    )
-
-                if (
-                    timeline.latest_rename_revision(registry_entry_id) != revision
-                    or not _registry_target_is_current(
-                        hass, registry_entry_id, current_entity_id
-                    )
-                ):
-                    await journal.async_mark_superseded(revision)
-                    await trace.async_write(
-                        "WRITE MERGE STALE "
-                        f"registry={registry_entry_id} revision={revision} "
-                        "phase=before-delete source_retained=True"
-                    )
-                    return
-
-                source_now = await hass.async_add_executor_job(
-                    lambda se=source_entity_id, st=start, sp=stop: backend.count_records(
-                        se, start=st, stop=sp
-                    )
-                )
-                if source_now:
-                    await trace.async_write(
-                        "WRITE MERGE DELETE START "
-                        f"registry={registry_entry_id} source={source_entity_id} "
-                        f"start={start} stop={stop} records={source_now}"
-                    )
-                    await _async_run_write(
-                        hass,
-                        lambda se=source_entity_id, st=start, sp=stop: backend.delete_records(
-                            se, start=st, stop=sp
-                        )
-                    )
-                remaining = await hass.async_add_executor_job(
-                    lambda se=source_entity_id, st=start, sp=stop: backend.count_records(
-                        se, start=st, stop=sp
-                    )
-                )
-                target_verify = await hass.async_add_executor_job(
-                    lambda st=start, sp=stop: backend.count_records(
-                        current_entity_id, start=st, stop=sp
-                    )
-                )
-                if remaining != 0 or target_verify != expected_final:
-                    raise WriteVerificationError(
-                        "Merge delete verification failed: "
-                        f"remaining_source={remaining}, target={target_verify}, "
-                        f"expected_target={expected_final}"
-                    )
-                await trace.async_write(
-                    "WRITE MERGE DELETE VERIFIED "
-                    f"registry={registry_entry_id} remaining_source=0 "
-                    f"target_records={target_verify}"
-                )
-
-            await _async_run_write(
-                hass,
-                lambda le=logical_entity_id, st=start, sp=stop, cnt=expected_final: append_segment_state(
-                    backend,
-                    registry_entry_id=registry_entry_id,
-                    timeline_event_id=revision,
-                    operation_id=revision,
-                    kind="merge",
-                    logical_entity_id=le,
-                    physical_entity_id=current_entity_id,
-                    start=st,
-                    stop=sp,
-                    record_count=cnt,
-                )
-            )
-            final_total += expected_final
-
-        completed = await journal.async_mark_write_completed(revision, timeline)
-        if not completed:
-            await trace.async_write(
-                "WRITE MERGE STALE "
-                f"registry={registry_entry_id} revision={revision} phase=complete"
-            )
-            return
-
-        await trace.async_write(
-            "WRITE MERGE DONE "
-            f"registry={registry_entry_id} revision={revision} "
-            f"current={current_entity_id} records={final_total}"
-        )
-    except Exception as err:  # noqa: BLE001
-        error = f"{type(err).__name__}: {err}"
-        await journal.async_mark_write_failed(revision, error)
-        _LOGGER.error(
-            "History Merge failed for registry %s: %s",
-            registry_entry_id,
-            error,
-        )
-        await trace.async_write(
-            "WRITE MERGE FAILED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-
 async def _async_build_write_plan(
-    hass: HomeAssistant,
-    backend: HistoryBackend,
-    job,
-    current_entity_id: str,
-    intervals: list[OwnershipInterval],
+    hass: HomeAssistant, backend: HistoryBackend, job,
+    current_entity_id: str, intervals: list[OwnershipInterval],
 ) -> list[dict[str, object]]:
-    """Require a persisted exact analysis plan; never reconstruct approvals."""
+    """Require the persisted whole-segment plan, never reconstruct approval."""
     raw = job.get("analysis_windows")
-    if isinstance(raw, list) and raw:
-        plan: list[dict[str, object]] = []
-        for item in raw:
-            if not isinstance(item, dict):
-                raise WriteVerificationError("invalid persisted write plan")
-            plan.append(
-                {
-                    "entity_id": str(item["entity_id"]),
-                    "logical_entity_id": str(
-                        item.get("logical_entity_id", item["entity_id"])
-                    ),
-                    "start": str(item["start"]),
-                    "stop": str(item["stop"]),
-                    "source_records": int(item["source_records"]),
-                    "unknown_target_records": int(item["unknown_target_records"]),
-                }
-            )
-        # A persisted approval cannot authorize a window that no longer
-        # belongs to the derived Known set. Never expand an approved plan.
-        known_keys = {(w["entity_id"], w["start"], w["stop"])
-                      for w in intervals if w["stop"] is not None}
-        if any((w["logical_entity_id"], w["start"], w["stop"]) not in known_keys for w in plan):
+    if not isinstance(raw, list) or not raw:
+        raise WriteVerificationError("Missing persisted per-window write plan")
+    known_keys = {(w["entity_id"], w["start"], w["stop"])
+                  for w in intervals if w["stop"] is not None}
+    plan = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise WriteVerificationError("Invalid persisted write plan")
+        w = {
+            "entity_id": str(item["entity_id"]),
+            "logical_entity_id": str(item.get("logical_entity_id", item["entity_id"])),
+            "start": str(item["start"]), "stop": str(item["stop"]),
+            "segment_id": item.get("segment_id"),
+            "segment_revision": int(item.get("segment_revision", 0)),
+            "target_segment_id": item.get("target_segment_id"),
+            "source_records": int(item["source_records"]),
+            "unknown_target_records": int(item["unknown_target_records"]),
+        }
+        if (w["logical_entity_id"], w["start"], w["stop"]) not in known_keys:
             raise WriteVerificationError("Persisted write plan is outside Known ownership intervals")
-        return plan
-
-    raise WriteVerificationError("Missing persisted per-window write plan")
-
-
-async def _async_process_delete_write(
-    hass: HomeAssistant,
-    timeline: EntityTimeline,
-    journal: ProcessingJournal,
-    trace: TraceLog,
-    backend: HistoryBackend,
-    job,
-) -> None:
-    """Delete conflicting target history, then migrate proven source history."""
-    registry_entry_id = job["registry_entry_id"]
-    revision = job["timeline_event_id"]
-    expected_source_total = int(job.get("write_expected_records", job.get("source_records", 0)))
-    expected_conflict_total = int(
-        job.get("write_expected_target_records", job.get("unknown_target_records", 0))
-    )
-    write_attempt = int(job.get("write_attempts", 1))
-
-    if not backend.write_enabled:
-        error = f"writes are disabled for backend target {backend.target_name!r}"
-        await journal.async_mark_write_failed(revision, error)
-        await trace.async_write(
-            "WRITE CONFLICT DELETE BLOCKED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-        return
-
-    try:
-        events = timeline.lifecycle_events_through(registry_entry_id, revision)
-        current_entity_id, intervals = _derive_intervals(events)
-    except (KeyError, TimelineError) as err:
-        error = f"{type(err).__name__}: {err}"
-        await journal.async_mark_write_failed(revision, error)
-        await trace.async_write(
-            "WRITE CONFLICT DELETE FAILED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-        return
-
-    if (
-        timeline.latest_rename_revision(registry_entry_id) != revision
-        or not _registry_target_is_current(hass, registry_entry_id, current_entity_id)
-    ):
-        await journal.async_mark_superseded(revision)
-        await trace.async_write(
-            "WRITE CONFLICT DELETE STALE "
-            f"registry={registry_entry_id} revision={revision} phase=before-start"
-        )
-        return
-
-    try:
-        plan = await _async_build_write_plan(
-            hass, backend, job, current_entity_id, intervals
-        )
-        if sum(int(w["source_records"]) for w in plan) != expected_source_total:
-            raise WriteVerificationError("persisted Delete source count does not match approval")
-        if sum(int(w["unknown_target_records"]) for w in plan) != expected_conflict_total:
-            raise WriteVerificationError("persisted Delete conflict count does not match approval")
-
-        await trace.async_write(
-            "WRITE CONFLICT DELETE START "
-            f"registry={registry_entry_id} revision={revision} attempt={write_attempt} "
-            f"current={current_entity_id} source_expected={expected_source_total} "
-            f"conflict_expected={expected_conflict_total} windows={len(plan)}"
-        )
-
-        for window in plan:
-            source_entity_id = str(window["entity_id"])
-            logical_entity_id = str(
-                window.get("logical_entity_id", source_entity_id)
-            )
-            start = str(window["start"])
-            stop = str(window["stop"])
-            expected_source = int(window["source_records"])
-            expected_conflict = int(window["unknown_target_records"])
-
-            if (
-                timeline.latest_rename_revision(registry_entry_id) != revision
-                or not _registry_target_is_current(
-                    hass, registry_entry_id, current_entity_id
-                )
-            ):
-                await journal.async_mark_superseded(revision)
-                await trace.async_write(
-                    "WRITE CONFLICT DELETE STALE "
-                    f"registry={registry_entry_id} revision={revision} "
-                    "phase=before-window"
-                )
-                return
-
-            snapshot = await hass.async_add_executor_job(
-                lambda se=source_entity_id, st=start, sp=stop: _window_snapshot(
-                    backend, se, current_entity_id, start=st, stop=sp
-                )
-            )
-            source_now = snapshot["source_records"]
-            target_now = snapshot["target_records"]
-            await trace.async_write(
-                "WRITE CONFLICT DELETE CHECK "
-                f"registry={registry_entry_id} source={source_entity_id} "
-                f"start={start} stop={stop} source_records={source_now} "
-                f"target_records={target_now} expected_source={expected_source} "
-                f"original_conflict={expected_conflict}"
-            )
-
-            if write_attempt == 1 and (
-                source_now != expected_source or target_now != expected_conflict
-            ):
-                raise WriteVerificationError(
-                    "Delete state changed after approval and before first write: "
-                    f"source={source_now}/{expected_source}, "
-                    f"target={target_now}/{expected_conflict}"
-                )
-
-            if expected_source == 0:
-                if source_now != 0:
-                    raise WriteVerificationError(
-                        f"unexpected source history in Delete window {source_entity_id}: {source_now}"
-                    )
-                if target_now:
-                    await trace.async_write(
-                        "WRITE CONFLICT TARGET DELETE START "
-                        f"registry={registry_entry_id} target={current_entity_id} "
-                        f"start={start} stop={stop} records={target_now}"
-                    )
-                    await _async_run_write(
-                        hass,
-                        lambda st=start, sp=stop: backend.delete_records(
-                            current_entity_id, start=st, stop=sp
-                        )
-                    )
-                target_after = await hass.async_add_executor_job(
-                    lambda st=start, sp=stop: backend.count_records(
-                        current_entity_id, start=st, stop=sp
-                    )
-                )
-                if target_after != 0:
-                    raise WriteVerificationError(
-                        f"conflicting target delete failed: remaining_target={target_after}"
-                    )
-                await trace.async_write(
-                    "WRITE CONFLICT TARGET DELETE VERIFIED "
-                    f"registry={registry_entry_id} target={current_entity_id} "
-                    f"start={start} stop={stop} remaining_target=0"
-                )
-                await _async_run_write(
-                    hass,
-                    lambda le=logical_entity_id, st=start, sp=stop: append_segment_state(
-                        backend,
-                        registry_entry_id=registry_entry_id,
-                        timeline_event_id=revision,
-                        operation_id=revision,
-                        kind="delete",
-                        logical_entity_id=le,
-                        physical_entity_id=current_entity_id,
-                        start=st,
-                        stop=sp,
-                        record_count=0,
-                    )
-                )
-                continue
-
-            if source_now == 0:
-                if target_now != expected_source:
-                    raise WriteVerificationError(
-                        "Delete restart state is inconsistent: "
-                        f"source=0 target={target_now} expected_target={expected_source}"
-                    )
-                await trace.async_write(
-                    "WRITE CONFLICT DELETE WINDOW ALREADY DONE "
-                    f"registry={registry_entry_id} source={source_entity_id} "
-                    f"target={current_entity_id} records={target_now}"
-                )
-                await _async_run_write(
-                    hass,
-                    lambda le=logical_entity_id, st=start, sp=stop, cnt=expected_source: append_segment_state(
-                        backend,
-                        registry_entry_id=registry_entry_id,
-                        timeline_event_id=revision,
-                        operation_id=revision,
-                        kind="delete",
-                        logical_entity_id=le,
-                        physical_entity_id=current_entity_id,
-                        start=st,
-                        stop=sp,
-                        record_count=cnt,
-                    )
-                )
-                continue
-
-            if source_now != expected_source:
-                raise WriteVerificationError(
-                    "Delete source count changed before migration: "
-                    f"source={source_now}, expected={expected_source}"
-                )
-
-            # Repeating this delete is intentional. If a restart happened after
-            # COPY but before source DELETE, source still exists and is the
-            # authoritative proven copy for rebuilding this target interval.
-            if target_now:
-                await trace.async_write(
-                    "WRITE CONFLICT TARGET DELETE START "
-                    f"registry={registry_entry_id} target={current_entity_id} "
-                    f"start={start} stop={stop} records={target_now}"
-                )
-                await _async_run_write(
-                    hass,
-                    lambda st=start, sp=stop: backend.delete_records(
-                        current_entity_id, start=st, stop=sp
-                    )
-                )
-
-            target_empty = await hass.async_add_executor_job(
-                lambda st=start, sp=stop: backend.count_records(
-                    current_entity_id, start=st, stop=sp
-                )
-            )
-            if target_empty != 0:
-                raise WriteVerificationError(
-                    f"target not empty before Delete migration copy: {target_empty}"
-                )
-            await trace.async_write(
-                "WRITE CONFLICT TARGET DELETE VERIFIED "
-                f"registry={registry_entry_id} target={current_entity_id} "
-                f"start={start} stop={stop} remaining_target=0"
-            )
-
-            await trace.async_write(
-                "WRITE CONFLICT DELETE COPY START "
-                f"registry={registry_entry_id} source={source_entity_id} "
-                f"target={current_entity_id} start={start} stop={stop} "
-                f"records={source_now}"
-            )
-            await _async_run_write(
-                hass,
-                lambda se=source_entity_id, st=start, sp=stop: backend.copy_records(
-                    se, current_entity_id, start=st, stop=sp
-                )
-            )
-            copied = await hass.async_add_executor_job(
-                lambda se=source_entity_id, st=start, sp=stop: _window_snapshot(
-                    backend, se, current_entity_id, start=st, stop=sp
-                )
-            )
-            if (
-                copied["source_records"] != expected_source
-                or copied["target_records"] != expected_source
-            ):
-                raise WriteVerificationError(
-                    "Delete migration copy verification failed: "
-                    f"source={copied['source_records']} target={copied['target_records']} "
-                    f"expected={expected_source}"
-                )
-            await trace.async_write(
-                "WRITE CONFLICT DELETE COPY VERIFIED "
-                f"registry={registry_entry_id} source={source_entity_id} "
-                f"target={current_entity_id} records={expected_source}"
-            )
-
-            await trace.async_write(
-                "WRITE CONFLICT DELETE SOURCE DELETE START "
-                f"registry={registry_entry_id} source={source_entity_id} "
-                f"start={start} stop={stop} records={expected_source}"
-            )
-            await _async_run_write(
-                hass,
-                lambda se=source_entity_id, st=start, sp=stop: backend.delete_records(
-                    se, start=st, stop=sp
-                )
-            )
-            final_window = await hass.async_add_executor_job(
-                lambda se=source_entity_id, st=start, sp=stop: _window_snapshot(
-                    backend, se, current_entity_id, start=st, stop=sp
-                )
-            )
-            if (
-                final_window["source_records"] != 0
-                or final_window["target_records"] != expected_source
-            ):
-                raise WriteVerificationError(
-                    "Delete migration final window verification failed: "
-                    f"source={final_window['source_records']} "
-                    f"target={final_window['target_records']} expected={expected_source}"
-                )
-            await trace.async_write(
-                "WRITE CONFLICT DELETE SOURCE DELETE VERIFIED "
-                f"registry={registry_entry_id} source={source_entity_id} "
-                f"target={current_entity_id} remaining_source=0 "
-                f"target_records={expected_source}"
-            )
-            await _async_run_write(
-                hass,
-                lambda le=logical_entity_id, st=start, sp=stop, cnt=expected_source: append_segment_state(
-                    backend,
-                    registry_entry_id=registry_entry_id,
-                    timeline_event_id=revision,
-                    operation_id=revision,
-                    kind="delete",
-                    logical_entity_id=le,
-                    physical_entity_id=current_entity_id,
-                    start=st,
-                    stop=sp,
-                    record_count=cnt,
-                )
-            )
-
-        final_source = 0
-        final_target = 0
-        for window in plan:
-            source_entity_id = str(window["entity_id"])
-            start = str(window["start"])
-            stop = str(window["stop"])
-            snapshot = await hass.async_add_executor_job(
-                lambda se=source_entity_id, st=start, sp=stop: _window_snapshot(
-                    backend, se, current_entity_id, start=st, stop=sp
-                )
-            )
-            final_source += snapshot["source_records"]
-            final_target += snapshot["target_records"]
-
-        if final_source != 0 or final_target != expected_source_total:
-            raise WriteVerificationError(
-                "Delete resolution final verification failed: "
-                f"source={final_source}, target={final_target}, "
-                f"expected_target={expected_source_total}"
-            )
-
-        completed = await journal.async_mark_write_completed(revision, timeline)
-        if not completed:
-            await trace.async_write(
-                "WRITE CONFLICT DELETE STALE "
-                f"registry={registry_entry_id} revision={revision} phase=complete"
-            )
-            return
-
-        await trace.async_write(
-            "WRITE CONFLICT DELETE DONE "
-            f"registry={registry_entry_id} revision={revision} "
-            f"current={current_entity_id} records={final_target}"
-        )
-    except Exception as err:  # noqa: BLE001
-        error = f"{type(err).__name__}: {err}"
-        await journal.async_mark_write_failed(revision, error)
-        _LOGGER.error("History Delete resolution failed for registry %s: %s", registry_entry_id, error)
-        await trace.async_write(
-            "WRITE CONFLICT DELETE FAILED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
+        if not (w["source_records"] or w["unknown_target_records"]):
+            continue
+        if w["entity_id"] == current_entity_id:
+            raise WriteVerificationError("Source already names the current target")
+        if w["source_records"] and (not w["segment_id"] or w["segment_revision"] < 1):
+            raise WriteVerificationError("Missing approved segment identity/revision")
+        if w["unknown_target_records"] and not w["target_segment_id"]:
+            raise WriteVerificationError("Missing approved conflict segment identity")
+        if backend is not None:
+            if w["source_records"]:
+                sid = str(w["segment_id"])
+                rows = await hass.async_add_executor_job(backend.list_ledger_entries_by_segment, sid)
+                state = latest_segment_states(rows).get(sid)
+                if (state is None or state["registry_entry_id"] != job["registry_entry_id"]
+                        or state["logical_entity_id"] != w["logical_entity_id"]
+                        or state["start"] != w["start"] or state["stop"] != w["stop"]
+                        or state["segment_state"] != "normal"):
+                    raise WriteVerificationError("Approved source is not a complete owned segment")
+                previous = (state["segment_revision"] == w["segment_revision"]
+                            and state["physical_entity_id"] == w["entity_id"])
+                done = (state["segment_revision"] == w["segment_revision"] + 1
+                        and state["operation_id"] == job["operation_id"]
+                        and state["physical_entity_id"] == current_entity_id)
+                if not (previous or done):
+                    raise WriteVerificationError("Approved segment revision changed")
+            # The old conflict policy may only operate on untracked target
+            # history in this development build.
+            allowed = {str(sid) for sid in (w["segment_id"], w["target_segment_id"]) if sid}
+            for alias in (w["entity_id"], current_entity_id):
+                await hass.async_add_executor_job(
+                    assert_exclusive_scope, backend, alias, w["start"], w["stop"], allowed)
+            if w["target_segment_id"]:
+                rows = await hass.async_add_executor_job(
+                    backend.list_ledger_entries_by_segment, w["target_segment_id"])
+                if rows:
+                    state = latest_segment_states(rows)[w["target_segment_id"]]
+                    if (state["operation_id"] != job["operation_id"]
+                            or state["segment_revision"] != 1
+                            or state["segment_state"] not in {"archived", "deleted"}
+                            or state["start"] != w["start"] or state["stop"] != w["stop"]
+                            or state["logical_entity_id"] != current_entity_id
+                            or state["registry_entry_id"] != "unknown"):
+                        raise WriteVerificationError("Conflict segment identity changed")
+        plan.append(w)
+    return plan
 
 
 def _require_archive_target_unused(hass, archive_entity_id: str) -> None:
-    """Reject an archive alias newly claimed by a live or registered entity."""
-    if (er.async_get(hass).async_get(archive_entity_id) is not None
-            or hass.states.get(archive_entity_id) is not None):
-        raise WriteVerificationError("archive target is now used by a Home Assistant entity")
+    """Archive alias must not identify a live HA entity."""
+    if er.async_get(hass).async_get(archive_entity_id) is not None or hass.states.get(archive_entity_id) is not None:
+        raise WriteVerificationError("Archive Entity ID is no longer unused")
 
 
-async def _async_process_custom_target_write(
-    hass: HomeAssistant,
-    timeline: EntityTimeline,
-    journal: ProcessingJournal,
-    trace: TraceLog,
-    backend: HistoryBackend,
-    job,
-) -> None:
-    """Archive conflicting target history, then migrate proven source history."""
-    registry_entry_id = job["registry_entry_id"]
-    revision = job["timeline_event_id"]
-    archive_entity_id = str(job.get("custom_target_entity_id", ""))
-    expected_source_total = int(job.get("write_expected_records", job.get("source_records", 0)))
-    expected_archive_total = int(
-        job.get("write_expected_target_records", job.get("unknown_target_records", 0))
-    )
-    write_attempt = int(job.get("write_attempts", 1))
+async def _async_process_segment_write(hass, timeline, journal, trace, backend, job,
+                                       operation: str) -> None:
+    """Execute the existing resolution policy with whole-segment write evidence.
 
-    if not archive_entity_id:
-        await journal.async_mark_write_failed(revision, "missing custom archive entity_id")
-        return
-    if not backend.write_enabled:
-        error = f"writes are disabled for backend target {backend.target_name!r}"
-        await journal.async_mark_write_failed(revision, error)
-        await trace.async_write(
-            "WRITE ARCHIVE BLOCKED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-        return
+    Counts are the existing backend verification mechanism, not proof of
+    exact point content. Missing recovery evidence must stop further writes.
+    """
+    owner, revision = job["registry_entry_id"], job["timeline_event_id"]
+    operation_id, target = job["operation_id"], job["new_entity_id"]
+    archive = job.get("custom_target_entity_id") if operation == "custom_target" else None
+    expected_source = int(job.get("write_expected_records", 0))
+    expected_conflict = int(job.get("write_expected_target_records", 0))
+
+    def require_current():
+        if (timeline.latest_rename_revision(owner) != revision
+                or not _registry_target_is_current(hass, owner, target)
+                or not timeline.monitoring_healthy):
+            raise WriteVerificationError("Registry revision or monitoring changed")
+        if archive:
+            _require_archive_target_unused(hass, archive)
+
+    async def count(alias, start, stop):
+        return await hass.async_add_executor_job(
+            lambda: backend.count_records(alias, start=start, stop=stop))
 
     try:
-        events = timeline.lifecycle_events_through(registry_entry_id, revision)
-        current_entity_id, intervals = _derive_intervals(events)
-    except (KeyError, TimelineError) as err:
-        error = f"{type(err).__name__}: {err}"
-        await journal.async_mark_write_failed(revision, error)
-        await trace.async_write(
-            "WRITE ARCHIVE FAILED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
-        return
+        if not backend.write_enabled:
+            raise WriteVerificationError("Backend writes are disabled")
+        if operation not in {"ready", "delete", "custom_target"}:
+            raise WriteVerificationError("Unsupported segment operation")
+        if operation == "custom_target" and (not archive or archive == target):
+            raise WriteVerificationError("Invalid archive alias")
+        require_current()
+        current, intervals = _derive_intervals(timeline.lifecycle_events_through(owner, revision))
+        if current != target:
+            raise WriteVerificationError("Persisted target changed")
+        plan = await _async_build_write_plan(hass, backend, job, target, intervals)
+        if (not plan or sum(w["source_records"] for w in plan) != expected_source
+                or sum(w["unknown_target_records"] for w in plan) != expected_conflict):
+            raise WriteVerificationError("Persisted plan totals changed")
+        if operation == "ready" and expected_conflict:
+            raise WriteVerificationError("Ready write contains target conflicts")
+        if archive:
+            if any(w["entity_id"] == archive for w in plan):
+                raise WriteVerificationError("Archive alias is also a source alias")
+            for w in plan:
+                allowed = {str(w["target_segment_id"])} if w["target_segment_id"] else set()
+                await hass.async_add_executor_job(
+                    assert_exclusive_scope, backend, archive, w["start"], w["stop"], allowed)
 
-    if (
-        timeline.latest_rename_revision(registry_entry_id) != revision
-        or not _registry_target_is_current(hass, registry_entry_id, current_entity_id)
-    ):
-        await journal.async_mark_superseded(revision)
-        await trace.async_write(
-            "WRITE ARCHIVE STALE "
-            f"registry={registry_entry_id} revision={revision} phase=before-start"
-        )
-        return
-
-    try:
-        _require_archive_target_unused(hass, archive_entity_id)
-        plan = await _async_build_write_plan(
-            hass, backend, job, current_entity_id, intervals
-        )
-        if sum(int(w["source_records"]) for w in plan) != expected_source_total:
-            raise WriteVerificationError("persisted archive source count does not match approval")
-        if sum(int(w["unknown_target_records"]) for w in plan) != expected_archive_total:
-            raise WriteVerificationError("persisted archive target count does not match approval")
-
-        archive_all = await hass.async_add_executor_job(
-            backend.count_all_history, archive_entity_id
-        )
-        if write_attempt == 1 and archive_all != 0:
-            raise WriteVerificationError(
-                f"archive target is no longer empty: records={archive_all}"
-            )
-        if archive_all > expected_archive_total:
-            raise WriteVerificationError(
-                "archive target contains unexpected history: "
-                f"records={archive_all}, expected_max={expected_archive_total}"
-            )
-
-        await trace.async_write(
-            "WRITE ARCHIVE START "
-            f"registry={registry_entry_id} revision={revision} attempt={write_attempt} "
-            f"current={current_entity_id} archive={archive_entity_id} "
-            f"source_expected={expected_source_total} "
-            f"archive_expected={expected_archive_total} windows={len(plan)}"
-        )
-
-        for window in plan:
-            _require_archive_target_unused(hass, archive_entity_id)
-            source_entity_id = str(window["entity_id"])
-            logical_entity_id = str(
-                window.get("logical_entity_id", source_entity_id)
-            )
-            start = str(window["start"])
-            stop = str(window["stop"])
-            expected_source = int(window["source_records"])
-            expected_conflict = int(window["unknown_target_records"])
-
-            if (
-                timeline.latest_rename_revision(registry_entry_id) != revision
-                or not _registry_target_is_current(
-                    hass, registry_entry_id, current_entity_id
-                )
-            ):
-                await journal.async_mark_superseded(revision)
-                await trace.async_write(
-                    "WRITE ARCHIVE STALE "
-                    f"registry={registry_entry_id} revision={revision} "
-                    "phase=before-window"
-                )
-                return
-
-            snapshot = await hass.async_add_executor_job(
-                lambda se=source_entity_id, st=start, sp=stop: _window_snapshot(
-                    backend, se, current_entity_id, start=st, stop=sp
-                )
-            )
-            source_now = snapshot["source_records"]
-            target_now = snapshot["target_records"]
-            archive_now = await hass.async_add_executor_job(
-                lambda st=start, sp=stop: backend.count_records(
-                    archive_entity_id, start=st, stop=sp
-                )
-            )
-
-            await trace.async_write(
-                "WRITE ARCHIVE CHECK "
-                f"registry={registry_entry_id} source={source_entity_id} "
-                f"start={start} stop={stop} source_records={source_now} "
-                f"target_records={target_now} archive_records={archive_now} "
-                f"expected_source={expected_source} expected_archive={expected_conflict}"
-            )
-
-            if write_attempt == 1 and (
-                source_now != expected_source
-                or target_now != expected_conflict
-                or archive_now != 0
-            ):
-                raise WriteVerificationError(
-                    "archive state changed after approval and before first write: "
-                    f"source={source_now}/{expected_source}, "
-                    f"target={target_now}/{expected_conflict}, archive={archive_now}/0"
-                )
-
-            if expected_source > 0 and source_now == 0:
-                if target_now != expected_source or archive_now != expected_conflict:
-                    raise WriteVerificationError(
-                        "archive restart state is inconsistent after source delete: "
-                        f"target={target_now}/{expected_source}, "
-                        f"archive={archive_now}/{expected_conflict}"
-                    )
-                await trace.async_write(
-                    "WRITE ARCHIVE WINDOW ALREADY DONE "
-                    f"registry={registry_entry_id} source={source_entity_id}"
-                )
-                await _async_run_write(
-                    hass,
-                    lambda le=logical_entity_id, st=start, sp=stop, cnt=expected_source: append_segment_state(
-                        backend,
-                        registry_entry_id=registry_entry_id,
-                        timeline_event_id=revision,
-                        operation_id=revision,
-                        kind="custom_target",
-                        logical_entity_id=le,
-                        physical_entity_id=current_entity_id,
-                        start=st,
-                        stop=sp,
-                        record_count=cnt,
-                    )
-                )
-                if expected_conflict > 0:
-                    await _async_run_write(
-                        hass,
-                        lambda st=start, sp=stop, cnt=expected_conflict: append_archive_record(
-                            backend,
-                            registry_entry_id=registry_entry_id,
-                            timeline_event_id=revision,
-                            operation_id=revision,
-                            logical_entity_id=current_entity_id,
-                            archive_entity_id=archive_entity_id,
-                            start=st,
-                            stop=sp,
-                            record_count=cnt,
-                        )
-                    )
+        evidence = await hass.async_add_executor_job(backend.list_ledger_entries_by_operation, operation_id)
+        markers = {}
+        for row in evidence:
+            if row["record_type"] != "marker":
                 continue
+            if row["registry_entry_id"] != owner or row["timeline_event_id"] != revision:
+                raise WriteVerificationError("Operation marker identity mismatch")
+            if row["marker"] in markers:
+                raise WriteVerificationError("Duplicate operation marker")
+            markers[row["marker"]] = row["record_count"]
 
-            if source_now != expected_source:
-                raise WriteVerificationError(
-                    "archive source count changed before migration: "
-                    f"source={source_now}, expected={expected_source}"
-                )
+        async def mark(name, records=0):
+            if name in markers:
+                if markers[name] != records:
+                    raise WriteVerificationError("Operation marker count mismatch")
+                return
+            await _async_run_write(hass, lambda: append_operation_marker(
+                backend, registry_entry_id=owner, timeline_event_id=revision,
+                operation_id=operation_id, entity_id=target,
+                timestamp=job["rename_timestamp"], marker=name, record_count=records))
+            markers[name] = records
 
-            if archive_now != expected_conflict:
-                if target_now != expected_conflict:
-                    raise WriteVerificationError(
-                        "cannot safely finish archive copy: "
-                        f"target={target_now}, expected_original={expected_conflict}, "
-                        f"archive={archive_now}"
-                    )
-                if expected_conflict > 0:
-                    await trace.async_write(
-                        "WRITE ARCHIVE COPY START "
-                        f"registry={registry_entry_id} source={current_entity_id} "
-                        f"archive={archive_entity_id} start={start} stop={stop} "
-                        f"records={expected_conflict}"
-                    )
-                    _require_archive_target_unused(hass, archive_entity_id)
-                    await _async_run_write(
-                        hass,
-                        lambda st=start, sp=stop: backend.copy_records(
-                            current_entity_id, archive_entity_id, start=st, stop=sp
-                        )
-                    )
-                archive_now = await hass.async_add_executor_job(
-                    lambda st=start, sp=stop: backend.count_records(
-                        archive_entity_id, start=st, stop=sp
-                    )
-                )
-                target_verify = await hass.async_add_executor_job(
-                    lambda st=start, sp=stop: backend.count_records(
-                        current_entity_id, start=st, stop=sp
-                    )
-                )
-                if archive_now != expected_conflict or target_verify != expected_conflict:
-                    raise WriteVerificationError(
-                        "archive copy verification failed: "
-                        f"archive={archive_now}, target={target_verify}, "
-                        f"expected={expected_conflict}"
-                    )
-                await trace.async_write(
-                    "WRITE ARCHIVE COPY VERIFIED "
-                    f"registry={registry_entry_id} archive={archive_entity_id} "
-                    f"records={archive_now}"
-                )
+        def has_mark(name, records):
+            if name not in markers:
+                return False
+            if markers[name] != records:
+                raise WriteVerificationError("Operation marker count mismatch")
+            return True
 
-            if expected_conflict > 0:
-                await _async_run_write(
-                    hass,
-                    lambda st=start, sp=stop, cnt=expected_conflict: append_archive_record(
-                        backend,
-                        registry_entry_id=registry_entry_id,
-                        timeline_event_id=revision,
-                        operation_id=revision,
-                        logical_entity_id=current_entity_id,
-                        archive_entity_id=archive_entity_id,
-                        start=st,
-                        stop=sp,
-                        record_count=cnt,
-                    )
-                )
-
-            # Once the archive is verified, rebuilding the target from source is
-            # safe and restartable. Re-delete a previous source copy if needed.
-            target_now = await hass.async_add_executor_job(
-                lambda st=start, sp=stop: backend.count_records(
-                    current_entity_id, start=st, stop=sp
-                )
-            )
-            if target_now:
-                await trace.async_write(
-                    "WRITE ARCHIVE TARGET DELETE START "
-                    f"registry={registry_entry_id} target={current_entity_id} "
-                    f"start={start} stop={stop} records={target_now}"
-                )
-                _require_archive_target_unused(hass, archive_entity_id)
-                await _async_run_write(
-                    hass,
-                    lambda st=start, sp=stop: backend.delete_records(
-                        current_entity_id, start=st, stop=sp
-                    )
-                )
-
-            target_empty = await hass.async_add_executor_job(
-                lambda st=start, sp=stop: backend.count_records(
-                    current_entity_id, start=st, stop=sp
-                )
-            )
-            if target_empty != 0:
-                raise WriteVerificationError(
-                    f"target not empty before archived-history migration: {target_empty}"
-                )
-            await trace.async_write(
-                "WRITE ARCHIVE TARGET DELETE VERIFIED "
-                f"registry={registry_entry_id} target={current_entity_id} "
-                f"start={start} stop={stop} remaining_target=0"
-            )
-
-            if expected_source > 0:
-                await trace.async_write(
-                    "WRITE ARCHIVE SOURCE COPY START "
-                    f"registry={registry_entry_id} source={source_entity_id} "
-                    f"target={current_entity_id} start={start} stop={stop} "
-                    f"records={expected_source}"
-                )
-                await _async_run_write(
-                    hass,
-                    lambda se=source_entity_id, st=start, sp=stop: backend.copy_records(
-                        se, current_entity_id, start=st, stop=sp
-                    )
-                )
-
-            copied = await hass.async_add_executor_job(
-                lambda se=source_entity_id, st=start, sp=stop: _window_snapshot(
-                    backend, se, current_entity_id, start=st, stop=sp
-                )
-            )
-            archive_verify = await hass.async_add_executor_job(
-                lambda st=start, sp=stop: backend.count_records(
-                    archive_entity_id, start=st, stop=sp
-                )
-            )
-            if (
-                copied["source_records"] != expected_source
-                or copied["target_records"] != expected_source
-                or archive_verify != expected_conflict
-            ):
-                raise WriteVerificationError(
-                    "archived-history source copy verification failed: "
-                    f"source={copied['source_records']}, target={copied['target_records']}, "
-                    f"archive={archive_verify}"
-                )
-            await trace.async_write(
-                "WRITE ARCHIVE SOURCE COPY VERIFIED "
-                f"registry={registry_entry_id} source={source_entity_id} "
-                f"target={current_entity_id} records={expected_source}"
-            )
-
-            if expected_source > 0:
-                await trace.async_write(
-                    "WRITE ARCHIVE SOURCE DELETE START "
-                    f"registry={registry_entry_id} source={source_entity_id} "
-                    f"start={start} stop={stop} records={expected_source}"
-                )
-                await _async_run_write(
-                    hass,
-                    lambda se=source_entity_id, st=start, sp=stop: backend.delete_records(
-                        se, start=st, stop=sp
-                    )
-                )
-
-            final_window = await hass.async_add_executor_job(
-                lambda se=source_entity_id, st=start, sp=stop: _window_snapshot(
-                    backend, se, current_entity_id, start=st, stop=sp
-                )
-            )
-            final_archive = await hass.async_add_executor_job(
-                lambda st=start, sp=stop: backend.count_records(
-                    archive_entity_id, start=st, stop=sp
-                )
-            )
-            if (
-                final_window["source_records"] != 0
-                or final_window["target_records"] != expected_source
-                or final_archive != expected_conflict
-            ):
-                raise WriteVerificationError(
-                    "archive final window verification failed: "
-                    f"source={final_window['source_records']} "
-                    f"target={final_window['target_records']} "
-                    f"archive={final_archive}"
-                )
-            await trace.async_write(
-                "WRITE ARCHIVE SOURCE DELETE VERIFIED "
-                f"registry={registry_entry_id} source={source_entity_id} "
-                f"target={current_entity_id} remaining_source=0 "
-                f"target_records={expected_source}"
-            )
-            await _async_run_write(
-                hass,
-                lambda le=logical_entity_id, st=start, sp=stop, cnt=expected_source: append_segment_state(
-                    backend,
-                    registry_entry_id=registry_entry_id,
-                    timeline_event_id=revision,
-                    operation_id=revision,
-                    kind="custom_target",
-                    logical_entity_id=le,
-                    physical_entity_id=current_entity_id,
-                    start=st,
-                    stop=sp,
-                    record_count=cnt,
-                )
-            )
-
-        final_source = 0
-        final_target = 0
-        final_archive = 0
-        for window in plan:
-            source_entity_id = str(window["entity_id"])
-            start = str(window["start"])
-            stop = str(window["stop"])
-            snapshot = await hass.async_add_executor_job(
-                lambda se=source_entity_id, st=start, sp=stop: _window_snapshot(
-                    backend, se, current_entity_id, start=st, stop=sp
-                )
-            )
-            final_source += snapshot["source_records"]
-            final_target += snapshot["target_records"]
-            final_archive += await hass.async_add_executor_job(
-                lambda st=start, sp=stop: backend.count_records(
-                    archive_entity_id, start=st, stop=sp
-                )
-            )
-
-        archive_all = await hass.async_add_executor_job(
-            backend.count_all_history, archive_entity_id
-        )
-        if (
-            final_source != 0
-            or final_target != expected_source_total
-            or final_archive != expected_archive_total
-            or archive_all != expected_archive_total
-        ):
-            raise WriteVerificationError(
-                "archive resolution final verification failed: "
-                f"source={final_source}, target={final_target}/{expected_source_total}, "
-                f"archive={final_archive}/{expected_archive_total}, "
-                f"archive_all={archive_all}"
-            )
-
-        completed = await journal.async_mark_write_completed(revision, timeline)
-        if not completed:
-            await trace.async_write(
-                "WRITE ARCHIVE STALE "
-                f"registry={registry_entry_id} revision={revision} phase=complete"
-            )
-            return
-
+        if "migration_started" not in markers:
+            if evidence:
+                raise WriteVerificationError("Operation evidence exists without start marker")
+            for w in plan:
+                if (await count(w["entity_id"], w["start"], w["stop"]) != w["source_records"]
+                        or await count(target, w["start"], w["stop"]) != w["unknown_target_records"]):
+                    raise WriteVerificationError("Physical history changed after approval")
+            if archive and await hass.async_add_executor_job(backend.count_all_history, archive):
+                raise WriteVerificationError("Archive alias contains existing history")
+            require_current()
+        await mark("migration_started", expected_source + expected_conflict)
         await trace.async_write(
-            "WRITE ARCHIVE DONE "
-            f"registry={registry_entry_id} revision={revision} "
-            f"current={current_entity_id} target_records={final_target} "
-            f"archive={archive_entity_id} archive_records={final_archive}"
-        )
+            f"WRITE START operation={operation_id} action={operation} registry={owner} "
+            f"revision={revision} current={target} windows={len(plan)}")
+
+        for w in plan:
+            require_current()
+            source, start, stop = str(w["entity_id"]), str(w["start"]), str(w["stop"])
+            src_expected, conflict = int(w["source_records"]), int(w["unknown_target_records"])
+            sid, target_sid = str(w["segment_id"]), str(w["target_segment_id"])
+            source_now = await count(source, start, stop)
+            target_now = await count(target, start, stop)
+            archive_now = await count(archive, start, stop) if archive else 0
+            cleared = f"target_cleared:{target_sid}"
+            target_intent = f"target_delete_intent:{target_sid}"
+            archive_verified = f"archive_copy_count_verified:{target_sid}"
+
+            if conflict:
+                if not has_mark(cleared, conflict):
+                    if source_now != src_expected or target_now not in (0, conflict):
+                        raise WriteVerificationError("Ambiguous conflict recovery state")
+                    if archive:
+                        if not has_mark(archive_verified, conflict):
+                            if archive_now != 0 or target_now != conflict:
+                                raise WriteVerificationError("Archive copy lacks verification evidence")
+                            require_current()
+                            await _async_run_write(hass, lambda: backend.copy_records(
+                                target, archive, start=start, stop=stop))
+                            if (await count(archive, start, stop) != conflict
+                                    or await count(target, start, stop) != conflict):
+                                raise WriteVerificationError("Archive COPY count verification failed")
+                            await mark(archive_verified, conflict)
+                            await trace.async_write(f"WRITE ARCHIVE COPY VERIFIED operation={operation_id} segment={target_sid}")
+                        elif archive_now != conflict:
+                            raise WriteVerificationError("Verified archive content count changed")
+                    if target_now:
+                        require_current()
+                        if (await count(target, start, stop) != conflict
+                                or await count(source, start, stop) != src_expected):
+                            raise WriteVerificationError("Target changed before conflict deletion")
+                        await mark(target_intent, conflict)
+                        await _async_run_write(hass, lambda: backend.delete_records(target, start=start, stop=stop))
+                    elif not has_mark(target_intent, conflict):
+                        raise WriteVerificationError("Target disappeared without deletion intent")
+                    if await count(target, start, stop):
+                        raise WriteVerificationError("Conflict DELETE count verification failed")
+                    await mark(cleared, conflict)
+                    await trace.async_write(f"WRITE CONFLICT TARGET DELETE VERIFIED operation={operation_id} segment={target_sid}")
+                if archive:
+                    if not has_mark(archive_verified, conflict) or await count(archive, start, stop) != conflict:
+                        raise WriteVerificationError("Archive verification evidence is incomplete")
+                    await _async_run_write(hass, lambda: append_archive_record(
+                        backend, registry_entry_id=owner, timeline_event_id=revision,
+                        operation_id=operation_id, logical_entity_id=target,
+                        archive_entity_id=archive, start=start, stop=stop,
+                        record_count=conflict, segment_id=target_sid))
+                else:
+                    await _async_run_write(hass, lambda: append_segment_state(
+                        backend, registry_entry_id="unknown", timeline_event_id=revision,
+                        operation_id=operation_id, logical_entity_id=target,
+                        physical_entity_id=target, start=start, stop=stop, record_count=0,
+                        segment_id=target_sid, segment_revision=1, segment_state="deleted"))
+            elif archive and archive_now:
+                raise WriteVerificationError("Unexpected archive data in non-conflict window")
+
+            source_now = await count(source, start, stop)
+            target_now = await count(target, start, stop)
+            if not src_expected:
+                if source_now or target_now:
+                    raise WriteVerificationError("Unexpected data in empty source window")
+                continue
+            copy_verified = f"copy_count_verified:{sid}"
+            source_intent = f"source_delete_intent:{sid}"
+            if not has_mark(copy_verified, src_expected):
+                if source_now != src_expected or target_now != 0:
+                    raise WriteVerificationError("Source COPY lacks verification evidence")
+                require_current()
+                await _async_run_write(hass, lambda: backend.copy_records(
+                    source, target, start=start, stop=stop))
+                if (await count(source, start, stop) != src_expected
+                        or await count(target, start, stop) != src_expected):
+                    raise WriteVerificationError("Source COPY count verification failed")
+                await mark(copy_verified, src_expected)
+                await trace.async_write(f"WRITE COPY VERIFIED operation={operation_id} segment={sid} records={src_expected}")
+            elif source_now not in (0, src_expected) or target_now != src_expected:
+                raise WriteVerificationError("Verified source/target count changed")
+            source_now = await count(source, start, stop)
+            if source_now:
+                require_current()
+                if source_now != src_expected or await count(target, start, stop) != src_expected:
+                    raise WriteVerificationError("Source changed before DELETE")
+                await mark(source_intent, src_expected)
+                await _async_run_write(hass, lambda: backend.delete_records(source, start=start, stop=stop))
+            elif not has_mark(source_intent, src_expected):
+                raise WriteVerificationError("Source disappeared without deletion intent")
+            if await count(source, start, stop) or await count(target, start, stop) != src_expected:
+                raise WriteVerificationError("Source DELETE count verification failed")
+            await _async_run_write(hass, lambda: append_segment_state(
+                backend, registry_entry_id=owner, timeline_event_id=revision,
+                operation_id=operation_id, logical_entity_id=w["logical_entity_id"],
+                physical_entity_id=target, start=start, stop=stop, record_count=src_expected,
+                segment_id=sid, segment_revision=int(w["segment_revision"]) + 1))
+            await trace.async_write(f"WRITE DELETE VERIFIED operation={operation_id} segment={sid} records={src_expected}")
+
+        for w in plan:
+            if (await count(w["entity_id"], w["start"], w["stop"])
+                    or await count(target, w["start"], w["stop"]) != w["source_records"]):
+                raise WriteVerificationError("Final source/target counts changed")
+            if archive and await count(archive, w["start"], w["stop"]) != w["unknown_target_records"]:
+                raise WriteVerificationError("Final archive count changed")
+        if archive and await hass.async_add_executor_job(backend.count_all_history, archive) != expected_conflict:
+            raise WriteVerificationError("Archive contains unexpected history")
+        await mark("migration_complete")
+        completed = await journal.async_mark_write_completed(revision, timeline)
+        await trace.async_write(f"WRITE {'DONE' if completed else 'STALE'} operation={operation_id} registry={owner}")
     except Exception as err:  # noqa: BLE001
         error = f"{type(err).__name__}: {err}"
         await journal.async_mark_write_failed(revision, error)
-        _LOGGER.error("History archive resolution failed for registry %s: %s", registry_entry_id, error)
-        await trace.async_write(
-            "WRITE ARCHIVE FAILED "
-            f"registry={registry_entry_id} revision={revision} error={error}"
-        )
+        _LOGGER.error("Segment history write failed for registry %s: %s", owner, error)
+        await trace.async_write(f"WRITE FAILED operation={operation_id} registry={owner} error={error}")
+
+
+async def _async_process_ready_write(hass, timeline, journal, trace, backend, job) -> None:
+    await _async_process_segment_write(hass, timeline, journal, trace, backend, job, "ready")
+
+
+async def _async_process_delete_write(hass, timeline, journal, trace, backend, job) -> None:
+    await _async_process_segment_write(hass, timeline, journal, trace, backend, job, "delete")
+
+
+async def _async_process_custom_target_write(hass, timeline, journal, trace, backend, job) -> None:
+    await _async_process_segment_write(hass, timeline, journal, trace, backend, job, "custom_target")
+
+
+async def _async_process_merge_write(hass, timeline, journal, trace, backend, job) -> None:
+    """Reject even a stale or directly supplied Merge approval."""
+    await journal.async_mark_write_failed(job["timeline_event_id"], "Merge is disabled in 0.9.4-dev.1")
+
 
 def _run_analysis(
     backend: HistoryBackend,
@@ -1633,7 +538,7 @@ def _run_analysis(
     if current_entity_id is None:
         raise TimelineError("Timeline ends while the registry entry is deleted")
     windows = _historical_windows(current_entity_id, intervals)
-    states = latest_segment_states(ledger_entries)
+    states = owner_interval_states(ledger_entries, events[-1]["registry_entry_id"])
 
     window_counts: list[WindowCount] = []
 
@@ -1642,8 +547,8 @@ def _run_analysis(
         if stop is None:
             continue
 
-        state = states.get((interval["start"], stop))
-        if state is not None and state["kind"] == "deleted_removed":
+        state = states.get((interval["entity_id"], interval["start"], stop))
+        if state is not None and state["segment_state"] != "normal":
             continue
         physical_source = (
             state["physical_entity_id"] if state is not None else interval["entity_id"]
@@ -1698,6 +603,8 @@ def _run_analysis(
                 "logical_entity_id": interval["entity_id"],
                 "start": interval["start"],
                 "stop": stop,
+                "segment_id": state["segment_id"] if state else None,
+                "segment_revision": state["segment_revision"] if state else 0,
                 "source_records": source_records,
                 "unknown_target_records": unknown_target_records,
                 "source_measurements": source_measurements,
@@ -1739,12 +646,8 @@ def _run_analysis(
         for unit in item["target_units"]
         if item["unknown_target_records"] > 0
     }
-    merge_allowed, merge_block_reason = _merge_units_compatible(
-        source_units,
-        target_units,
-        current_unit,
-        current_unit_known,
-    )
+    merge_allowed = False
+    merge_block_reason = "Merge is disabled in 0.9.4-dev.1"
 
     return {
         "current_entity_id": current_entity_id,
@@ -1803,10 +706,10 @@ async def _async_process_deletion_request(
         event = candidate
         if decision == "delete":
             await _async_run_write(
-                hass, delete_deletion_history, backend, event, request["approved"]
+                hass, delete_deletion_history, backend, event, request["approved"], request["operation_id"]
             )
         else:
-            await _async_run_write(hass, keep_deletion_history, backend, event)
+            await _async_run_write(hass, keep_deletion_history, backend, event, request["operation_id"])
     except DeletionPlanChanged as err:
         await journal.async_finish_deletion_request(request, "review")
         await trace.async_write(f"DELETION DECISION REVIEW {label} reason={err}")

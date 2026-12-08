@@ -575,7 +575,10 @@ def ensure_ledger(
             raise ValueError("Missing persisted migration plan")
         evidence = backend.list_ledger_entries_by_operation(operation_id)
         if not any(row["marker"] == "migration_complete" for row in evidence):
-            raise ValueError("Prior migration requires recovery before new analysis")
+            if evidence or job["status"] == "completed":
+                raise ValueError("Prior migration requires recovery before new analysis")
+            # The Journal claim alone cannot have modified physical data.
+            continue
         for window in job["analysis_windows"]:
             if window["source_records"] and not any(
                     row["segment_id"] == window["segment_id"]
