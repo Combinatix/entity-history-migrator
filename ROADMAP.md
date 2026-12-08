@@ -2,7 +2,7 @@
 
 **Current source:** 0.9.3 (ownership infrastructure test build, not released)  
 **Last stable packaged baseline:** 0.7.13  
-**Updated:** 2026-12-06
+**Updated:** 2026-12-08
 
 Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 
@@ -39,11 +39,19 @@ Compatible units belong to one history scope; no measurement-scoped migration or
 
 ### 0.9.4 — Ownership & Conflict Resolution (planned)
 
-Activate ownership analysis on Create, Rename and Restore, including zero-source and non-overlapping history. Evaluate relevant monitoring gaps, offer pre-baseline Rename decisions, detect Entity ID reuse, implement Merge/Rename/Archive/Delete resolutions and ownership transfers, and re-analyze before migration. Remove Migrator Ignore. Verify actual database behavior in an isolated bucket. Review Ledger Identity Mismatch handling and remaining recovery/safety design before activation. Include the actual Ledger measurement name in both initialization and verification trace messages (owner-requested). Exact build scope requires approval.
+Owner-agreed decision rules, 2026-12-08; one intended integrated test build. Detailed write/reset safety design and explicit build approval remain pending. See the [Developer Guide](docs/DEVELOPER_GUIDE.md#094--ownership-analysis-and-decision-rules).
+
+- Activate read-only Ownership Analysis on Create, Rename and Restore using physical records, effective Ledger claims and monitored Timeline evidence; evaluate relevant gaps, including zero-source and non-overlapping target history.
+- At most one active migration Repair per Registry Entry ID. Resolve **Target history exists** before **Unknown source history exists**; other entities continue independently. Reanalyze after each resolution.
+- Target resolution: Merge only with proven compatible units and no temporal overlap with Known or Unknown source history; otherwise Archive or Delete. Protect own history (including rename-back) and new live records. Remove Migrator Ignore and arbitrary custom target Rename for this conflict.
+- Unknown source decision: Migrate all history or Migrate known history only, regardless of pre-baseline/gap origin. Adopt only with explicit approval.
+- Ledger ownership transfer and termination; retain origin, location and owner plus exact intervals. Record enough evidence for future Undo Merge. Add Journal module identification for future Orphanic jobs and shared Operation History.
+- Version every persistent EHM schema; block incompatible startup with an explicit Reset Repair, backup and dependency/recovery checks. No legacy conversions or unattended reset.
+- Include the actual Ledger measurement name in initialization/verification trace messages. Finalize safe write plans, recovery, storage identity and archive naming; run disposable-bucket content and collision checks before enabling writes.
 
 ### 0.9.5 — Aggregated Migrator Repairs (provisional next build)
 
-Aggregate by problem type while preserving individual scopes and decisions. Retain independent Orphanic scanning and the existing global gate; register successfully archived aliases through the existing Orphanic Ignore List as part of the archive implementation. Final 0.9.x regression testing. The split after 0.9.3 is provisional; exact build scope requires approval.
+Aggregate by problem type while preserving individual scopes, decisions and one active problem per Registry Entry ID. Retain independent Orphanic scanning and the existing global gate; archive registration in the Orphanic Ignore List belongs to the archive implementation in 0.9.4. Final 0.9.x regression testing. The split after 0.9.3 is provisional; exact build scope requires approval.
 
 Technical requirements and open implementation decisions: [Developer Guide](docs/DEVELOPER_GUIDE.md#planned-architecture-changes).
 
@@ -68,7 +76,7 @@ Separate module and HA device to detect broken Entity ID references after lifecy
 ## Future modules and capabilities (unscheduled)
 
 - **Convertor:** separate HA device/module for historical unit conversion, including numerical value conversion between compatible units. Migrator preserves original measurements; no conversion in 0.9.x.
-- **Undo Merge:** future possibility only, where retained operation metadata and current physical history allow safe separation. No per-record backup or promise of reversibility.
+- **Operation History:** shared Migrator/Orphanic configuration menu view derived from existing Journal and Ledger evidence; no new persistent store. Future Undo actions, including Undo Merge, only where current physical history and retained evidence permit safe separation. No per-record backup or promise of reversibility. See [Developer Guide](docs/DEVELOPER_GUIDE.md#future--operation-history).
 
 ## Related documents
 
