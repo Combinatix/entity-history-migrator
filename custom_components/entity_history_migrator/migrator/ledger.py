@@ -4,26 +4,24 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 import hashlib
+from uuid import NAMESPACE_URL, uuid5
 from typing import TYPE_CHECKING, Iterable, TypedDict
 
 from ..backends.base import HistoryBackend, LedgerEntry
 from .ownership import HistoryScope, OwnershipTimelineError, closed_ownership_intervals
+from .segment_model import latest_segment_snapshots, segment_record_id, snapshot_from_entry, validate_snapshot
 
 if TYPE_CHECKING:
     from .journal import JournalEntry
     from .timeline import TimelineEvent
 
-_TRACKED_KINDS = {
-    "baseline",
-    "observed",
-    "ready",
-    "merge",
-    "delete",
-    "custom_target",
-    "deleted",
-    "deleted_kept",
-    "deleted_removed",
-}
+def evidence_id(*parts: str) -> str:
+    """Stable UUID for observations and other system evidence."""
+    return str(uuid5(NAMESPACE_URL, "ehm:evidence:" + "|".join(parts)))
+
+
+def observed_segment_id(owner: str, alias: str, start: str, stop: str) -> str:
+    return evidence_id("segment", owner, alias, start, stop)
 
 
 class DeletionSegment(TypedDict):
@@ -35,199 +33,162 @@ class DeletionSegment(TypedDict):
     stop: str
     record_count: int
     measurement_count: int
+    segment_id: str
+    segment_revision: int
 
 
 class DeletionPlanChanged(RuntimeError):
     """The approved deletion no longer matches current history."""
 
 
-def _segment_key(segment: DeletionSegment | LedgerEntry) -> tuple[str, str, str, str]:
-    return (
-        segment["start"],
-        segment["stop"],
-        segment["logical_entity_id"],
-        segment["physical_entity_id"],
-    )
-
-
-def _record_id(
-    registry_entry_id: str,
-    kind: str,
-    operation_id: str,
-    start: str,
-    stop: str,
-    logical_entity_id: str,
-    physical_entity_id: str,
-) -> str:
-    """Return a deterministic ID so retries cannot create duplicate metadata."""
-    raw = "|".join(
-        (
-            registry_entry_id,
-            kind,
-            operation_id,
-            start,
-            stop,
-            logical_entity_id,
-            physical_entity_id,
-        )
-    )
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+def _segment_key(segment: DeletionSegment | LedgerEntry) -> str:
+    return segment["segment_id"]
 
 
 def make_ledger_entry(
-    *,
-    registry_entry_id: str,
-    timeline_event_id: str,
-    operation_id: str,
-    kind: str,
-    logical_entity_id: str,
-    physical_entity_id: str,
-    start: str,
-    stop: str,
-    record_count: int,
+    *, registry_entry_id: str, timeline_event_id: str, operation_id: str,
+    logical_entity_id: str, physical_entity_id: str, start: str, stop: str,
+    record_count: int, marker: str = "", segment_id: str = "",
+    segment_revision: int = 0, segment_state: str = "",
     created_at: str | None = None,
 ) -> LedgerEntry:
-    """Build one deterministic append-only ledger record."""
-    created = created_at or datetime.now(UTC).isoformat()
-    return {
-        "record_id": _record_id(
-            registry_entry_id,
-            kind,
-            operation_id,
-            start,
-            stop,
-            logical_entity_id,
-            physical_entity_id,
-        ),
+    """Create either an independent operation marker or a full segment snapshot."""
+    if marker:
+        if segment_id or segment_revision or segment_state or start != stop:
+            raise ValueError("Invalid Ledger marker")
+        raw = f"{registry_entry_id}|{timeline_event_id}|{operation_id}|{marker}"
+        record_id = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+    else:
+        record_id = segment_record_id(segment_id, segment_revision)
+    row: LedgerEntry = {
+        "record_id": record_id,
         "registry_entry_id": registry_entry_id,
         "timeline_event_id": timeline_event_id,
         "operation_id": operation_id,
-        "kind": kind,
+        "record_type": "marker" if marker else "segment",
+        "marker": marker,
+        "segment_id": segment_id,
+        "segment_revision": segment_revision,
+        "segment_state": segment_state,
         "logical_entity_id": logical_entity_id,
         "physical_entity_id": physical_entity_id,
-        "start": start,
-        "stop": stop,
+        "start": start, "stop": stop,
         "record_count": int(record_count),
-        "created_at": created,
+        "created_at": created_at or datetime.now(UTC).isoformat(),
     }
+    if not marker:
+        validate_snapshot(snapshot_from_entry(row))
+    return row
 
 
-def latest_segment_states(entries: Iterable[LedgerEntry]) -> dict[tuple[str, str], LedgerEntry]:
-    """Return the latest physical location for every logical time segment.
+def latest_segment_states(entries: Iterable[LedgerEntry]) -> dict[str, LedgerEntry]:
+    """Resolve all revisions before filtering ownership or physical location."""
+    rows = [row for row in entries if row["record_type"] == "segment"]
+    snapshots = latest_segment_snapshots(snapshot_from_entry(row) for row in rows)
+    by_id = {row["record_id"]: row for row in rows}
+    return {sid: by_id[snapshot["record_id"]] for sid, snapshot in snapshots.items()}
 
-    Timeline answers *which alias owned this interval*; the ledger answers
-    *where those trusted records physically live now*. Keeping these separate is
-    necessary because migration changes tags but preserves original timestamps.
-    """
-    states: dict[tuple[str, str], LedgerEntry] = {}
-    for entry in sorted(entries, key=lambda item: item["created_at"]):
-        if entry["kind"] not in _TRACKED_KINDS:
+
+def owner_interval_states(entries: Iterable[LedgerEntry], owner: str) -> dict[tuple[str, str, str], LedgerEntry]:
+    """Index the current whole segments for the existing timeline algorithm."""
+    result = {}
+    for row in latest_segment_states(entries).values():
+        if row["registry_entry_id"] != owner:
             continue
-        # New deletion markers are audit/completion anchors only. Known
-        # segment coverage is derived centrally, not from a guessed boundary.
-        if entry["kind"] == "deleted" and str(entry.get("operation_id", "")).startswith("deleted-marker:"):
-            continue
-        key = (entry["start"], entry["stop"])
-        previous = states.get(key)
-        # An observed interval or journal replay cannot revive removed history.
-        if previous is None or previous["kind"] != "deleted_removed":
-            states[key] = entry
-    return states
+        key = (row["logical_entity_id"], row["start"], row["stop"])
+        if key in result:
+            raise ValueError("Duplicate Ledger segment for one logical interval")
+        result[key] = row
+    return result
+
+
+def physical_segment_states(backend: HistoryBackend, entity_id: str) -> list[LedgerEntry]:
+    """Find current claims using all revisions of every historically matching UUID."""
+    ids = {row["segment_id"] for row in backend.list_ledger_entries_by_physical(entity_id)
+           if row["record_type"] == "segment"}
+    return [
+        row for sid in sorted(ids)
+        for row in latest_segment_states(backend.list_ledger_entries_by_segment(sid)).values()
+        if row["physical_entity_id"] == entity_id and row["segment_state"] != "deleted"
+    ]
+
+
+def assert_exclusive_scope(backend: HistoryBackend, entity_id: str, start: str,
+                           stop: str, allowed_ids: set[str]) -> None:
+    """Never allow a write to intersect another live Ledger segment."""
+    for row in physical_segment_states(backend, entity_id):
+        if (row["start"] < stop and start < row["stop"]
+                and row["segment_id"] not in allowed_ids):
+            raise ValueError("Write intersects a protected Ledger segment")
 
 
 def physical_ledger_scopes(
     backend: HistoryBackend, entity_id: str, registry_entry_id: str,
 ) -> list[HistoryScope]:
-    """Read effective tracked segment candidates across Registry identities.
-
-    Resolve each owner's entire audit history, not just rows matching the old
-    physical alias. Competing positive claims are conservatively Unknown.
-    Counts/units are not live-verified here; this is read-only infrastructure
-    and must not be used by itself to authorize operations.
-    """
-    owners = {row["registry_entry_id"] for row in backend.list_ledger_entries_by_physical(entity_id)}
-    candidates = [
-        row for owner in sorted(owners)
-        for row in latest_segment_states(backend.list_ledger_entries(owner)).values()
-        if row["physical_entity_id"] == entity_id and row["kind"] != "deleted_removed"
-        and row["start"] < row["stop"] and row["record_count"] > 0
-    ]
+    """Read candidate claims, resolving every revision before filtering."""
+    candidates = [row for row in physical_segment_states(backend, entity_id)
+                  if row["record_count"] > 0]
     scopes: list[HistoryScope] = []
     for row in candidates:
         owner = row["registry_entry_id"]
         ambiguous = any(
-            other["registry_entry_id"] != owner
+            other["segment_id"] != row["segment_id"]
             and other["start"] < row["stop"] and row["start"] < other["stop"]
             for other in candidates
         )
+        unknown = ambiguous or owner == "unknown"
         scopes.append({
             "entity_id": entity_id, "start": row["start"], "stop": row["stop"],
-            "classification": "unknown" if ambiguous else "known" if owner == registry_entry_id else "foreign",
-            "owner_registry_entry_id": None if ambiguous else owner,
+            "classification": "unknown" if unknown else "known" if owner == registry_entry_id else "foreign",
+            "owner_registry_entry_id": None if unknown else owner,
             "record_count": None, "units": [],
         })
-    return scopes
+    return sorted(scopes, key=lambda row: (row["start"], row["stop"]))
 
 
 def append_segment_state(
-    backend: HistoryBackend,
-    *,
-    registry_entry_id: str,
-    timeline_event_id: str,
-    operation_id: str,
-    kind: str,
-    logical_entity_id: str,
-    physical_entity_id: str,
-    start: str,
-    stop: str,
-    record_count: int,
+    backend: HistoryBackend, *, registry_entry_id: str, timeline_event_id: str,
+    operation_id: str, logical_entity_id: str, physical_entity_id: str,
+    start: str, stop: str, record_count: int, segment_id: str,
+    segment_revision: int, segment_state: str = "normal",
     created_at: str | None = None,
 ) -> None:
-    """Append one current tracked-location state."""
-    backend.append_ledger_entry(
-        make_ledger_entry(
-            registry_entry_id=registry_entry_id,
-            timeline_event_id=timeline_event_id,
-            operation_id=operation_id,
-            kind=kind,
-            logical_entity_id=logical_entity_id,
-            physical_entity_id=physical_entity_id,
-            start=start,
-            stop=stop,
-            record_count=record_count,
-            created_at=created_at,
-        )
-    )
+    backend.append_ledger_entry(make_ledger_entry(
+        registry_entry_id=registry_entry_id, timeline_event_id=timeline_event_id,
+        operation_id=operation_id, logical_entity_id=logical_entity_id,
+        physical_entity_id=physical_entity_id, start=start, stop=stop,
+        record_count=record_count, segment_id=segment_id,
+        segment_revision=segment_revision, segment_state=segment_state,
+        created_at=created_at,
+    ))
 
 
 def append_archive_record(
-    backend: HistoryBackend,
-    *,
-    registry_entry_id: str,
-    timeline_event_id: str,
-    operation_id: str,
-    logical_entity_id: str,
-    archive_entity_id: str,
-    start: str,
-    stop: str,
-    record_count: int,
-    created_at: str | None = None,
+    backend: HistoryBackend, *, registry_entry_id: str, timeline_event_id: str,
+    operation_id: str, logical_entity_id: str, archive_entity_id: str,
+    start: str, stop: str, record_count: int, segment_id: str,
 ) -> None:
-    """Audit a conflict archive without treating it as tracked entity history."""
-    backend.append_ledger_entry(
-        make_ledger_entry(
-            registry_entry_id=registry_entry_id,
-            timeline_event_id=timeline_event_id,
-            operation_id=operation_id,
-            kind="archive",
-            logical_entity_id=logical_entity_id,
-            physical_entity_id=archive_entity_id,
-            start=start,
-            stop=stop,
-            record_count=record_count,
-            created_at=created_at,
-        )
+    """Record an archived untracked conflict without inventing an owner."""
+    append_segment_state(
+        backend, registry_entry_id="unknown", timeline_event_id=timeline_event_id,
+        operation_id=operation_id, logical_entity_id=logical_entity_id,
+        physical_entity_id=archive_entity_id, start=start, stop=stop,
+        record_count=record_count, segment_id=segment_id,
+        segment_revision=1, segment_state="archived",
     )
+
+
+def append_operation_marker(
+    backend: HistoryBackend, *, registry_entry_id: str, timeline_event_id: str,
+    operation_id: str, entity_id: str, timestamp: str, marker: str,
+    record_count: int = 0,
+) -> None:
+    backend.append_ledger_entry(make_ledger_entry(
+        registry_entry_id=registry_entry_id, timeline_event_id=timeline_event_id,
+        operation_id=operation_id, marker=marker, logical_entity_id=entity_id,
+        physical_entity_id=entity_id, start=timestamp, stop=timestamp,
+        record_count=record_count,
+    ))
 
 
 def ensure_deletion_ledger_entry(
@@ -247,7 +208,7 @@ def ensure_deletion_ledger_entry(
     event_id = str(event["id"])
     existing = backend.list_ledger_entries(registry_entry_id)
     for item in existing:
-        if item["kind"] == "deleted" and item["timeline_event_id"] == event_id:
+        if item["marker"] == "deleted" and item["timeline_event_id"] == event_id:
             return item
 
     entity_id = str(event["entity_id"])
@@ -256,8 +217,8 @@ def ensure_deletion_ledger_entry(
     entry = make_ledger_entry(
         registry_entry_id=registry_entry_id,
         timeline_event_id=event_id,
-        operation_id=f"deleted-marker:{event_id}",
-        kind="deleted",
+        operation_id=evidence_id("deletion", event_id),
+        marker="deleted",
         logical_entity_id=entity_id,
         physical_entity_id=entity_id,
         start=stop,
@@ -286,9 +247,9 @@ def completed_deletion_ids(entries: Iterable[LedgerEntry]) -> set[str]:
     Used only as a positive startup shortcut. Never infer completion from an
     absent decision or from a pending marker. No persistent cache is created.
     """
-    recorded = {item["timeline_event_id"] for item in entries if item["kind"] == "deleted"}
+    recorded = {item["timeline_event_id"] for item in entries if item["marker"] == "deleted"}
     completed = {item["timeline_event_id"] for item in entries
-                 if item["kind"] in _DELETION_DECISION_KINDS}
+                 if item["marker"] in _DELETION_DECISION_KINDS}
     return recorded & completed
 
 
@@ -300,11 +261,11 @@ def deletion_decision_state(
     event_id = str(event["id"])
     entries = backend.list_ledger_entries(str(event["registry_entry_id"]))
     for item in entries:
-        if item["timeline_event_id"] == event_id and item["kind"] in _DELETION_DECISION_KINDS:
-            return _DELETION_DECISION_KINDS[item["kind"]]
+        if item["timeline_event_id"] == event_id and item["marker"] in _DELETION_DECISION_KINDS:
+            return _DELETION_DECISION_KINDS[item["marker"]]
     for item in entries:
-        if item["timeline_event_id"] == event_id and item["kind"] in _DELETION_PENDING_KINDS:
-            return _DELETION_PENDING_KINDS[item["kind"]]
+        if item["timeline_event_id"] == event_id and item["marker"] in _DELETION_PENDING_KINDS:
+            return _DELETION_PENDING_KINDS[item["marker"]]
     return None
 
 
@@ -323,7 +284,7 @@ def _pending_deletion_record_count(
     for item in backend.list_ledger_entries(str(event["registry_entry_id"])):
         if (
             item["timeline_event_id"] == event_id
-            and item["kind"] in _DELETION_PENDING_KINDS
+            and item["marker"] in _DELETION_PENDING_KINDS
         ):
             return int(item["record_count"])
     return fallback
@@ -335,6 +296,7 @@ def _append_deletion_intent(
     *,
     decision: str,
     record_count: int,
+    operation_id: str,
 ) -> None:
     """Persist the selected action before any per-segment work begins."""
     kind = "deleted_keep_pending" if decision == "keep" else "deleted_delete_pending"
@@ -343,8 +305,8 @@ def _append_deletion_intent(
         make_ledger_entry(
             registry_entry_id=str(event["registry_entry_id"]),
             timeline_event_id=event_id,
-            operation_id=f"{kind}:{event_id}",
-            kind=kind,
+            operation_id=operation_id,
+            marker=kind,
             logical_entity_id=str(event["entity_id"]),
             physical_entity_id=str(event["entity_id"]),
             start=str(event["event_timestamp"]),
@@ -369,7 +331,8 @@ def deletion_history_segments(
         stop = str(state["stop"])
         # A later restore can create new owned intervals for the same registry
         # identity. A Repair for this deletion must never touch post-deletion data.
-        if state["kind"] == "deleted_removed" or stop > deletion_stop:
+        if (state["registry_entry_id"] != str(event["registry_entry_id"])
+                or state["segment_state"] != "normal" or stop > deletion_stop):
             continue
         records = (
             0
@@ -391,6 +354,8 @@ def deletion_history_segments(
                 "stop": stop,
                 "record_count": records,
                 "measurement_count": measurements,
+                "segment_id": state["segment_id"],
+                "segment_revision": state["segment_revision"],
             }
         )
     return result
@@ -415,6 +380,7 @@ def _append_deletion_completion(
     *,
     decision_kind: str,
     total_records: int,
+    operation_id: str,
 ) -> None:
     """Record completion after all intervals have been processed."""
     registry_entry_id = str(event["registry_entry_id"])
@@ -423,8 +389,8 @@ def _append_deletion_completion(
         make_ledger_entry(
             registry_entry_id=registry_entry_id,
             timeline_event_id=event_id,
-            operation_id=f"{decision_kind}:{event_id}",
-            kind=decision_kind,
+            operation_id=operation_id,
+            marker=decision_kind,
             logical_entity_id=str(event["entity_id"]),
             physical_entity_id=str(event["entity_id"]),
             start=str(event["event_timestamp"]),
@@ -434,12 +400,24 @@ def _append_deletion_completion(
     )
 
 
+def _verify_decision_operation(backend: HistoryBackend, event: TimelineEvent,
+                               operation_id: str) -> None:
+    """A missing Journal cannot authorize a different operation over an old decision."""
+    for row in backend.list_ledger_entries(str(event["registry_entry_id"])):
+        if (row["timeline_event_id"] == event["id"]
+                and row["marker"] in {*_DELETION_DECISION_KINDS, *_DELETION_PENDING_KINDS}
+                and row["operation_id"] != operation_id):
+            raise DeletionPlanChanged("Deletion decision belongs to another operation")
+
+
 def keep_deletion_history(
     backend: HistoryBackend,
     event: TimelineEvent,
+    operation_id: str,
 ) -> None:
     """Record that the user intentionally retained all proven history."""
     state = deletion_decision_state(backend, event)
+    _verify_decision_operation(backend, event, operation_id)
     if state == "keep_complete":
         return
     if state in {"delete_complete", "delete_pending"}:
@@ -455,25 +433,12 @@ def keep_deletion_history(
     )
     if state is None:
         _append_deletion_intent(
-            backend, event, decision="keep", record_count=total_records
+            backend, event, decision="keep", record_count=total_records, operation_id=operation_id
         )
-    for segment in segments:
-        backend.append_ledger_entry(
-            make_ledger_entry(
-                registry_entry_id=str(event["registry_entry_id"]),
-                timeline_event_id=str(event["id"]),
-                operation_id=f"deleted_kept:{event['id']}",
-                kind="deleted_kept",
-                logical_entity_id=segment["logical_entity_id"],
-                physical_entity_id=segment["physical_entity_id"],
-                start=segment["start"],
-                stop=segment["stop"],
-                record_count=segment["record_count"],
-            )
-        )
+    # Keep does not change ownership, location or segment state.
     _append_deletion_completion(
         backend, event, decision_kind="deleted_keep_complete",
-        total_records=total_records,
+        total_records=total_records, operation_id=operation_id,
     )
 
 
@@ -481,11 +446,13 @@ def delete_deletion_history(
     backend: HistoryBackend,
     event: TimelineEvent,
     approved: list[DeletionSegment],
+    operation_id: str,
 ) -> None:
     """Delete and verify each approved physical interval, resuming safely."""
     if not backend.write_enabled or not backend.capabilities.supports_delete:
         raise PermissionError("The configured backend does not allow deletion")
     state = deletion_decision_state(backend, event)
+    _verify_decision_operation(backend, event, operation_id)
     if state == "delete_complete":
         return
     if state in {"keep_complete", "keep_pending"}:
@@ -494,8 +461,8 @@ def delete_deletion_history(
     completed = {
         _segment_key(entry)
         for entry in backend.list_ledger_entries(str(event["registry_entry_id"]))
-        if entry["kind"] == "deleted_removed"
-        and entry["timeline_event_id"] == event["id"]
+        if entry["segment_state"] == "deleted"
+        and entry["operation_id"] == operation_id
     }
     remaining_plan = {
         _segment_key(segment): segment
@@ -509,8 +476,13 @@ def delete_deletion_history(
     resuming = state == "delete_pending"
     for segment in segments:
         original = remaining_plan[_segment_key(segment)]
-        if segment != original and not (resuming and segment["record_count"] == 0):
-            raise DeletionPlanChanged("The history counts changed")
+        if (segment != original and not (
+                resuming and segment["record_count"] == 0
+                and all(segment[key] == original[key] for key in original
+                        if key not in {"record_count", "measurement_count"}))):
+            raise DeletionPlanChanged("The approved segment or history count changed")
+        assert_exclusive_scope(backend, segment["physical_entity_id"], segment["start"],
+                               segment["stop"], {segment["segment_id"]})
 
     approved_count = sum(segment["record_count"] for segment in approved)
     total_records = (
@@ -520,7 +492,7 @@ def delete_deletion_history(
     )
     if state is None:
         _append_deletion_intent(
-            backend, event, decision="delete", record_count=total_records
+            backend, event, decision="delete", record_count=total_records, operation_id=operation_id
         )
     for segment in segments:
         physical_entity_id = segment["physical_entity_id"]
@@ -543,8 +515,10 @@ def delete_deletion_history(
             make_ledger_entry(
                 registry_entry_id=str(event["registry_entry_id"]),
                 timeline_event_id=str(event["id"]),
-                operation_id=f"deleted_removed:{event['id']}",
-                kind="deleted_removed",
+                operation_id=operation_id,
+                segment_id=segment["segment_id"],
+                segment_revision=segment["segment_revision"] + 1,
+                segment_state="deleted",
                 logical_entity_id=segment["logical_entity_id"],
                 physical_entity_id=physical_entity_id,
                 start=start,
@@ -555,7 +529,7 @@ def delete_deletion_history(
 
     _append_deletion_completion(
         backend, event, decision_kind="deleted_delete_complete",
-        total_records=total_records,
+        total_records=total_records, operation_id=operation_id,
     )
 
 
@@ -589,67 +563,61 @@ def ensure_ledger(
         return []
     entries = backend.list_ledger_entries(registry_entry_id)
     ordered = tuple(sorted(events, key=lambda item: item["event_timestamp"]))
-    states = latest_segment_states(entries)
-    # Completed writes must already have durable physical-location evidence.
-    # A missing Ledger cannot be repaired by guessing where data was moved.
+    states = owner_interval_states(entries, registry_entry_id)
     revision_ids = {event["id"] for event in ordered}
-    completed_segments = {
-        (item["timeline_event_id"], item["kind"], item["start"], item["stop"],
-         item["logical_entity_id"], item["physical_entity_id"])
-        for item in entries
-    }
     for job in journal_entries:
         if (job["registry_entry_id"] != registry_entry_id
-                or job["status"] != "completed"
-                or job["timeline_event_id"] not in revision_ids):
+                or job["timeline_event_id"] not in revision_ids
+                or not job.get("write_attempts")):
             continue
-        operation = job.get("write_operation")
-        if operation not in {"ready", "merge", "delete", "custom_target"} or not job.get("analysis_windows"):
-            raise ValueError("Missing completed migration plan")
+        operation_id = job.get("operation_id")
+        if not operation_id or not job.get("analysis_windows"):
+            raise ValueError("Missing persisted migration plan")
+        evidence = backend.list_ledger_entries_by_operation(operation_id)
+        if not any(row["marker"] == "migration_complete" for row in evidence):
+            raise ValueError("Prior migration requires recovery before new analysis")
         for window in job["analysis_windows"]:
-            if not (window["source_records"] or window["unknown_target_records"]):
-                continue
-            key = (job["timeline_event_id"], operation, window["start"], window["stop"],
-                   window["logical_entity_id"], job["new_entity_id"])
-            if key not in completed_segments:
+            if window["source_records"] and not any(
+                    row["segment_id"] == window["segment_id"]
+                    and row["segment_revision"] == window["segment_revision"] + 1
+                    and row["physical_entity_id"] == job["new_entity_id"]
+                    and row["segment_state"] == "normal" for row in evidence):
                 raise ValueError("Missing Ledger evidence for completed migration")
+            if window["unknown_target_records"] and not any(
+                    row["segment_id"] == window.get("target_segment_id")
+                    and row["segment_revision"] == 1
+                    and row["segment_state"] in {"archived", "deleted"} for row in evidence):
+                raise ValueError("Missing Ledger conflict resolution evidence")
 
-    # A known alias is not globally trusted. Only exact closed intervals are
-    # tracked; gaps while an entity was deleted are deliberately left unowned.
     for interval in _logical_intervals(ordered):
-        start = str(interval["start"])
-        stop = str(interval["stop"])
-        key = (start, stop)
+        start, stop = str(interval["start"]), str(interval["stop"])
+        entity_id = str(interval["entity_id"])
+        key = (entity_id, start, stop)
         if key in states:
             continue
-        entity_id = str(interval["entity_id"])
-        record_count = backend.count_records(
-            entity_id, start=start, stop=stop
-        )
-        containing_event = next(
-            (
-                event
-                for event in ordered
-                if event["event_timestamp"] == stop
-            ),
-            ordered[-1],
-        )
-        kind = "baseline" if bool(interval.get("baseline", False)) else "observed"
+        sid = observed_segment_id(registry_entry_id, entity_id, start, stop)
+        if backend.list_ledger_entries_by_segment(sid):
+            raise ValueError("Observed segment already has conflicting ownership evidence")
+        record_count = backend.count_records(entity_id, start=start, stop=stop)
+        if not record_count:
+            continue
+        # A previous claim at this physical alias must not be reconstructed.
+        for row in backend.list_ledger_entries_by_physical(entity_id):
+            if (row["record_type"] == "segment" and row["start"] < stop and start < row["stop"]
+                    and row["segment_id"] != sid):
+                raise ValueError("Observed interval overlaps existing Ledger evidence")
+        containing_event = next((event for event in ordered
+                                 if event["event_timestamp"] == stop), ordered[-1])
         append_segment_state(
-            backend,
-            registry_entry_id=registry_entry_id,
+            backend, registry_entry_id=registry_entry_id,
             timeline_event_id=containing_event["id"],
-            operation_id=f"{kind}:{containing_event['id']}:{start}",
-            kind=kind,
-            logical_entity_id=entity_id,
-            physical_entity_id=entity_id,
-            start=start,
-            stop=stop,
-            record_count=record_count,
-            created_at=stop,
+            operation_id=evidence_id("observation", sid),
+            logical_entity_id=entity_id, physical_entity_id=entity_id,
+            start=start, stop=stop, record_count=record_count,
+            segment_id=sid, segment_revision=1,
         )
         entries = backend.list_ledger_entries(registry_entry_id)
-        states = latest_segment_states(entries)
+        states = owner_interval_states(entries, registry_entry_id)
 
     return entries
 
