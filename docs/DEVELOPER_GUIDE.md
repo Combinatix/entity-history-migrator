@@ -412,9 +412,9 @@ Do not globally remove epoch constants: full-history inventory and explicit pre-
 
 Use explicit new-format schema validation, not silent fallback, after the deliberate reset. Source line reduction is a goal, not a quota. Reassess the exact diff, tests and API contracts before the build. Do not activate new conflict rules or remove Migrator Ignore in the infrastructure build; see the revised build sequence.
 
-### 0.9.4 — Ownership analysis and decision rules
+### 0.9.5 — Ownership analysis and decision rules
 
-Agreed with the owner on 2026-12-08; planned, not implemented. These rules supersede the earlier 2026-12-06 conflict and Merge eligibility design. The installed source remains 0.9.3. Documentation approval is not build approval.
+Agreed with the owner on 2026-12-08; planned, not implemented. These rules supersede the earlier 2026-12-06 conflict and Merge eligibility design. The complete agreed rules below are retained and deferred to 0.9.5, after the segment-based Ledger is validated. Do not activate them in 0.9.4-dev.1. The repository source remains 0.9.3. Documentation approval is not build approval.
 
 #### Terminology and authority
 
@@ -468,13 +468,13 @@ Use the existing Journal gap/scope IDs. Evaluate relevant monitoring gaps on lif
 
 ### 0.9.4 — Ledger ownership transfer
 
-Owner-agreed segment-based model (2026-12-08), planned, not implemented. This replaces the earlier proposal for partial transfers and interval splitting.
+Owner-agreed segment-based model (2026-12-08), planned, not implemented. This replaces the earlier proposal for partial transfers and interval splitting. The first development build is 0.9.4-dev.1, limited to the Ledger refactor and necessary integration with existing workflows. Ownership transfer, new ownership analysis/decision policy and Unknown adoption are deferred to 0.9.5. Adapt existing Rename, deletion/Keep and Restore paths; preserve existing decisions wherever compatible with whole-segment safety. Temporarily disable Merge in both Repairs UI and Worker admission/execution, including queued or stale approvals.
 
 #### Segment identity and snapshots
 
 A segment is an indivisible block of history bounded by one half-open time interval under an original Entity ID. It may contain gaps between samples and multiple measurements. Its UUID and time bounds do not change throughout its lifetime. Operations may act on multiple complete segments, but must not split, join, resize or partially modify an existing segment. Do not offer or execute operations that require such changes. Splitting and joining are deferred indefinitely. Merge means ownership adoption, not joining segments.
 
-The Ledger is append-only. Every new segment row contains a complete snapshot, not a delta. Select the latest valid row for a segment UUID to determine its current state. Earlier rows remain audit evidence. Resolve latest state across all owners and locations before filtering by current owner or physical alias; filtering historical rows first can revive obsolete claims.
+The Ledger is append-only. Every new segment row contains a complete snapshot, not a delta. Select the highest valid integer segment revision for a segment UUID to determine its current state, independently of wall-clock ordering. Earlier rows remain audit evidence. Resolve latest state across all owners and locations before filtering by current owner or physical alias; filtering historical rows first can revive obsolete claims.
 
 Proposed segment snapshot columns (the existing InfluxDB representation is retained unless explicitly revised):
 
@@ -482,6 +482,7 @@ Proposed segment snapshot columns (the existing InfluxDB representation is retai
 |---|---|
 | `record_id` | Unique row identifier |
 | `segment_id` | Immutable segment UUID |
+| `segment_revision` | Integer revision starting at 1; increment for each changed snapshot |
 | `operation_id` | Operation UUID shared with Journal |
 | `timeline_event_id` | Related Timeline event |
 | `registry_entry_id` | Current owner, where proven |
@@ -494,9 +495,11 @@ Proposed segment snapshot columns (the existing InfluxDB representation is retai
 | `created_at` | Snapshot creation timestamp |
 | `_time` | InfluxDB point timestamp |
 
-Replace `kind` for segment snapshots with `segment_state`. Initialization and operation-completion evidence require separate design; do not remove recovery protections merely because the segment schema changes. The ordering mechanism and deterministic row identity for retries remain open. No superseded state is needed because segment splitting/joining is out of scope.
+Replace `kind` for segment snapshots with `segment_state`. The pair (`segment_id`, `segment_revision`) must be unique; a retry uses the same planned revision and row identity. Reject conflicting snapshots for the same revision and inconsistent revision sequences rather than selecting arbitrarily. Timestamps remain for audit, not revision ordering. Persist assigned IDs and intended revisions in Journal before writes. Keep initialization/schema and operation intent/completion evidence separate from segment snapshots within the same Ledger measurement; exact encoding remains an implementation detail. Preserve recovery protections. No superseded state is needed because segment splitting/joining is out of scope.
 
 #### Segment operations
+
+This table describes the agreed model across 0.9.4 and 0.9.5. Ownership transfer via Merge is not enabled in 0.9.4-dev.1; the future conflict-resolution and Unknown-adoption rules above remain deferred.
 
 | Operation | Effect on the segment snapshot |
 |---|---|
@@ -512,7 +515,7 @@ Every changed state is appended under the same segment UUID; a transfer of an en
 
 On a clean installation, create Timeline baseline, begin monitoring, initialize the empty Journal and initialize the Ledger with its schema/initialization marker only. Do not enumerate historical records or prepopulate segments. Materialize proven history as segments only when relevant work requires it. Ownership Analysis remains read-only: consult effective Ledger claims first, then Timeline/Monitoring for uncovered history, otherwise classify as Unknown. Honor historical Ledger evidence preventing stale claims even when the effective location or owner has changed.
 
-Pre-baseline and monitoring-gap history follow the same Unknown rules. Unknown history left untouched is not registered in the Ledger. An explicitly approved adoption of Unknown history creates a segment with a UUID and assigns the owner. Never fabricate prior ownership. An unknown-source decline leaves the data untouched and does not create an ownership segment. The precise recording of Archive/Delete outcomes for previously untracked Unknown target history is to be finalized with operation recovery design.
+Pre-baseline and monitoring-gap history follow the same Unknown rules. Unknown history left untouched is not registered in the Ledger. In the deferred 0.9.5 ownership workflow, an explicitly approved adoption of Unknown history creates a segment with a UUID and assigns the owner. Never fabricate prior ownership. An unknown-source decline leaves the data untouched and does not create an ownership segment. The precise recording of Archive/Delete outcomes for previously untracked Unknown target history is to be finalized with operation recovery design.
 
 #### Journal and Worker responsibilities
 
@@ -520,14 +523,14 @@ Journal primarily controls Worker admission, scheduling, persisted approvals, pr
 
 Worker obtains current segment states, verifies the physical scope, persists the approved plan and IDs in Journal before writes, performs and verifies the operation, appends the resulting snapshots, then marks completion in Journal. Retry must reuse the persisted identifiers and plan. Do not assume database writes and local storage saves are atomic together. Retain sufficient operation/segment provenance for eventual Operation History and safe Undo eligibility; those UIs and reverse operations remain deferred.
 
-#### Open safety decisions (next design step)
+#### Agreed safety rules and remaining implementation checks
 
-- Interrupted-operation recovery, including crashes before, during and after physical writes and Ledger append, but before Journal completion.
-- Unambiguous chronological ordering of snapshots, deterministic retry behavior and handling of equal timestamps.
-- Replacement of initialization and operation-completion evidence currently carried by `kind`.
-- Prevent duplicate segment creation and resurrection of claims by Timeline fallback; block any required partial-segment operation.
+- Before any physical write, persist the exact approved plan, operation UUID, affected segment UUIDs, expected previous revisions and planned new revisions. Resume after interruption using the same identifiers and verified physical and Ledger evidence; continue only verifiably safe unfinished steps. Stop on ambiguous or inconsistent evidence. Handle interruptions before, during and after physical writes, Ledger append and Journal completion.
+- Use integer `segment_revision` for ordering, not timestamps. New segments start at revision 1. Retries reuse persisted revisions and row identities; prevent duplicate or conflicting rows.
+- Keep initialization/schema and operation intent/completion markers separate from segment snapshots in the same measurement. Preserve current recovery protections. Exact marker encoding and implementation details remain to be reviewed.
+- Before creating a segment, check existing effective and historical evidence, including previous owners and physical aliases. Do not recreate moved or removed claims from stale Timeline observations. Block all operations requiring partial segment changes.
 
-Finalize these rules before implementation and explicit build approval. Issue #4 terminology changes remain deferred.
+Verify these rules with regression tests, including reload/crash recovery and disposable-bucket data verification. Identify affected incompatible stores and require a reviewed backup/reset procedure before installation. No legacy conversion or automatic destructive reset. Issue #4 terminology changes remain deferred. Source implementation requires explicit build approval.
 
 ### 0.9.4 — Shared Journal and storage schema validation
 
@@ -554,7 +557,7 @@ Common user-facing EHM configuration menu view for Migrator and Orphanic actions
 
 ### 0.9.x — Build sequence
 
-0.9.4 is intended as one integrated test build: storage schema validation/reset, Journal module, segment-based Ledger and ownership transfer, Ownership Analysis, target and source decisions, Worker admission/reanalysis, per-entity Repairs, Ledger trace wording, regression tests and documentation. Detailed implementation of the open safety decisions and test matrix must be reviewed before explicit build approval. 0.9.5 aggregated Repairs remain provisional; aggregation changes presentation only, not the per-identity active issue/decision rule. Orphanic Deletion remains 0.10.x. See [ROADMAP](../ROADMAP.md).
+The owner agreed to separate the Ledger refactor from the new decision policy on 2026-12-08. 0.9.4-dev.1 introduces the segment-based Ledger, revision ordering, shared Journal operation IDs/module, schema validation/reset safety, necessary Worker/Repairs adaptations for existing workflows, Ledger trace wording and regression tests; Merge is disabled. Preserve all agreed ownership decision rules above for 0.9.5, which activates ownership transfer, new Ownership Analysis, target/source decisions and per-identity issue priority only after Ledger validation and explicit approval. 0.9.6 aggregated Repairs remain provisional; aggregation changes presentation only, not the per-identity active issue/decision rule. Orphanic Deletion remains 0.10.x. See [ROADMAP](../ROADMAP.md).
 
 ### 0.9.x — Aggregated Migrator Repairs
 
