@@ -25,6 +25,21 @@ jobs:
 
   native-ha-compatibility:
     runs-on: ubuntu-latest
+    services:
+      influxdb:
+        image: influxdb:2.7
+        ports:
+          - 8086:8086
+        env:
+          DOCKER_INFLUXDB_INIT_MODE: setup
+          DOCKER_INFLUXDB_INIT_USERNAME: ehm-ci
+          DOCKER_INFLUXDB_INIT_PASSWORD: ehm-ci-test-only-password
+          DOCKER_INFLUXDB_INIT_ORG: ehm-ci
+          DOCKER_INFLUXDB_INIT_BUCKET: ehm_test_ci
+          DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ehm-ci-disposable-test-token
+        options: >-
+          --health-cmd "influx ping --host http://localhost:8086"
+          --health-interval 10s --health-timeout 5s --health-retries 12
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -36,3 +51,28 @@ jobs:
         run: python -m pip install "homeassistant==2026.11.0" "influxdb-client==1.50.0" "influxdb==5.3.2"
       - name: Native HA compatibility and imports
         run: python scripts/test_refactoring.py
+      - name: Disposable InfluxDB exact content and Ledger persistence regression
+        env:
+          EHM_TEST_URL: http://localhost:8086
+          EHM_TEST_ORG: ehm-ci
+          EHM_TEST_BUCKET: ehm_test_ci
+          EHM_TEST_TOKEN: ehm-ci-disposable-test-token
+        run: python scripts/test_influxdb_copy.py --confirm-disposable-bucket
+
+  package:
+    if: github.ref == 'refs/heads/feature/ownership-0.9.0'
+    needs: [validate, native-ha-compatibility]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Package the exact validated source
+        id: package
+        run: |
+          version=$(python -c 'import json; print(json.load(open("custom_components/entity_history_migrator/manifest.json"))["version"])')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          zip -r "entity_history_migrator-$version.zip" custom_components/entity_history_migrator -x '*/__pycache__/*' '*.pyc'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: entity-history-migrator-${{ steps.package.outputs.version }}
+          path: entity_history_migrator-${{ steps.package.outputs.version }}.zip
+          if-no-files-found: error

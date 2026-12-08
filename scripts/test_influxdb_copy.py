@@ -11,6 +11,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 import os
 from pathlib import Path
+from uuid import uuid4
 import sys
 
 from influxdb_client import Point, WritePrecision
@@ -20,6 +21,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from custom_components.entity_history_migrator.backends.influxdb_flux import (
     InfluxDBFluxBackend, _flux_string,
+)
+
+from custom_components.entity_history_migrator.migrator.ledger import (
+    append_segment_state, latest_segment_states,
 )
 
 _RESERVED = {"result", "table", "_start", "_stop", "_time", "_measurement",
@@ -123,6 +128,36 @@ def main():
         require(snapshot(client, settings) == before + target - source,
                 "DELETE scope or retained content differs")
         print("PASS bounded DELETE and preservation of all other fixture records")
+
+        # Verify actual segment and operation lookup using this disposable bucket.
+        backend.ha_instance_id = "a" * 32
+        require(backend.initialize_ledger(True), "Ledger initialization failed")
+        require(not backend.initialize_ledger(False), "Ledger initialized twice")
+        segment_id, operation_id = str(uuid4()), str(uuid4())
+        common = dict(
+            backend=backend, timeline_event_id="fixture", logical_entity_id="sensor.source",
+            physical_entity_id="sensor.target", start=start.isoformat(), stop=stop.isoformat(),
+            record_count=sum(target.values()), segment_id=segment_id,
+        )
+        append_segment_state(**common, registry_entry_id="owner-a",
+                             operation_id=str(uuid4()), segment_revision=1)
+        append_segment_state(**common, registry_entry_id="owner-b",
+                             operation_id=operation_id, segment_revision=2)
+        append_segment_state(**common, registry_entry_id="owner-b",
+                             operation_id=operation_id, segment_revision=2)
+        rows = backend.list_ledger_entries_by_segment(segment_id)
+        require(len(rows) == 2, "Ledger retry produced a duplicate snapshot")
+        require(latest_segment_states(rows)[segment_id]["registry_entry_id"] == "owner-b",
+                "Latest segment revision is wrong")
+        require(latest_segment_states(backend.list_ledger_entries("owner-a"))[segment_id]["registry_entry_id"] == "owner-b",
+                "Previous owner lookup did not include complete revision history")
+        require(len(backend.list_ledger_entries_by_operation(operation_id)) == 1,
+                "Operation lookup failed")
+        require(len(backend.list_ledger_entries_by_physical("sensor.target")) == 2,
+                "Physical alias lookup failed")
+        require(len(backend.list_ledger_entries_by_logical("sensor.source")) == 2,
+                "Logical alias lookup failed")
+        print("PASS actual Ledger initialization, revision persistence, idempotency and cross-owner lookup")
     finally:
         client.close()
 
