@@ -41,7 +41,7 @@ Working branch for 0.9.x: `feature/ownership-0.9.0` (branched from the 0.8.23 do
 - Work on the agreed branch. Verify HEAD before updating a ref; never force-push or overwrite concurrent work.
 - Keep commits focused and descriptive. Separate migration-engine and Repairs wording changes where possible; avoid unrelated functional changes or refactoring outside approved scope.
 - Verify committed content, changed files, HEAD and CI. Report version, commit, evidence, untested scenarios and blockers. A commit is not a release.
-- Preserve unique IDs, device identifiers, storage keys, schemas, Repair IDs, backend abstraction and existing behavior unless approved otherwise. Design upgrades and recovery before changing persisted formats.
+- Preserve unique IDs, device identifiers, storage keys, schemas, Repair IDs, backend abstraction and existing behavior unless approved otherwise. Review schema changes, reset dependencies and current-format recovery before changing persisted formats.
 - Use native HA UI and English text. Share code only where genuinely shared; avoid unnecessary folders, abstractions and duplication. Preserve the Migrator/Orphanic boundary and shared infrastructure.
 
 ### Design principles
@@ -52,7 +52,9 @@ Prefer simple, readable and maintainable solutions for normal Home Assistant use
 
 Until the owner explicitly decides otherwise, do not implement backward compatibility for changing EHM persistence formats during development. Do not add legacy schema readers, conversion routines, automatic upgrades, fallback formats or downgrade support merely to retain compatibility with earlier development builds. Keep the current schema explicit and reject incompatible persisted formats rather than silently accepting or resetting them.
 
-For every approved build with an incompatible format change, explicitly notify the owner before installation which exact storage file(s) must be backed up and manually removed, and how the current-format store will be recreated. Identify any dependent metadata, pending operations, ownership evidence and database Ledger implications before recommending a reset. A reset is a separate, owner-controlled maintenance step; never automatically remove or recreate an incompatible store, discard historical measurements, or reset the Ledger without explicit approval. Preserve existing history and metadata evidence through appropriate backups. Normal restart and recovery within the current format remain required.
+For every approved build with an incompatible format change, explicitly notify the owner before installation which exact stores are affected, what must be backed up, and how the current-format stores will be recreated. Identify dependent metadata, pending operations, ownership evidence and database Ledger implications before recommending a reset. Until the planned native reset workflow is implemented, use an explicit owner-controlled manual maintenance procedure.
+
+Owner-approved policy refinement (2026-12-08): every persistent EHM store must have an independently versioned schema. Incompatible schemas must block startup and present a native Repair offering an explicit reset of the affected store(s), with a backup and dependency/recovery checks before recreation. This is a planned 0.9.4 feature, not yet implemented. The user must confirm Reset; do not silently reset, discard historical measurements, or reset Ledger/related ownership metadata outside an explicitly reviewed safe scope. Preserve existing history and metadata evidence through appropriate backups. Normal restart and recovery within the current format remain required. See the [Developer Guide](docs/DEVELOPER_GUIDE.md#094--shared-journal-and-storage-schema-validation).
 
 Backward compatibility work resumes only after an explicit owner decision. This policy concerns EHM persistence formats, not native Home Assistant API compatibility.
 
