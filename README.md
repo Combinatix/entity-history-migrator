@@ -2,7 +2,7 @@
 
 A [Home Assistant](https://www.home-assistant.io/) integration that automatically renames historical data in InfluxDB when an Entity ID changes, keeping its history under the new ID.
 
-**Current source version: 0.9.3 (ownership infrastructure test build, not released).**
+**Current source version: 0.9.4-dev.1 (segment-based Ledger development candidate, not released).**
 
 ## Features
 
@@ -10,7 +10,7 @@ A [Home Assistant](https://www.home-assistant.io/) integration that automaticall
 
 - Migrates history within recorded ownership intervals after a rename.
 - Records Create, Rename, Delete, Restore and initial observations of existing entities. Monitoring sessions and a persistent heartbeat delimit unobserved gaps; only Known intervals enter automatic migration plans. Unknown intervals are retained for later conflict resolution, not automatically migrated or deleted. Pre-baseline history is not automatically owned; broader conflicts remain under development.
-- Uses native Home Assistant Repairs to resolve history conflicts: Merge, Delete, Rename historical data (archive), or Ignore.
+- Uses native Home Assistant Repairs to resolve history conflicts: Delete, Rename historical data (archive), or Ignore. Merge is disabled in this development build; the new ownership decision policy remains deferred.
 - Offers a Keep/Delete decision for historical data when an entity is deleted, if enabled.
 
 Current conflict detection is limited to the analyzed migration windows. Foreign or unknown target history outside these windows can escape detection. See [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2).
@@ -40,6 +40,8 @@ EHM links to the existing InfluxDB config entry and reuses its token. Home Assis
 Manual installation is supported. The repository has not been submitted to or independently validated by HACS.
 
 For an upgrade involving a changed module layout, remove the previous integration directory before copying the replacement. Do not remove Home Assistant `.storage` files. The development-only 0.9.3 cutover requires the explicitly approved manual reset of EHM Timeline, Journal and Monitoring, with the old active Ledger ignored, as described in the [Developer Guide](docs/DEVELOPER_GUIDE.md#093--instance-ledger-cutover). Preserve entity history, archived Ledger measurements, HA instance ID and Orphanic Ignore List. This is not a general upgrade procedure.
+
+**0.9.4-dev.1 is incompatible with the previous active Ledger and Journal.** Do not install over an existing production metadata set. Use an isolated test instance/bucket with fresh EHM metadata, or a separately reviewed owner-controlled backup and clean-start procedure (see [Developer Guide](docs/DEVELOPER_GUIDE.md#094-dev1--clean-start-and-limitations)). No automatic conversion, reset, or native Reset Repair is implemented in this candidate.
 
 ## Configuration
 

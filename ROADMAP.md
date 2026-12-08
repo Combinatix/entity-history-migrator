@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.3 (ownership infrastructure test build, not released)  
+**Current source:** 0.9.4-dev.1 (segment-based Ledger candidate, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-08
 
@@ -37,11 +37,11 @@ Owner-approved build (2026-12-06). Add entity/time Known/Unknown/Foreign scope s
 
 Compatible units belong to one history scope; no measurement-scoped migration or Ledger partitioning. Preserve all original measurements and use Flux's default tag inference rather than a restricted tag list. A separate disposable-bucket COPY/DELETE test is provided; complete content verification remains pending. Selected runtime tests passed: clean start, marker verification on reload, 15/15 diagnostics, Rename, Delete, and preservation of 12 counter values in an unmonitored gap with three persisted unchecked scopes. Both static and native CI passed after the test-only fix. See [TESTS](TESTS.md#093--ownership-infrastructure-runtime-evidence-2026-12-06). New conflict rules, gap evaluation, ownership transfer, and aggregated Repairs are not activated.
 
-### 0.9.4 — Segment-based Ledger (planned)
+### 0.9.4 — Segment-based Ledger (development candidate)
 
-**Implementation checkpoint:** isolated segment snapshot model and regression tests added. Not wired to the active Ledger, Journal, Worker or backend. No installable 0.9.4-dev.1 build yet; 0.9.3 runtime behavior is unchanged.
+**Implementation checkpoint:** 0.9.4-dev.1 source integrates the segment model, Journal v4, Ledger schema marker 2 and whole-segment Worker paths. Merge is disabled. CI and disposable-bucket tests must pass before packaging; HA runtime acceptance remains pending. Native Reset Repair is not implemented in dev.1; use a separately reviewed manual cutover or fresh isolated environment.
 
-Owner-agreed scope split, 2026-12-08. First development build: **0.9.4-dev.1**. Isolate the Ledger refactor from the previously agreed ownership and conflict decision changes, which move to 0.9.5 below. Keep the existing user-facing decision logic wherever compatible with the new whole-segment model. Adapt existing Rename, deletion/Keep and restoration workflows and their recovery paths; do not activate the new conflict or Unknown-adoption rules in this build. **Temporarily disable Merge in both Repairs UI and Worker admission/execution**, including queued or stale approvals. No source implementation/build is authorized by this documentation update alone.
+Owner-agreed scope split, 2026-12-08. First development build: **0.9.4-dev.1**. Isolate the Ledger refactor from the previously agreed ownership and conflict decision changes, which move to 0.9.5 below. Keep the existing user-facing decision logic wherever compatible with the new whole-segment model. Adapt existing Rename, deletion/Keep and restoration workflows and their recovery paths; do not activate the new conflict or Unknown-adoption rules in this build. **Temporarily disable Merge in both Repairs UI and Worker admission/execution**, including queued or stale approvals. Owner approved this development build on 2026-12-08; no release or main merge approval.
 
 - Introduce the **segment-based Ledger**: append-only complete snapshots, immutable UUID `segment_id` and immutable half-open time bounds. The latest valid row for each segment determines its owner, physical location and state. Resolve latest state before filtering by owner or alias.
 - Use `segment_state` (`normal`, `archived`, `deleted`) instead of `kind` for segment snapshots. Retain origin, current owner/location, `record_count`, unique row ID and write timestamp. The model supports future ownership transfer by appending a snapshot with the same segment UUID and new owner; activation is deferred to 0.9.5.

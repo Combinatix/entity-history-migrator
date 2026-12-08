@@ -1,8 +1,8 @@
 # Entity History Migrator — Developer Guide
 
-**Implemented:** 0.9.3 · **Updated:** 2026-12-08
+**Source candidate:** 0.9.4-dev.1 · **Updated:** 2026-12-08
 
-Technical reference for the current source, component boundaries and history operations. Planned behavior is confined to the final design section and is not implemented. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
+Technical reference for the current source, component boundaries and history operations. The final design section preserves both the segment-model specification and the deferred ownership policy. CI and runtime acceptance are recorded separately. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
 
 ## Architecture
 
@@ -49,6 +49,7 @@ entity_history_migrator/
 │   ├── timeline.py
 │   ├── journal.py
 │   ├── ledger.py
+│   ├── segment_model.py
 │   ├── ownership.py
 │   ├── repairs.py
 │   └── status.py
@@ -65,7 +66,7 @@ entity_history_migrator/
 └── brand/
 ```
 
-Package marker files are omitted where they contain no component logic. Worker is at integration root but executes Migrator work only in 0.9.3; Orphanic Scanner is independent.
+Package marker files are omitted where they contain no component logic. Worker is at integration root and executes Migrator work only in 0.9.4-dev.1; Orphanic Scanner is independent.
 
 ## Integration and shared infrastructure
 
@@ -100,10 +101,11 @@ Worker claims Journal jobs, analyzes history, executes writes and verifies count
 
 1. Approved archival.
 2. Approved removal of conflicting history.
-3. Approved Merge.
-4. Automatic migration in Ready state.
-5. Approved resolution of deleted entity history.
-6. Analysis of new requests.
+3. Automatic migration in Ready state.
+4. Approved resolution of deleted entity history.
+5. Analysis of new requests.
+
+Merge is disabled in UI, admission and execution for this candidate.
 
 Idle poll: 5 s; inter-job delay: 10 s; rename settling delay: 0–3600 s (default 60).
 
@@ -166,7 +168,7 @@ Persistent requests, analysis, decisions, write plans and processing state for r
 | `analyzing` | Analysis in progress |
 | `ready` | Ready for automatic migration |
 | `conflict` | Awaiting a user decision |
-| `approved_merge` | Approved Merge |
+| `approved_merge` | Disabled; no Merge admission or execution |
 | `approved_delete` | Approved Delete |
 | `approved_custom_target` | Approved archival |
 | `migrating` | Database operation in progress |
@@ -177,28 +179,20 @@ Persistent requests, analysis, decisions, write plans and processing state for r
 | `retry` | Awaiting another analysis attempt |
 | `failed` | Processing failed |
 
-Journal supports restart recovery; failed writes are not automatically retried. Separate deletion requests (`queued`, `review`, `failed`) are keyed by storage identity and event ID. Setup verifies the expected instance Ledger before admitting any work; no separate UUID is persisted in Journal. This is not a unique bucket-generation binding: two buckets with the same HA instance Ledger cannot be distinguished by its name. Full mismatch handling and interrupted-write recovery remain open (FUT-003 in TESTS).
+Journal primarily controls Worker processing and restart recovery. Schema `timeline-processing-v4` adds a module and operation UUID to admitted requests, and stores the approved whole-segment IDs and revisions. The same operation UUID is used by database evidence. Failed writes are not automatically retried; interrupted active writes can resume only verified steps. Deletion requests remain keyed by storage identity/event ID; resubmissions preserve admitted approvals. A lost Journal cannot authorize a different operation over an existing pending deletion marker.
 
-Journal reconciliation indexes entries by Registry ID in RAM. Startup deletion checks load completion evidence once per identity; skip reconstruction only with a recorded deleted marker, completed Keep/Delete and no outstanding request. Missing or incomplete evidence retains recovery; read failures do not establish completion. Journal schema is `timeline-processing-v3`; older schemas are rejected. Four write-claim entry points reuse a common implementation. Analysis retains per-window unit information for eligibility and stores Unknown candidates in `unknown_intervals`. Relevant monitoring gaps are recorded in the same Journal as `gap_checks`, keyed by a stable scope ID derived from gap bounds, requesting Registry identity, alias and interval. A gap ID identifies the complete closed monitoring gap, independent of the candidate alias. All checks remain `unchecked` in 0.9.3; evaluation and the durable `checked` transition are deferred. Unknown candidate windows are not approval or write windows. For existing Merge jobs, `merge_adoption_plan` records the reviewed unknown target scopes, operation/revision ID, request time, target Registry ID, aliases, units and counts; the previous owner remains unknown. This is planned operation evidence, not an implemented transfer or a guarantee of reversibility.
+Monitoring gap candidates remain unchecked, and Unknown adoption is not enabled. Setup verifies the instance Ledger; its name is not a unique bucket-generation binding. Full storage mismatch handling remains open.
 
 ### Ledger
 
-**Location:** `migrator/ledger.py`  
+**Location:** `migrator/ledger.py`, pure rules in `migrator/segment_model.py`  
 **Storage:** InfluxDB, measurement `_ehm_ledger_{ha_instance_id}`
 
-Append-only database metadata for a registry identity's history segments: logical alias, physical alias, time range, record count and operation state. Lookup supports Registry Entry ID and physical Entity ID within this instance's Ledger. `physical_ledger_scopes()` resolves candidate owners' full histories before considering their latest tracked states; moved-away, removed and non-tracked audit segments are not treated as active. Overlapping positive claims from different owners are Unknown. Results are read-only scope candidates with unverified live counts; this lookup is not yet called by active conflict analysis or allowed to authorize writes.
+Each segment has an immutable UUID, origin and half-open time bounds. Each append is a complete snapshot of its owner, physical location, count and state (`normal`, `archived`, `deleted`), with integer revision starting at 1. The revision is stored as a decimal-string Influx tag and decoded to an integer. The highest valid contiguous revision wins independently of wall-clock order. A deterministic row ID and payload comparison prevent conflicting retries. Lookups by owner, physical alias, original alias, segment ID and operation ID are supported; resolve complete revision histories before filtering. The model supports owner changes, but no ownership-transfer workflow is enabled yet.
 
-The measurement name uses HA's native instance ID from `homeassistant.helpers.instance_id.async_get(hass)`. Setup initializes an integer `initialized=1` marker (tag `kind=initialized`) before recording Baselines or starting the Worker. It is not a history segment and is excluded from audit queries and entity history scans. Reload verifies the marker without adding another. An empty local Timeline cannot adopt an instance Ledger with audit rows. Missing expected marker with existing local metadata, malformed marker or failed initialization prevents setup; no automatic recovery, deletion or mismatch Repair. Other instance Ledgers and old fixed-name Ledgers are ignored. Namespacing does not isolate actual entity history shared by multiple HA instances.
+Initialization uses `record_type=initialization`, integer field `initialized=2`. Segment snapshots use `record_type=segment`; operation and deletion markers use `record_type=marker` and a separate marker tag. Old markers are rejected. No automatic reset. Observed segment UUIDs and their system-evidence IDs are deterministic, so repeated materialization cannot allocate a new identity for the same proven interval. Actual queued operations use persisted UUIDs. Unknown history left untouched is not registered. Explicit old-policy Archive/Delete of untracked conflicts records an archived/deleted segment with owner `unknown`, not a fabricated owner. No splitting or joining.
 
-Example of the current view of segments:
-
-| Registry ID | Logical ID | Physical ID | From | To |
-|---|---|---|---|---|
-| A | `sensor.aaa` | `sensor.ccc` | 08:00 | 10:00 |
-| A | `sensor.bbb` | `sensor.ccc` | 10:00 | 11:00 |
-| A | `sensor.bbb` | `sensor.ccc` | 12:00 | 13:00 |
-
-Migrated segments retain their original logical alias; their current physical alias is `sensor.ccc`. The latest tracked state is selected per exact start/stop interval. `deleted_removed` prevents removed history from becoming active again. Archived history and zero-length `deleted-marker:` audit rows are outside tracked segments. Deletion audit markers retain the event ID without authorizing any physical interval; Known segments are prepared separately. Legacy bootstrap/replay is removed. Completed migration plans with missing required operation evidence fail instead of guessing the physical location. Ledger is passive; it has no background task.
+A migration appends a new physical-location revision under the same segment UUID; Keep leaves the snapshot unchanged; verified Delete appends a terminal revision. Resolve current claims and reject protected overlapping segments before physical writes. A previous migrated or removed claim must not be reconstructed from Timeline. Ledger is passive and has no background task.
 
 ### Ownership and entity identity
 
@@ -230,7 +224,7 @@ Intervals are half-open `[start, stop)`; observed Delete–Restore gaps are unow
 
 ### Automatic migration
 
-Worker derives Known closed intervals for the current identity and resolves physical locations through Ledger. It skips removed segments and treats segments already stored under the target alias as trusted. Unknown candidates are logged as `UNKNOWN WINDOW action=deferred` and stored in Journal; no Unknown record queries or new Conflict Repair are enabled in 0.9.3. Persisted write windows must match a derived Known interval and may not expand their approved scope. Missing write plans are rejected rather than reconstructed.
+Worker derives Known closed intervals for the current identity and resolves physical locations through Ledger. It skips removed segments and treats segments already stored under the target alias as trusted. Unknown candidates are logged as `UNKNOWN WINDOW action=deferred` and stored in Journal; no Unknown record queries or new Conflict Repair are enabled in 0.9.4-dev.1. Persisted write windows must match a derived Known interval and may not expand their approved scope. Missing write plans are rejected rather than reconstructed.
 
 | Analysis result | Decision |
 |---|---|
@@ -238,9 +232,9 @@ Worker derives Known closed intervals for the current identity and resolves phys
 | Source records, no detected conflict | Ready |
 | No source records or detected conflicts | No source |
 
-Ready copies each planned source interval, checks source/target field-record counts, deletes the source, checks remaining counts and records the new physical location. Recovery may recognize an already completed copy/delete by counts. Counts do not establish value, field or tag equality, absence of point collisions, or protection against external writers.
+Ready, existing conflict Delete and Archive share one whole-segment writer. Persist the plan and operation ID before writes; record the operation start, successful copy-count verification and deletion intent before deleting, verify the remaining counts, then append planned snapshots and completion evidence. On restart reuse the plan and IDs. A copied target without durable verification evidence stops recovery without deleting the source. Counts do not establish value, field or tag equality, absence of point collisions, or protection against external writers.
 
-The Flux COPY changes `domain` and `entity_id` and leaves timestamps and measurements unchanged. Since 0.9.3 it uses [Flux default tag inference](https://docs.influxdata.com/flux/v0/stdlib/influxdata/influxdb/to/) rather than explicitly limiting tags to those two columns. This is a source-level correction, not proof of actual preservation. The separate `scripts/test_influxdb_copy.py` checks full field-record content, nanosecond timestamps, tag sets, multiple measurements, duplicate-series separation, idempotent COPY and bounded DELETE in an explicitly confirmed empty disposable bucket. It is not run by setup or CI. Actual database execution remains pending ([Issue #5](https://github.com/Combinatix/entity-history-migrator/issues/5)); existing Worker verification is still count-based. DELETE selects physical ID and time range.
+The Flux COPY changes `domain` and `entity_id` and leaves timestamps and measurements unchanged. Since 0.9.3 it uses [Flux default tag inference](https://docs.influxdata.com/flux/v0/stdlib/influxdata/influxdb/to/) rather than explicitly limiting tags to those two columns. This is a source-level correction, not proof of actual preservation. The separate `scripts/test_influxdb_copy.py` checks full field-record content, nanosecond timestamps, tag sets, multiple measurements, duplicate-series separation, idempotent COPY and bounded DELETE in an explicitly confirmed empty disposable bucket. It is not run by setup; the development CI now runs it against a disposable InfluxDB 2.7 service and checks actual Ledger persistence. See TESTS for results. Existing Worker verification is still count-based; full per-operation content verification remains open ([Issue #5](https://github.com/Combinatix/entity-history-migrator/issues/5)). DELETE selects physical ID and time range.
 
 ### Migrator Repairs and conflicts
 
@@ -250,14 +244,14 @@ Current actions:
 
 | Action | Behavior |
 |---|---|
-| Merge | Combine source and conflicting history |
+| Merge | Disabled in 0.9.4-dev.1 |
 | Delete | Remove conflicting target history and migrate source history |
 | Rename historical data | Archive conflicting history and migrate source history |
 | Ignore | Leave both histories unchanged and close the current conflict |
 
-Merge unit check: a known unitless current entity is exempt; otherwise identical units or units sharing a HA conversion class are accepted. This check does not convert values or establish collision safety. The current Merge write path requires positive aggregate source and conflict counts; a conflict-only window may occur within a plan.
+Merge is disabled at UI, Journal and Worker boundaries. Unit-compatibility and the future non-overlap rules remain in the deferred ownership design. The old Delete/Archive policy is limited to untracked conflicting history and refuses intersections with other tracked segments.
 
-**Limitation ([Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2)):** analysis checks closed windows for the current identity, not all history under the target alias. Foreign or unknown records outside those windows can go undetected. The Ledger does not yet resolve competing identity claims.
+**Limitation ([Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2)):** analysis checks closed windows for the current identity, not all history under the target alias. Foreign or unknown records outside those windows can go undetected. The new ownership decision workflow is not enabled, although the writer rejects overlaps with protected Ledger segments.
 
 Archive rechecks the proposed ID against Registry and State Machine before archive writes and target deletion. External changes during database calls are not atomically blocked.
 
@@ -414,7 +408,7 @@ Use explicit new-format schema validation, not silent fallback, after the delibe
 
 ### 0.9.5 — Ownership analysis and decision rules
 
-Agreed with the owner on 2026-12-08; planned, not implemented. These rules supersede the earlier 2026-12-06 conflict and Merge eligibility design. The complete agreed rules below are retained and deferred to 0.9.5, after the segment-based Ledger is validated. Do not activate them in 0.9.4-dev.1. The repository source remains 0.9.3. Documentation approval is not build approval.
+Agreed with the owner on 2026-12-08; planned, not implemented. These rules supersede the earlier 2026-12-06 conflict and Merge eligibility design. The complete agreed rules below are retained and deferred to 0.9.5, after the segment-based Ledger is validated. Do not activate them in 0.9.4-dev.1. The repository source candidate is 0.9.4-dev.1. The deferred rules are not activated.
 
 #### Terminology and authority
 
@@ -468,7 +462,7 @@ Use the existing Journal gap/scope IDs. Evaluate relevant monitoring gaps on lif
 
 ### 0.9.4 — Ledger ownership transfer
 
-Owner-agreed segment-based model (2026-12-08), planned, not implemented. This replaces the earlier proposal for partial transfers and interval splitting. The first development build is 0.9.4-dev.1, limited to the Ledger refactor and necessary integration with existing workflows. Ownership transfer, new ownership analysis/decision policy and Unknown adoption are deferred to 0.9.5. Adapt existing Rename, deletion/Keep and Restore paths; preserve existing decisions wherever compatible with whole-segment safety. Temporarily disable Merge in both Repairs UI and Worker admission/execution, including queued or stale approvals.
+Owner-agreed segment-based model (2026-12-08), implemented in the 0.9.4-dev.1 source candidate; runtime validation remains pending. This replaces the earlier proposal for partial transfers and interval splitting. The first development build is 0.9.4-dev.1, limited to the Ledger refactor and necessary integration with existing workflows. Ownership transfer, new ownership analysis/decision policy and Unknown adoption are deferred to 0.9.5. Adapt existing Rename, deletion/Keep and Restore paths; preserve existing decisions wherever compatible with whole-segment safety. Temporarily disable Merge in both Repairs UI and Worker admission/execution, including queued or stale approvals.
 
 #### Segment identity and snapshots
 
@@ -527,10 +521,14 @@ Worker obtains current segment states, verifies the physical scope, persists the
 
 - Before any physical write, persist the exact approved plan, operation UUID, affected segment UUIDs, expected previous revisions and planned new revisions. Resume after interruption using the same identifiers and verified physical and Ledger evidence; continue only verifiably safe unfinished steps. Stop on ambiguous or inconsistent evidence. Handle interruptions before, during and after physical writes, Ledger append and Journal completion.
 - Use integer `segment_revision` for ordering, not timestamps. New segments start at revision 1. Retries reuse persisted revisions and row identities; prevent duplicate or conflicting rows.
-- Keep initialization/schema and operation intent/completion markers separate from segment snapshots in the same measurement. Preserve current recovery protections. Exact marker encoding and implementation details remain to be reviewed.
+- Keep initialization/schema and operation intent/completion markers separate from segment snapshots in the same measurement. Preserve current recovery protections. The source candidate uses separate marker rows and per-segment copy-count/delete-intent evidence; runtime validation remains pending.
 - Before creating a segment, check existing effective and historical evidence, including previous owners and physical aliases. Do not recreate moved or removed claims from stale Timeline observations. Block all operations requiring partial segment changes.
 
 Verify these rules with regression tests, including reload/crash recovery and disposable-bucket data verification. Identify affected incompatible stores and require a reviewed backup/reset procedure before installation. No legacy conversion or automatic destructive reset. Issue #4 terminology changes remain deferred. Source implementation requires explicit build approval.
+
+### 0.9.4-dev.1 — Clean start and limitations
+
+Ledger marker schema 2 and Journal v4 are incompatible with 0.9.3 metadata. Timeline, Monitoring and Orphanic formats are unchanged, but existing Timeline/Monitoring facts and Journal depend on the old active Ledger. Do not mix generations. Use a fresh isolated HA instance and empty disposable test bucket for acceptance. For any later development cutover, stop EHM, confirm no interrupted work, back up the active instance Ledger and EHM Timeline, Journal and Monitoring, and separately approve their coordinated reset. Preserve all history measurements, other instance/archived Ledgers, the HA instance ID and Orphanic Ignore List. Do not remove any files or measurements automatically. No legacy reader or conversion is provided. Native Reset Repair is not implemented in dev.1; the agreed workflow below is retained for later implementation. Actual HA runtime verification is required; passing fixture CI does not authorize production use.
 
 ### 0.9.4 — Shared Journal and storage schema validation
 

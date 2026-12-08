@@ -2,6 +2,15 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.4-dev.1 — 2026-12-08 — Segment-based Ledger development candidate
+
+- Introduce immutable segment UUIDs and integer revisions; append complete snapshots and resolve all revisions before filtering by owner or alias. Replace segment `kind` with `segment_state`; retain separate initialization and operation markers. Ledger schema marker 2, Journal schema v4; reject incompatible metadata.
+- Persist shared operation UUIDs and segment identities/revisions in the Worker plan. Keep Journal primarily responsible for processing and recovery. Materialize proven segments on demand; untouched Unknown history remains untracked.
+- Unify existing Rename, conflict Delete and Archive write paths around whole-segment plans with durable count-verification and deletion-intent markers. Reuse identifiers on recovery; stop ambiguous recovery, block writes intersecting other tracked segments and preserve original approvals. Keep does not change segment state; Delete appends a terminal revision.
+- Disable Merge in Repairs, Journal admission and Worker. New ownership transfer/adoption, conflict policy, gap evaluation, segment splitting/joining and aggregated Repairs remain deferred.
+- Add isolated workflow/interrupt tests and disposable InfluxDB content and Ledger-persistence CI regression; package validated source only after CI passes. Runtime HA verification remains pending.
+- No legacy conversion or automatic destructive reset. Native Reset Repair remains pending; use a reviewed manual clean start or fresh test environment. This is not a production-ready upgrade.
+
 ## 0.9.3 — 2026-12-06 — Ownership Infrastructure
 
 - Name the active Ledger `_ehm_ledger_{ha_instance_id}` using HA's native instance ID. Initialize and verify a dedicated marker before recording lifecycle facts. Refuse missing expected marker with existing local metadata or audit rows with empty local Timeline. No new UUID, old Ledger conversion, automatic deletion or mismatch Repair; explicit manual development cutover is required.

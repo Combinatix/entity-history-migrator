@@ -1,8 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-06 (0.9.3 runtime handover)  
+**Last updated:** 2026-12-08 (0.9.4-dev.1 candidate)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch test build:** `0.9.3` (selected runtime regressions PASS; corrected CI PASS; complete database safety pending)  
+**Feature-branch candidate:** `0.9.4-dev.1` (CI and runtime results to be recorded separately)  
+**Previous build:** `0.9.3` (selected runtime regressions PASS; corrected CI PASS; complete database safety pending)  
 **Previous clean-start build:** `0.9.2` (selected runtime regressions PASS)  
 **Previous transition build:** `0.9.2-dev.1` (Ledger archive Action completed)  
 **Previous monitoring build:** `0.9.1` (selected runtime checks passed)  
@@ -416,3 +417,16 @@ Exact installed source: [c9381cc](https://github.com/Combinatix/entity-history-m
 - **Remaining runtime checks:** full installation/upgrade, missing-marker failure in live HA, exact single-marker count after reload, untouched old/other-instance Ledger and pre-baseline data, offline Rename/Delete/Restore, Keep/Restore and populated reload after writes in this build. Earlier 0.9.2 lifecycle regressions remain historical evidence, not repeated 0.9.3 tests. No new conflict detection, ownership transfer or checked transition is implemented.
 - **NOT TESTED — live:** [Issue #5](https://github.com/Combinatix/entity-history-migrator/issues/5), run `python scripts/test_influxdb_copy.py --confirm-disposable-bucket` in the same dependency environment as native HA compatibility checks. Supply `EHM_TEST_URL`, `EHM_TEST_ORG`, `EHM_TEST_BUCKET` (an empty, isolated bucket with prefix `ehm_test_`), `EHM_TEST_TOKEN`; optional `EHM_TEST_VERIFY_SSL` defaults to true. Use a token scoped to the disposable bucket. Test writes only its synthetic fixtures, then verifies complete field-record identity (including nanosecond timestamps, additional tags, field values/types, measurements), idempotent COPY, and bounded DELETE after successful equality checks. Unrelated samples must remain. No automatic bucket deletion; clean up the test bucket manually. Do not run against production.
 - **Limitations:** current Worker still checks counts rather than full content and does not guarantee atomicity or safe collision recovery. Real Merge, conflict Delete, archive, foreign-owner transfers and interrupted-write recovery remain unverified. Missing expected marker with local facts fails setup; detailed mismatch/recovery UI and detection of multiple buckets or clones sharing the same HA instance ID are not implemented. Existing deletion/Orphanic storage identity is unchanged. No general upgrade/release acceptance is claimed.
+
+
+### 0.9.4-dev.1 — Segment Ledger acceptance (2026-12-08)
+
+| Scenario | Status | Expected evidence |
+|---|---|---|
+| Segment model and existing isolated regressions | NOT TESTED | CI result for the exact build source |
+| Whole-segment Rename, repeat, Archive/Delete/Keep and interrupted Worker/deletion operations | NOT TESTED | Production-function tests using a fake backend; fail closed on missing copy verification and protected overlap |
+| Native HA dependency compatibility | NOT TESTED | CI result for the exact build source |
+| Disposable InfluxDB 2.7 COPY/DELETE and Ledger persistence | NOT TESTED | Exact fixture point content and unrelated records unchanged; marker, revision, owner/alias lookup, retry idempotency |
+| Actual HA runtime, clean installation, reload, crash and populated bucket regression | NOT TESTED | Owner-controlled isolated HA/InfluxDB environment; no production writes |
+
+A successful fixture test does not prove all real-world points or all external-writer/recovery combinations. Native Reset Repair, storage-generation mismatch handling and full per-operation content verification remain open. No old-format conversion.
