@@ -48,7 +48,8 @@ def run_tests(component):
 
     # Exercise the production Ledger audit filtering and write-plan admission
     # without any database or Home Assistant runtime.
-    scope.update(runpy.run_path(str(component / "migrator" / "segment_model.py")))
+    model = runpy.run_path(str(component / "migrator" / "segment_model.py"))
+    scope.update({name: model[name] for name in ("latest_segment_snapshots", "snapshot_from_entry", "segment_record_id")})
     execute(component / "migrator" / "ledger.py", lambda n:
             isinstance(n, ast.FunctionDef) and n.name in {"latest_segment_states", "physical_segment_states", "physical_ledger_scopes"})
     execute(component / "worker.py", lambda n:

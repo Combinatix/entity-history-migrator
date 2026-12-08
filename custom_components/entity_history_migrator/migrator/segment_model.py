@@ -1,8 +1,4 @@
-"""Pure segment snapshot rules for the planned Ledger refactor.
-
-This model has no database or Home Assistant side effects. Integration with
-Ledger persistence, Journal write plans and Worker recovery is separate.
-"""
+"""Pure segment snapshot rules shared by Ledger and backend persistence."""
 
 from __future__ import annotations
 

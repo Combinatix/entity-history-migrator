@@ -344,6 +344,10 @@ def main() -> int:
     segment_tests["run_tests"](COMPONENT)
     check(True, "Isolated segment revision model passed")
 
+    workflow_tests = runpy.run_path(str(ROOT / "scripts" / "test_segment_workflows.py"))
+    workflow_tests["run_tests"](COMPONENT)
+    check(True, "Isolated whole-segment Worker and deletion recovery passed")
+
     timeline_tests = runpy.run_path(str(ROOT / "scripts" / "test_timeline.py"))
     timeline_tests["run_tests"](COMPONENT)
     check(True, "Lifecycle, Timeline and Monitoring diagnostics passed")
