@@ -14,7 +14,11 @@ class LedgerEntry(TypedDict):
     registry_entry_id: str
     timeline_event_id: str
     operation_id: str
-    kind: str
+    record_type: str
+    marker: str
+    segment_id: str
+    segment_revision: int
+    segment_state: str
     logical_entity_id: str
     physical_entity_id: str
     start: str
@@ -173,6 +177,14 @@ class HistoryBackend(ABC):
         Resolve the full history of each matching identity before using them.
         """
         raise NotImplementedError("Backend cannot query physical Ledger evidence")
+
+    def list_ledger_entries_by_segment(self, segment_id: str) -> list[LedgerEntry]:
+        """Read every revision, irrespective of owner or location."""
+        raise NotImplementedError("Backend cannot query segment revisions")
+
+    def list_ledger_entries_by_operation(self, operation_id: str) -> list[LedgerEntry]:
+        """Read all snapshots and markers for an operation."""
+        raise NotImplementedError("Backend cannot query operation evidence")
 
     @abstractmethod
     def list_ledger_entries(self, registry_entry_id: str) -> list[LedgerEntry]:

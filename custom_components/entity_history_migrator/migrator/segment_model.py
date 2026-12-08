@@ -101,3 +101,22 @@ def latest_segment_snapshots(rows: Iterable[SegmentSnapshot]) -> dict[str, Segme
             previous = row
         result[sid] = dict(previous)
     return result
+
+
+def snapshot_from_entry(row: dict) -> SegmentSnapshot:
+    """Map the backend interval names and explicit Unknown owner to the model."""
+    return {
+        "record_id": row["record_id"],
+        "segment_id": row["segment_id"],
+        "segment_revision": row["segment_revision"],
+        "operation_id": row["operation_id"],
+        "timeline_event_id": row["timeline_event_id"],
+        "registry_entry_id": None if row["registry_entry_id"] == "unknown" else row["registry_entry_id"],
+        "logical_entity_id": row["logical_entity_id"],
+        "physical_entity_id": row["physical_entity_id"],
+        "segment_start": row["start"],
+        "segment_stop": row["stop"],
+        "segment_state": row["segment_state"],
+        "record_count": row["record_count"],
+        "created_at": row["created_at"],
+    }

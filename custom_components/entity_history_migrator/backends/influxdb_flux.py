@@ -29,6 +29,7 @@ from ..const import (
 )
 
 from ..trace import trace_ledger_event
+from ..migrator.segment_model import latest_segment_snapshots, snapshot_from_entry
 from .base import BackendCapabilities, HistoryBackend, LedgerEntry, PhysicalHistory
 
 CONF_INFLUXDB_ENTRY_ID = "influxdb_entry_id"
@@ -544,8 +545,8 @@ class InfluxDBFluxBackend(HistoryBackend):
             ) for record in table.records]
             if not markers:
                 return False
-            if (len(markers) != 1 or markers[0].values.get("kind") != "initialized"
-                    or type(markers[0].get_value()) is not int or markers[0].get_value() != 1):
+            if (len(markers) != 1 or markers[0].values.get("record_type") != "initialization"
+                    or type(markers[0].get_value()) is not int or markers[0].get_value() != 2):
                 raise ValueError("Invalid instance Ledger initialization marker")
             return True
         finally:
@@ -562,8 +563,8 @@ class InfluxDBFluxBackend(HistoryBackend):
             raise ValueError("Instance Ledger marker missing; restore matching EHM metadata")
         point = (
             Point(self.ledger_measurement)
-            .tag("kind", "initialized")
-            .field("initialized", 1)
+            .tag("record_type", "initialization")
+            .field("initialized", 2)
             .time(datetime.now(UTC))
         )
         client = self._new_client()
@@ -579,14 +580,29 @@ class InfluxDBFluxBackend(HistoryBackend):
 
     def list_ledger_entries(self, registry_entry_id: str) -> list[LedgerEntry]:
         """Read migration Ledger records for one stable Registry identity."""
-        return self._list_ledger_entries("registry_entry_id", registry_entry_id)
+        rows = self._list_ledger_entries("registry_entry_id", registry_entry_id)
+        ids = {row["segment_id"] for row in rows if row["record_type"] == "segment"}
+        all_rows = {row["record_id"]: row for row in rows}
+        for sid in ids:
+            for row in self.list_ledger_entries_by_segment(sid):
+                previous = all_rows.get(row["record_id"])
+                if previous is not None and previous != row:
+                    raise ValueError("Conflicting Ledger rows")
+                all_rows[row["record_id"]] = row
+        return list(all_rows.values())
 
     def list_ledger_entries_by_physical(self, entity_id: str) -> list[LedgerEntry]:
         """Read matching physical-alias audit rows across Registry identities."""
         return self._list_ledger_entries("physical_entity_id", entity_id)
 
+    def list_ledger_entries_by_segment(self, segment_id: str) -> list[LedgerEntry]:
+        return self._list_ledger_entries("segment_id", segment_id)
+
+    def list_ledger_entries_by_operation(self, operation_id: str) -> list[LedgerEntry]:
+        return self._list_ledger_entries("operation_id", operation_id)
+
     def _list_ledger_entries(self, tag: str, value: str) -> list[LedgerEntry]:
-        if tag not in {"registry_entry_id", "physical_entity_id"}:
+        if tag not in {"registry_entry_id", "physical_entity_id", "segment_id", "operation_id"}:
             raise ValueError("Unsupported Ledger lookup tag")
         client = self._new_client()
         try:
@@ -609,15 +625,21 @@ class InfluxDBFluxBackend(HistoryBackend):
                     values = record.values
                     record_id = str(values.get("record_id", ""))
                     if not record_id or record_id in seen:
-                        continue
+                        raise ValueError("Missing or duplicate Ledger row identity")
                     seen.add(record_id)
+                    if values.get("record_type") not in {"segment", "marker"}:
+                        raise ValueError("Incompatible Ledger row schema")
                     result.append(
                         {
                             "record_id": record_id,
                             "registry_entry_id": str(values.get("registry_entry_id", "")),
                             "timeline_event_id": str(values.get("timeline_event_id", "")),
                             "operation_id": str(values.get("operation_id", "")),
-                            "kind": str(values.get("kind", "")),
+                            "record_type": str(values["record_type"]),
+                            "marker": str(values.get("marker", "")),
+                            "segment_id": str(values.get("segment_id", "")),
+                            "segment_revision": int(values.get("segment_revision", 0)),
+                            "segment_state": str(values.get("segment_state", "")),
                             "logical_entity_id": str(values.get("logical_entity_id", "")),
                             "physical_entity_id": str(values.get("physical_entity_id", "")),
                             "start": str(values.get("segment_start", "")),
@@ -634,16 +656,23 @@ class InfluxDBFluxBackend(HistoryBackend):
     def append_ledger_entry(self, entry: LedgerEntry) -> None:
         """Append one metadata point; retries with the same record ID are safe."""
         try:
-            existing = self.list_ledger_entries(entry["registry_entry_id"])
-            if any(item["record_id"] == entry["record_id"] for item in existing):
-                trace_ledger_event("LEDGER SKIP", entry)
-                return
+            existing = (self.list_ledger_entries_by_segment(entry["segment_id"])
+                        if entry["record_type"] == "segment" else
+                        self.list_ledger_entries_by_operation(entry["operation_id"]))
+            for item in existing:
+                if item["record_id"] == entry["record_id"]:
+                    if any(item[key] != entry[key] for key in entry if key != "created_at"):
+                        raise ValueError("Conflicting Ledger retry")
+                    trace_ledger_event("LEDGER SKIP", entry)
+                    return
+            if entry["record_type"] == "segment":
+                latest_segment_snapshots(snapshot_from_entry(row) for row in [*existing, entry])
 
             point = (
                 Point(self.ledger_measurement)
                 .tag("registry_entry_id", entry["registry_entry_id"])
                 .tag("record_id", entry["record_id"])
-                .tag("kind", entry["kind"])
+                .tag("record_type", entry["record_type"])
                 .tag("timeline_event_id", entry["timeline_event_id"])
                 .tag("operation_id", entry["operation_id"])
                 .tag("logical_entity_id", entry["logical_entity_id"])
@@ -654,6 +683,13 @@ class InfluxDBFluxBackend(HistoryBackend):
                 .field("record_count", int(entry["record_count"]))
                 .time(datetime.fromisoformat(entry["created_at"]))
             )
+
+            if entry["record_type"] == "segment":
+                point.tag("segment_id", entry["segment_id"])
+                point.tag("segment_revision", str(entry["segment_revision"]))
+                point.tag("segment_state", entry["segment_state"])
+            else:
+                point.tag("marker", entry["marker"])
 
             client = self._new_client()
             try:
