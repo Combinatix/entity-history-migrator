@@ -178,6 +178,10 @@ class HistoryBackend(ABC):
         """
         raise NotImplementedError("Backend cannot query physical Ledger evidence")
 
+    def list_ledger_entries_by_logical(self, entity_id: str) -> list[LedgerEntry]:
+        """Find original aliases, including archived Unknown history."""
+        raise NotImplementedError("Backend cannot query logical aliases")
+
     def list_ledger_entries_by_segment(self, segment_id: str) -> list[LedgerEntry]:
         """Read every revision, irrespective of owner or location."""
         raise NotImplementedError("Backend cannot query segment revisions")

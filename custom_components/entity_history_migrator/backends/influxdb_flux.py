@@ -595,6 +595,9 @@ class InfluxDBFluxBackend(HistoryBackend):
         """Read matching physical-alias audit rows across Registry identities."""
         return self._list_ledger_entries("physical_entity_id", entity_id)
 
+    def list_ledger_entries_by_logical(self, entity_id: str) -> list[LedgerEntry]:
+        return self._list_ledger_entries("logical_entity_id", entity_id)
+
     def list_ledger_entries_by_segment(self, segment_id: str) -> list[LedgerEntry]:
         return self._list_ledger_entries("segment_id", segment_id)
 
@@ -602,16 +605,16 @@ class InfluxDBFluxBackend(HistoryBackend):
         return self._list_ledger_entries("operation_id", operation_id)
 
     def _list_ledger_entries(self, tag: str, value: str) -> list[LedgerEntry]:
-        if tag not in {"registry_entry_id", "physical_entity_id", "segment_id", "operation_id"}:
+        if tag not in {"registry_entry_id", "physical_entity_id", "logical_entity_id", "segment_id", "operation_id"}:
             raise ValueError("Unsupported Ledger lookup tag")
         client = self._new_client()
         try:
             query = (
                 f'from(bucket: {_flux_string(self.settings["bucket"])})\n'
-                f'  |> range(start: time(v: {_flux_string(_EPOCH)}))\n'
-                f'  |> filter(fn: (r) => '
+                + _LEDGER_RANGE
+                + f'  |> filter(fn: (r) => '
                 f'r._measurement == {_flux_string(self.ledger_measurement)} and '
-                f'r.{tag} == {_flux_string(value)} and '
+                f'exists r.{tag} and r.{tag} == {_flux_string(value)} and '
                 'r._field == "record_count")\n'
                 '  |> sort(columns: ["_time"])'
             )

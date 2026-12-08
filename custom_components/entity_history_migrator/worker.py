@@ -284,6 +284,8 @@ async def _async_build_write_plan(
                             or state["logical_entity_id"] != current_entity_id
                             or state["registry_entry_id"] != "unknown"):
                         raise WriteVerificationError("Conflict segment identity changed")
+        if any(other["start"] < w["stop"] and w["start"] < other["stop"] for other in plan):
+            raise WriteVerificationError("Approved migration windows overlap")
         plan.append(w)
     return plan
 
@@ -424,6 +426,7 @@ async def _async_process_segment_write(hass, timeline, journal, trace, backend, 
                                 or await count(source, start, stop) != src_expected):
                             raise WriteVerificationError("Target changed before conflict deletion")
                         await mark(target_intent, conflict)
+                        require_current()
                         await _async_run_write(hass, lambda: backend.delete_records(target, start=start, stop=stop))
                     elif not has_mark(target_intent, conflict):
                         raise WriteVerificationError("Target disappeared without deletion intent")
@@ -475,6 +478,7 @@ async def _async_process_segment_write(hass, timeline, journal, trace, backend, 
                 if source_now != src_expected or await count(target, start, stop) != src_expected:
                     raise WriteVerificationError("Source changed before DELETE")
                 await mark(source_intent, src_expected)
+                require_current()
                 await _async_run_write(hass, lambda: backend.delete_records(source, start=start, stop=stop))
             elif not has_mark(source_intent, src_expected):
                 raise WriteVerificationError("Source disappeared without deletion intent")

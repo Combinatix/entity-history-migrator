@@ -695,8 +695,12 @@ class ProcessingJournal:
             # New approvals must still be valid at the point of admission.
             if previous is None and allow_new is not None and not allow_new():
                 return False
-            if previous and previous.get("operation_id") and previous["decision"] != request["decision"]:
-                return False
+            if previous and previous.get("operation_id"):
+                if previous["decision"] != request["decision"]:
+                    return False
+                # A resubmission must never expand an already admitted plan.
+                # Preserve the original approval for partial-operation recovery.
+                request = {**request, "approved": previous["approved"]}
             request = {**request, "module": "migrator",
                        "operation_id": previous["operation_id"] if previous and previous.get("operation_id") else str(uuid4())}
             await self._async_replace_deletion_request(previous, request)

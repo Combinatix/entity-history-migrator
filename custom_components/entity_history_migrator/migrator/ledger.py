@@ -458,12 +458,25 @@ def delete_deletion_history(
     if state in {"keep_complete", "keep_pending"}:
         raise RuntimeError("A Keep decision already exists")
 
-    completed = {
-        _segment_key(entry)
-        for entry in backend.list_ledger_entries(str(event["registry_entry_id"]))
-        if entry["segment_state"] == "deleted"
-        and entry["operation_id"] == operation_id
-    }
+    approved_by_id = {_segment_key(segment): segment for segment in approved}
+    if len(approved_by_id) != len(approved):
+        raise DeletionPlanChanged("Duplicate approved deletion segment")
+    completed = set()
+    for entry in backend.list_ledger_entries_by_operation(operation_id):
+        if entry["record_type"] != "segment":
+            continue
+        original = approved_by_id.get(entry["segment_id"])
+        if (original is None or entry["segment_state"] != "deleted"
+                or entry["timeline_event_id"] != event["id"]
+                or entry["registry_entry_id"] != str(event["registry_entry_id"])
+                or entry["segment_revision"] != original["segment_revision"] + 1
+                or any(entry[key] != original[key] for key in
+                       ("logical_entity_id", "physical_entity_id", "start", "stop"))
+                or entry["record_count"] != 0):
+            raise DeletionPlanChanged("Unexpected deletion recovery evidence")
+        if backend.count_records(entry["physical_entity_id"], start=entry["start"], stop=entry["stop"]):
+            raise DeletionPlanChanged("Removed segment contains new physical data")
+        completed.add(entry["segment_id"])
     remaining_plan = {
         _segment_key(segment): segment
         for segment in approved
@@ -494,6 +507,9 @@ def delete_deletion_history(
         _append_deletion_intent(
             backend, event, decision="delete", record_count=total_records, operation_id=operation_id
         )
+    evidence = backend.list_ledger_entries_by_operation(operation_id)
+    intents = {row["marker"]: row["record_count"] for row in evidence
+               if row["record_type"] == "marker"}
     for segment in segments:
         physical_entity_id = segment["physical_entity_id"]
         start = segment["start"]
@@ -502,7 +518,19 @@ def delete_deletion_history(
             before = backend.count_records(physical_entity_id, start=start, stop=stop)
             if before != segment["record_count"]:
                 raise DeletionPlanChanged("The history changed before interval deletion")
+            original_count = approved_by_id[segment["segment_id"]]["record_count"]
+            intent = f"deletion_intent:{segment['segment_id']}"
+            if intent in intents and intents[intent] != original_count:
+                raise DeletionPlanChanged("Deletion intent count mismatch")
+            if before == 0 and original_count > 0 and intent not in intents:
+                raise DeletionPlanChanged("History disappeared without deletion intent")
             if before:
+                append_operation_marker(
+                    backend, registry_entry_id=str(event["registry_entry_id"]),
+                    timeline_event_id=str(event["id"]), operation_id=operation_id,
+                    entity_id=str(event["entity_id"]), timestamp=str(event["event_timestamp"]),
+                    marker=intent, record_count=original_count,
+                )
                 backend.delete_records(physical_entity_id, start=start, stop=stop)
             remaining = backend.count_records(physical_entity_id, start=start, stop=stop)
             if remaining != 0:
@@ -605,7 +633,9 @@ def ensure_ledger(
         if not record_count:
             continue
         # A previous claim at this physical alias must not be reconstructed.
-        for row in backend.list_ledger_entries_by_physical(entity_id):
+        prior_rows = (backend.list_ledger_entries_by_physical(entity_id)
+                      + backend.list_ledger_entries_by_logical(entity_id))
+        for row in prior_rows:
             if (row["record_type"] == "segment" and row["start"] < stop and start < row["stop"]
                     and row["segment_id"] != sid):
                 raise ValueError("Observed interval overlaps existing Ledger evidence")
