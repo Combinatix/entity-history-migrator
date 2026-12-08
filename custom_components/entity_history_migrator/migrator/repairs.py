@@ -209,18 +209,13 @@ def _physical_quantity_label(entry: JournalEntry) -> str:
 
 def _units_compatible_label(entry: JournalEntry) -> str:
     """Return the already analyzed merge unit-safety result for the UI."""
-    return "Yes" if bool(entry.get("merge_allowed", True)) else "No"
+    return "Not evaluated (Merge disabled)"
 
 
 def _merge_note(entry: JournalEntry) -> str:
-    """Explain a per-entity merge restriction when units are incompatible."""
-    if bool(entry.get("merge_allowed", True)):
-        return ""
-    return (
-        "**Merge is unavailable:** the detected historical units are not "
-        "compatible with one physical quantity. Choose Delete, Rename "
-        "historical data, or Ignore instead."
-    )
+    """Explain the temporary development restriction."""
+    return ("**Merge is temporarily unavailable in 0.9.4-dev.1.** "
+            "Choose Delete, Rename historical data, or Ignore instead.")
 
 
 def _issue_id(timeline_event_id: str) -> str:
@@ -467,10 +462,7 @@ class HistoryConflictRepairFlow(RepairsFlow):
             return self.async_abort(reason="already_resolved")
         placeholders = await self._async_placeholders(current)
 
-        options: list[str] = []
-        if bool(current.get("merge_allowed", True)):
-            options.append("merge")
-        options.extend(["delete", "custom", "ignore"])
+        options = ["delete", "custom", "ignore"]
 
         return self.async_show_menu(
             step_id="init",
@@ -513,27 +505,12 @@ class HistoryConflictRepairFlow(RepairsFlow):
     async def async_step_merge(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        current = self._current_entry()
-        if current is None:
-            return self.async_abort(reason="already_resolved")
-        if not bool(current.get("merge_allowed", True)):
-            return await self.async_step_init()
-        placeholders = await self._async_placeholders(current)
-        return self.async_show_menu(
-            step_id="merge",
-            menu_options=["confirm_merge", "back_to_conflict"],
-            description_placeholders=placeholders,
-        )
+        return await self.async_step_init()
 
     async def async_step_confirm_merge(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        current = self._current_entry()
-        if current is None:
-            return self.async_abort(reason="already_resolved")
-        if not bool(current.get("merge_allowed", True)):
-            return await self.async_step_init()
-        return await self._async_resolve(STATUS_APPROVED_MERGE)
+        return await self.async_step_init()
 
     async def async_step_delete(
         self, user_input: dict[str, Any] | None = None

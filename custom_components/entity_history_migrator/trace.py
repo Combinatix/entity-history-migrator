@@ -35,7 +35,9 @@ def trace_ledger_event(event: str, entry, *, error: str = "") -> None:
     message = (
         f"{event} op={operation} registry={entry['registry_entry_id']} "
         f"event={entry['timeline_event_id']} record={entry['record_id']} "
-        f"kind={entry['kind']} logical={entry['logical_entity_id']} "
+        f"operation={entry['operation_id']} type={entry['record_type']} "
+        f"segment={entry['segment_id']} revision={entry['segment_revision']} "
+        f"state={entry['segment_state']} marker={entry['marker']} logical={entry['logical_entity_id']} "
         f"physical={entry['physical_entity_id']} "
         f"start={entry['start']} stop={entry['stop']} records={entry['record_count']}"
     )

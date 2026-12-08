@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 import logging
+from uuid import uuid4
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
 from homeassistant.core import HomeAssistant
@@ -77,6 +78,8 @@ class JournalEntry(TypedDict):
     write_started_at: NotRequired[str]
     write_completed_at: NotRequired[str]
     write_operation: NotRequired[str]
+    operation_id: NotRequired[str]
+    module: str
     write_expected_target_records: NotRequired[int]
     analysis_windows: NotRequired[list[dict[str, Any]]]
     unknown_intervals: NotRequired[list[dict[str, str]]]
@@ -92,6 +95,8 @@ class DeletionRequest(TypedDict):
     decision: Literal["delete", "keep"]
     approved: list[DeletionSegment]
     status: Literal["queued", "review", "failed"]
+    operation_id: NotRequired[str]
+    module: NotRequired[str]
 
 
 class ProcessingJournal:
@@ -123,6 +128,13 @@ class ProcessingJournal:
                 or any(not isinstance(item, dict) or item.get("scope_id") != key
                        or item.get("status") != "unchecked" for key, item in checks.items())):
             raise ValueError("Invalid EHM Journal")
+        if any(not isinstance(item, dict) or item.get("module") != "migrator"
+               or (item.get("write_attempts") and not item.get("operation_id"))
+               for item in raw_entries):
+            raise ValueError("Invalid current-format migration operation identity")
+        if any(not isinstance(item, dict) or item.get("module") != "migrator"
+               or not item.get("operation_id") for item in requests):
+            raise ValueError("Invalid current-format deletion operation identity")
         self._entries = raw_entries
         self._deletion_requests = requests
         self._gap_checks = checks
@@ -205,7 +217,7 @@ class ProcessingJournal:
                         # progress from verified source/target counts in the DB.
                         operation = entry.get("write_operation")
                         if operation == "merge":
-                            entry["status"] = STATUS_APPROVED_MERGE
+                            entry["status"] = STATUS_FAILED
                         elif operation == "delete":
                             entry["status"] = STATUS_APPROVED_DELETE
                         elif operation == "custom_target":
@@ -295,6 +307,8 @@ class ProcessingJournal:
         self, timeline: EntityTimeline, status: str, operation: str,
     ) -> JournalEntry | None:
         """Claim a current reviewed write using the shared admission rules."""
+        if operation == "merge":
+            return None
         async with self._lock:
             conflict = operation in {"delete", "custom_target"}
             candidates = [
@@ -310,27 +324,17 @@ class ProcessingJournal:
             entry = min(candidates, key=lambda item: item["rename_timestamp"])
             entry["status"] = STATUS_MIGRATING
             entry["write_operation"] = operation
+            entry.setdefault("operation_id", str(uuid4()))
+            entry["module"] = "migrator"
             entry["write_attempts"] = int(entry.get("write_attempts", 0)) + 1
             entry.setdefault("write_expected_records", int(entry.get("source_records", 0)))
             if conflict:
                 entry.setdefault("write_expected_target_records", int(entry.get("unknown_target_records", 0)))
             entry.setdefault("write_started_at", datetime.now(UTC).isoformat())
-            if operation == "merge":
-                # Record the reviewed unknown target scopes, not ownership
-                # transfers. Foreign-owner resolution is not enabled yet.
-                entry.setdefault("merge_adoption_plan", [
-                    {"operation_id": entry["timeline_event_id"],
-                     "requested_at": entry["write_started_at"],
-                     "source_registry_entry_id": None,
-                     "target_registry_entry_id": entry["registry_entry_id"],
-                     "source_entity_id": entry["new_entity_id"],
-                     "target_entity_id": entry["new_entity_id"],
-                     "start": window["start"], "stop": window["stop"],
-                     "record_count": window["unknown_target_records"],
-                     "units": list(window.get("target_units", []))}
-                    for window in entry.get("analysis_windows", [])
-                    if window["unknown_target_records"] > 0
-                ])
+            if operation in {"custom_target", "delete"}:
+                for window in entry.get("analysis_windows", []):
+                    if window["unknown_target_records"]:
+                        window.setdefault("target_segment_id", str(uuid4()))
             entry["last_error"] = None
             entry["next_retry_at"] = None
             await self._async_save_locked()
@@ -340,7 +344,7 @@ class ProcessingJournal:
         return await self._async_claim_write(timeline, STATUS_READY, "ready")
 
     async def async_claim_merge_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
-        return await self._async_claim_write(timeline, STATUS_APPROVED_MERGE, "merge")
+        return None  # Merge is disabled in this development build.
 
     async def async_claim_delete_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
         return await self._async_claim_write(timeline, STATUS_APPROVED_DELETE, "delete")
@@ -438,8 +442,8 @@ class ProcessingJournal:
             entry["target_units"] = sorted(set(target_units))
             entry["current_unit"] = current_unit
             entry["current_unit_known"] = current_unit_known
-            entry["merge_allowed"] = merge_allowed
-            entry["merge_block_reason"] = merge_block_reason
+            entry["merge_allowed"] = False
+            entry["merge_block_reason"] = "Merge is disabled in 0.9.4-dev.1"
             entry["unknown_intervals"] = [dict(item) for item in (unknown_intervals or [])]
             for check in gap_checks or ():
                 if check["registry_entry_id"] != entry["registry_entry_id"] or check["status"] != "unchecked":
@@ -453,6 +457,8 @@ class ProcessingJournal:
                     ),
                     "start": str(window["start"]),
                     "stop": str(window["stop"]),
+                    "segment_id": window.get("segment_id"),
+                    "segment_revision": window.get("segment_revision", 0),
                     "source_records": int(window["source_records"]),
                     "unknown_target_records": int(window["unknown_target_records"]),
                     "source_units": sorted(set(window.get("source_units", []))),
@@ -547,7 +553,6 @@ class ProcessingJournal:
         if resolution not in {
             STATUS_APPROVED_CUSTOM_TARGET,
             STATUS_APPROVED_DELETE,
-            STATUS_APPROVED_MERGE,
             STATUS_IGNORED,
         }:
             raise ValueError(f"Unsupported conflict resolution: {resolution}")
@@ -690,6 +695,10 @@ class ProcessingJournal:
             # New approvals must still be valid at the point of admission.
             if previous is None and allow_new is not None and not allow_new():
                 return False
+            if previous and previous.get("operation_id") and previous["decision"] != request["decision"]:
+                return False
+            request = {**request, "module": "migrator",
+                       "operation_id": previous["operation_id"] if previous and previous.get("operation_id") else str(uuid4())}
             await self._async_replace_deletion_request(previous, request)
             return True
 
@@ -719,6 +728,7 @@ class ProcessingJournal:
     def _new_entry(event: TimelineEvent, *, status: str) -> JournalEntry:
         return {
             "timeline_event_id": event["id"],
+            "module": "migrator",
             "registry_entry_id": event["registry_entry_id"],
             "rename_timestamp": event["event_timestamp"],
             "old_entity_id": event["previous_entity_id"],

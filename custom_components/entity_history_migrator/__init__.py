@@ -119,7 +119,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except Exception as err:  # noqa: BLE001
         await trace.async_write(f"LEDGER INITIALIZATION FAILED error={type(err).__name__}")
         raise ConfigEntryNotReady("Cannot initialize or verify the instance Ledger") from err
-    await trace.async_write(f"LEDGER {'INITIALIZED' if initialized else 'VERIFIED'}")
+    await trace.async_write(f"LEDGER '{backend.ledger_measurement}' {'INITIALIZED' if initialized else 'VERIFIED'}")
     if fresh:
         async_remove_stale_migrator_issues(hass)
     await journal.async_reconcile(timeline)

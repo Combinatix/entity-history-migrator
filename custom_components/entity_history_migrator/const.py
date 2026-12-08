@@ -15,7 +15,7 @@ MONITORING_HEARTBEAT_SECONDS = 60
 
 JOURNAL_STORAGE_VERSION = 1
 JOURNAL_STORAGE_KEY = f"{DOMAIN}.journal"
-JOURNAL_SCHEMA = "timeline-processing-v3"
+JOURNAL_SCHEMA = "timeline-processing-v4"
 
 STATUS_PENDING = "pending"
 STATUS_ANALYZING = "analyzing"
