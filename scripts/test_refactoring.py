@@ -383,8 +383,121 @@ def test_instance_ledger():
     print("PASS  Instance Ledger marker, fresh/reload safety, physical lookup and COPY query")
 
 
+def test_verified_journal_store():
+    from tempfile import TemporaryDirectory
+    import json
+
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "journal"
+        data = {"schema": const.JOURNAL_SCHEMA, "entries": [], "gap_checks": {}, "deletion_requests": []}
+        store = SimpleNamespace(path=path, version=const.JOURNAL_STORAGE_VERSION,
+                                minor_version=1, key=const.JOURNAL_STORAGE_KEY)
+        envelope = {"version": store.version, "minor_version": 1, "key": store.key, "data": data}
+        path.write_text(json.dumps(envelope), encoding="utf-8")
+        journal.VerifiedJournalStore._verify_saved(store, data)
+        path.write_text(json.dumps({**envelope, "data": {}}), encoding="utf-8")
+        try:
+            journal.VerifiedJournalStore._verify_saved(store, data)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("Unverified Journal save accepted")
+    print("PASS  Journal on-disk verification rejects stale envelope")
+
+
+def test_reset_marker_identity():
+    from unittest.mock import patch, MagicMock
+
+    backend = flux.InfluxDBFluxBackend(
+        {"url": "http://example.invalid", "organization": "org",
+         "bucket": "bucket", "token": "test", "verify_ssl": False}, "a" * 32)
+    client = MagicMock()
+    def marker(name, operation="operation", owner="owner", event="event"):
+        return SimpleNamespace(values={"record_type": "marker", "marker": name,
+            "operation_id": operation, "registry_entry_id": owner, "timeline_event_id": event})
+    with patch.object(flux.InfluxDBFluxBackend, "_new_client", return_value=client):
+        for rows, valid in (
+            ([marker("migration_started"), marker("migration_complete")], True),
+            ([marker("migration_started"), marker("migration_complete", owner="other")], False),
+            ([marker("deleted_keep_pending"), marker("deleted_keep_complete")], True),
+            ([marker("deleted_keep_pending"), marker("deleted_keep_complete", operation="other")], False),
+            ([marker("deleted_delete_pending"), marker("deleted_delete_complete"), marker("deletion_intent:segment")], True),
+            ([marker("deletion_intent:segment")], False),
+            ([marker("migration_started"), marker("migration_complete"), marker("source_delete_intent:segment", operation="other")], False),
+            ([marker("migration_started"), marker("migration_started"), marker("migration_complete")], False),
+            ([marker("deleted_keep_pending"), marker("deleted_keep_complete"),
+              marker("deleted_delete_pending", operation="other"), marker("deleted_delete_complete", operation="other")], False),
+        ):
+            client.query_api.return_value.query.return_value = [SimpleNamespace(records=rows)]
+            try:
+                backend.assert_ledger_reset_safe()
+            except ValueError:
+                assert not valid, rows
+            else:
+                assert valid, rows
+    print("PASS  Exact operation identity, duplicate and orphan intent reset guards")
+
+
+def test_backend_signatures():
+    from inspect import signature, isfunction
+    from custom_components.entity_history_migrator.backends.base import HistoryBackend
+
+    for name, method in vars(HistoryBackend).items():
+        if not isfunction(method):
+            continue
+        actual = getattr(flux.InfluxDBFluxBackend, name)
+        expected = signature(method)
+        received = signature(actual)
+        assert [(p.name, p.kind, p.default) for p in expected.parameters.values()] == [
+            (p.name, p.kind, p.default) for p in received.parameters.values()], name
+    signature(journal.ProcessingJournal.async_finish).bind(None, "revision", status="ready",
+                                                           analyzed_at="timestamp", result={})
+    print("PASS  Native backend signatures and Journal analysis binding")
+
+
+async def test_deletion_review():
+    from unittest.mock import patch, AsyncMock
+
+    event = {"id": "deletion", "event_type": "delete"}
+    trace_log = SimpleNamespace(async_write=AsyncMock())
+    request = {"event_id": "deletion", "registry_entry_id": "owner",
+               "decision": "delete", "operation_id": "operation", "approved": []}
+    timeline_model = SimpleNamespace(lifecycle_events_through=lambda *args: [event],
+                                     restoration_for_deletion=lambda _: None)
+    entry = SimpleNamespace(options={const.CONF_CREATE_DELETION_REPAIR: True})
+    async def executor(fn, *args):
+        return fn(*args)
+    async def changed(*args):
+        raise worker.DeletionPlanChanged("approved count changed")
+    async def failed(*args):
+        raise OSError("backend failure")
+    hass = SimpleNamespace(async_add_executor_job=executor)
+    for evidence, state, status in (([], None, None), ([{}], "delete_pending", "review"),
+                                     ([], "keep_pending", "review")):
+        backend = SimpleNamespace(list_ledger_entries_by_operation=lambda _: evidence)
+        j = SimpleNamespace(async_finish_deletion_request=AsyncMock())
+        with patch.object(worker, "_async_run_write", changed), \
+             patch.object(worker, "deletion_decision_state", return_value=state), \
+             patch.object(worker, "async_create_deletion_issue") as issue:
+            await worker._async_process_deletion_request(hass, entry, timeline_model, j, trace_log, backend, request)
+            j.async_finish_deletion_request.assert_awaited_once_with(request, status)
+            issue.assert_called_once()
+    request = {**request, "decision": "keep"}
+    j = SimpleNamespace(async_finish_deletion_request=AsyncMock())
+    with patch.object(worker, "_async_run_write", failed), \
+         patch.object(worker, "async_create_deletion_issue") as issue:
+        await worker._async_process_deletion_request(hass, entry, timeline_model, j, trace_log, backend, request)
+        j.async_finish_deletion_request.assert_awaited_once_with(request, "failed")
+        issue.assert_called_once()
+    print("PASS  Unstarted Delete re-review, interrupted approval protection and failed Keep Repair")
+
+
 if __name__ == "__main__":
     test_instance_ledger()
+    test_verified_journal_store()
+    test_reset_marker_identity()
+    test_backend_signatures()
+    asyncio.run(test_deletion_review())
     test_units()
     asyncio.run(test_conflict_repair())
     test_timestamps()

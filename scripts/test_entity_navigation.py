@@ -741,7 +741,7 @@ def run_tests(component: Path) -> None:
     current = [{"status": "ready", "ready_windows": 4}, {"status": "conflict"}, {"status": "failed"}]
     history = current + [{"status": "completed"}, {"status": "completed"}, {"status": "ignored"}, {"status": "no_source"}]
     requests = {}
-    journal = SimpleNamespace(current_entries=lambda _: current, entries=lambda: history,
+    journal = SimpleNamespace(healthy=True, current_entries=lambda _: current, entries=lambda: history,
                               deletion_request=lambda storage, event: requests.get((storage, event)))
     timeline = SimpleNamespace(deletion_events=lambda: [{"id": "delete-1"}])
     counts = status_scope["diagnostic_counts"](journal, timeline)
@@ -758,6 +758,8 @@ def run_tests(component: Path) -> None:
     requests[("target", "delete-1")] = {"status": "queued"}
     assert "Unfinished deletion decisions: 1" in gate(None, journal, timeline, "target")
     assert gate(None, journal, timeline, "other") is None
+    journal.healthy = False
+    assert "Journal storage failed" in gate(None, journal, timeline, "other")
 
 
 if __name__ == "__main__":

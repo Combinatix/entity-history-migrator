@@ -678,10 +678,13 @@ class InfluxDBFluxBackend(HistoryBackend):
         finally:
             client.close()
         starts, completions, required, seen = set(), set(), set(), set()
+        deletion_operations = {}
         for row in records:
             current = row.get("record_type") == "marker"
             marker = row.get("marker") if current else row.get("kind")
             if not isinstance(marker, str):
+                if current:
+                    raise ValueError("Invalid Ledger marker; reset is blocked")
                 continue
             if marker in {"migration_started", "migration_complete"}:
                 action, state = "migration", marker.removeprefix("migration_")
@@ -696,6 +699,8 @@ class InfluxDBFluxBackend(HistoryBackend):
                 action = "deleted_delete" if marker.startswith("deletion_intent:") else "migration"
                 state = "step"
             else:
+                if current and marker != "deleted":
+                    raise ValueError("Unknown Ledger marker; reset is blocked")
                 continue
             if current:
                 key = (action, row.get("registry_entry_id"),
@@ -706,6 +711,11 @@ class InfluxDBFluxBackend(HistoryBackend):
                     "operation_id" if action == "migration" else "timeline_event_id"))
             if not all(isinstance(item, str) and item for item in key):
                 raise ValueError("Invalid Ledger operation identity; reset is blocked")
+            if current and action.startswith("deleted_"):
+                deletion = key[1:3]
+                operation = (action, key[3])
+                if deletion_operations.setdefault(deletion, operation) != operation:
+                    raise ValueError("Conflicting deletion operations; reset is blocked")
             identity = (key, marker)
             if identity in seen:
                 raise ValueError("Duplicate Ledger operation evidence; reset is blocked")

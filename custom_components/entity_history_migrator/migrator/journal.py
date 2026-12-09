@@ -700,7 +700,7 @@ class ProcessingJournal:
                 # A resubmission must never expand an already admitted plan.
                 # Preserve the original approval for partial-operation recovery.
                 request = {**request, "approved": previous["approved"]}
-            request = {**request, "module": "migrator",
+            request = {**deepcopy(request), "module": "migrator",
                        "operation_id": previous["operation_id"] if previous and previous.get("operation_id") else str(uuid4())}
             await self._async_replace_deletion_request(previous, request)
             return True

@@ -35,6 +35,8 @@ def diagnostic_counts(journal, timeline) -> dict[str, int]:
 
 def blocking_reason(hass, journal, timeline, storage_identity: str) -> str | None:
     """Conservative scan gate, without altering Migrator or relying on sensors."""
+    if not journal.healthy:
+        return "Journal storage failed; reload EHM"
     current = Counter(entry["status"] for entry in journal.current_entries(timeline))
     queued = sum(current[status] for status in QUEUED_STATUSES)
     reasons = []

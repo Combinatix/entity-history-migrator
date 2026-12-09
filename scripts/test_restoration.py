@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from copy import deepcopy
 import asyncio
 from collections.abc import Callable
 import logging
@@ -46,7 +47,7 @@ def run_tests(component: Path):
     Timeline = type("Timeline", (), {name: life[name] for name in ("grouped", "restoration_for_deletion")})
     journal_methods = {"deletion_request", "async_deletion_request_snapshot",
                        "async_enqueue_deletion_request", "_async_replace_deletion_request"}
-    js = extract(component / "migrator" / "journal.py", journal_methods, {"uuid4": uuid4}, "ProcessingJournal")
+    js = extract(component / "migrator" / "journal.py", journal_methods, {"uuid4": uuid4, "deepcopy": deepcopy}, "ProcessingJournal")
     Journal = type("Journal", (), {name: js[name] for name in journal_methods})
     repairs_path = component / "migrator" / "repairs.py"
     closed = []

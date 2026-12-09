@@ -135,6 +135,91 @@ def run_tests(component):
             assert again["operation_id"] == claimed["operation_id"]
 
         assert await journal.async_claim_merge_for_write(timeline) is None
+
+        # A previous Ready revision must be superseded, even if it never wrote.
+        old = {"timeline_event_id": "old", "registry_entry_id": "owner",
+               "status": "ready", "next_retry_at": None}
+        event = {"id": "new", "registry_entry_id": "owner",
+                 "event_timestamp": t3, "previous_entity_id": "counter.old",
+                 "entity_id": "counter.new"}
+        journal._entries = [old]
+        await journal.async_register_rename_revision(event)
+        assert old["status"] == "ready"  # input snapshot untouched
+        assert journal._entries[0]["status"] == "superseded"
+        await journal.async_mark_failed("old", "stale analysis")
+        assert journal._entries[0]["status"] == "superseded"
+
+        # Staged state is invisible during a save and is published only on success.
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def blocked_save(data):
+            entered.set()
+            await release.wait()
+            await store.async_save(data)
+        journal._store = SimpleNamespace(async_save=blocked_save)
+        claim = asyncio.create_task(journal.async_mark_failed("new", "test failure"))
+        await entered.wait()
+        assert journal._entries[1]["status"] == "pending"
+        claim.cancel()
+        await asyncio.sleep(0)
+        assert journal._lock.locked()
+        claim.cancel()
+        release.set()
+        try:
+            await claim
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("Cancellation not propagated")
+        assert journal._entries[1]["status"] == "failed"
+        assert not journal._lock.locked() and journal.healthy
+        assert (await store.async_load())["entries"][1]["status"] == "failed"
+
+        async def failed_save(data):
+            raise OSError("intentional write failure")
+        journal._store = SimpleNamespace(async_save=failed_save)
+        before = journal.entries()
+        try:
+            await journal.async_register_rename_revision({**event, "id": "another"})
+        except OSError:
+            pass
+        else:
+            raise AssertionError("Journal accepted failed save")
+        assert journal.entries() == before and not journal.healthy
+        journal._store = store
+        try:
+            await journal.async_mark_failed("new", "must remain blocked")
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Journal admitted new changes after failed save")
+        assert journal.entries() == before
+
+        # Analysis is validated before publishing even when no storage error occurs.
+        journal = Journal.__new__(Journal)
+        journal._lock = asyncio.Lock()
+        journal._entries = [{**old, "status": "analyzing"}]
+        journal._gap_checks = {}
+        journal._deletion_requests = []
+        journal._store = store
+        result = {
+            "duration_seconds": 0.1, "windows": [], "ready_windows": 0,
+            "no_source_windows": 0, "conflict_windows": 0, "source_records": 0,
+            "unknown_target_records": 0, "source_measurements": 0,
+            "unknown_target_measurements": 0, "current_unit": None,
+            "current_unit_known": True, "source_units": [], "target_units": [],
+            "unknown_intervals": [], "gap_checks": [{"registry_entry_id": "wrong"}],
+        }
+        try:
+            await journal.async_finish("old", status="no_source", analyzed_at=t3, result=result)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Invalid gap was admitted")
+        assert journal._entries[0]["status"] == "analyzing"
+        result["gap_checks"] = []
+        assert await journal.async_finish("old", status="no_source", analyzed_at=t3, result=result)
+        assert journal._entries[0]["status"] == "no_source"
+        print("PASS  Journal snapshot publication, cancellation, save failure, stale status and analysis handoff")
         known = {"entity_id": "counter.old", "start": "2026-01-01T01:00:00+00:00",
                  "stop": "2026-01-01T02:00:00+00:00", "baseline": False}
         plan = {"entity_id": "counter.physical", "logical_entity_id": "counter.old",
