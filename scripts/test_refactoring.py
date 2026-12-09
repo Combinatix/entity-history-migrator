@@ -224,6 +224,21 @@ async def test_diagnostics_service():
     from unittest.mock import patch
     from custom_components.entity_history_migrator import diagnostics_tests as diagnostic
 
+    from awesomeversion import AwesomeVersion, AwesomeVersionStrategy
+    import yaml
+
+    versions = ["0.9.4", "0.9.4.1", "0.9.4.2", "0.9.4.10", "0.9.5"]
+    allowed = [AwesomeVersionStrategy.CALVER, AwesomeVersionStrategy.SEMVER,
+               AwesomeVersionStrategy.SIMPLEVER, AwesomeVersionStrategy.BUILDVER,
+               AwesomeVersionStrategy.PEP440]
+    parsed = [AwesomeVersion(v, ensure_strategy=allowed) for v in versions]
+    assert all(a < b for a, b in zip(parsed, parsed[1:]))
+    AwesomeVersion(const.VERSION, ensure_strategy=allowed)
+    services = yaml.safe_load((ROOT / "custom_components/entity_history_migrator/services.yaml").read_text())
+    options = services["run_test"]["fields"]["test"]["selector"]["select"]["options"]
+    assert [option["value"] for option in options] == ["all", *diagnostic.TEST_NAMES]
+    print("PASS  Native version ordering and diagnostic Action selector parity")
+
     schema = diagnostic.RUN_TEST_SCHEMA
     assert schema({"test": "lock_contention"}) == {
         "test": "lock_contention", "hold_seconds": 10, "concurrent_tasks": 2,
@@ -296,21 +311,21 @@ async def test_diagnostics_service():
     assert schema({"test": "all"})["test"] == "all"
     result = await diagnostic.async_run_diagnostics(hass, fake_trace, "all", 1, 5)
     assert result["result"] == "PASS", result
-    assert result["passed"] == result["total"] == 15
+    assert result["passed"] == result["total"] == 23
     assert result["tests"]["lock_stress"]["operations"] == 200
     assert result["tests"]["executor_cancellation"]["follower_after_executor"]
-    assert all(result["tests"][name]["isolated"] for name in diagnostic.TEST_NAMES if name.startswith(("timeline_", "monitoring_")))
+    assert all(result["tests"][name]["isolated"] for name in diagnostic.TEST_NAMES if name.startswith(("timeline_", "monitoring_", "orphanic_")))
     assert not hass.data[f"{const.DOMAIN}.history_lock"].locked()
     # Stop the suite after a failed synchronization invariant.
     async def failing(*args):
         raise diagnostic.DiagnosticFailure("intentional_test_failure")
     with patch.object(diagnostic, "async_test_lock_exception", failing):
         result = await diagnostic.async_run_diagnostics(hass, fake_trace, "all", 1, 2)
-    assert result["result"] == "FAIL" and result["failed"] == 1 and result["passed"] == 3 and result["skipped"] == 11
+    assert result["result"] == "FAIL" and result["failed"] == 1 and result["passed"] == 3 and result["skipped"] == 19
     assert result["tests"]["lock_exception"]["reason"] == "intentional_test_failure"
     async with helpers.async_history_operation(hass, None, "source=busy"):
         skipped = await diagnostic.async_run_diagnostics(hass, fake_trace, "all", 1, 2)
-        assert skipped["result"] == "SKIP" and skipped["skipped"] == 15
+        assert skipped["result"] == "SKIP" and skipped["skipped"] == 23
     print("PASS  Runtime diagnostic suite, fail-stop and busy-lock skip")
 
 

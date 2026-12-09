@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.4 (feature-branch milestone build, not released)  
+**Current source:** 0.9.4.1 (Orphanic diagnostics service build, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-09
 
@@ -56,6 +56,10 @@ Owner-agreed scope split, 2026-12-08. First development build: **0.9.4-dev.1**. 
 - Include actual Ledger measurement name in initialization/verification trace messages. Verify fresh setup, schema rejection/reset safety, repeated Rename, deletion/Keep/Restore, reload/crash recovery, duplicate prevention, unchanged Unknown history, blocked partial operations and disabled Merge. Verify exact content and collision safety in a disposable bucket before enabling writes. Identify and back up incompatible stores before installation; no legacy conversion or automatic destructive reset.
 
 **Source review (2026-12-09):** [0.9.4-dev.3 review and simplification proposals](docs/REVIEW_0.9.4-dev.3_2026-12-09.md). The review records source-level defects, parameter-contract limitations and duplication, with proposed regression coverage. Owner approved the dev.4 refactoring build on 2026-12-09. It consolidates Worker dispatch and Repair review, stages and verifies Journal saves, unifies active statuses, distinguishes deterministic Ledger recovery blockers from transient failures, allows fresh review of provably unstarted stale deletion approvals, restores failed Keep Repairs, strengthens reset evidence pairing and batches segment revision lookups. Schemas and legacy conflict policy are unchanged. CI and HA acceptance remain pending at source commit. Full interrupted-operation recovery across a changed lifecycle, exact per-operation content verification, and the agreed 0.9.5 ownership/target resolution remain open.
+
+### 0.9.4.1 — Orphanic diagnostics
+
+Owner-approved service build: extend the existing diagnostic Action with eight isolated Orphanic scenarios, exercising the real manager against synthetic Registry, State Machine, Repairs, backend and JSON Store interfaces. No change to production migration, ownership, scheduling or persistence schemas. Exact-source CI and HA runtime verification pending. Journal and Ledger diagnostics remain future work; Worker decision tests await the revised ownership design.
 
 ### 0.9.5 — Ownership & Conflict Resolution (deferred, agreed design)
 

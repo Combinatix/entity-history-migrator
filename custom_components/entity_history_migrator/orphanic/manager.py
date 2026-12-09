@@ -49,13 +49,16 @@ class OrphanicManager:
         *,
         trace: TraceLog | None = None,
         scan_gate: Callable[[], str | None] | None = None,
+        store: Store[dict[str, Any]] | None = None,
     ) -> None:
         self.hass = hass
         self.entry = entry
         self._backend = backend
         self._trace = trace
         self._scan_gate = scan_gate
-        self._store: Store[dict[str, Any]] = Store(hass, _STORE_VERSION, _STORE_KEY)
+        self._store: Store[dict[str, Any]] = (
+            store if store is not None else Store(hass, _STORE_VERSION, _STORE_KEY)
+        )
         self._records: dict[str, dict[str, Any]] = {}
         self._ignored: set[str] = set()
         self._last_scan: str | None = None

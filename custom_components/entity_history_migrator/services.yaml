@@ -41,6 +41,22 @@ run_test:
               value: monitoring_gaps
             - label: Monitoring persistence
               value: monitoring_persistence
+            - label: Orphanic Detection
+              value: orphanic_detection
+            - label: Orphanic Ignore List
+              value: orphanic_ignore
+            - label: Orphanic Ignore List persistence
+              value: orphanic_persistence
+            - label: Orphanic Clear cache
+              value: orphanic_clear
+            - label: Orphanic Concurrent scan
+              value: orphanic_concurrent_scan
+            - label: Orphanic Scan invalidation
+              value: orphanic_scan_invalidation
+            - label: Orphanic Scan failure
+              value: orphanic_scan_failure
+            - label: Orphanic Migrator blocking
+              value: orphanic_blocking
     hold_seconds:
       name: Hold seconds
       description: Contention test only. Time the first task deliberately holds the shared history lock.

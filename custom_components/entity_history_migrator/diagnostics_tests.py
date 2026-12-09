@@ -1,10 +1,13 @@
-"""Explicit, non-destructive runtime diagnostics for synchronization and lifecycle tracking."""
+"""Explicit, non-destructive runtime diagnostics for synchronization, lifecycle and Orphanic."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
+from copy import deepcopy
+from types import SimpleNamespace
 from threading import Event as ThreadEvent
 from time import monotonic
 from uuid import uuid4
@@ -29,6 +32,8 @@ TEST_NAMES = (
     "timeline_lifecycle", "timeline_identity_reuse", "timeline_baseline",
     "timeline_intervals", "timeline_persistence",
     "monitoring_lifecycle", "monitoring_recovery", "monitoring_gaps", "monitoring_persistence",
+    "orphanic_detection", "orphanic_ignore", "orphanic_persistence", "orphanic_clear",
+    "orphanic_concurrent_scan", "orphanic_scan_invalidation", "orphanic_scan_failure", "orphanic_blocking",
 )
 
 
@@ -630,6 +635,316 @@ async def async_test_monitoring_persistence(hass, trace, label: str) -> dict:
     return {"timeline_heartbeat_writes": 0, "storage_failures": 2, "isolated": True}
 
 
+
+class _DiagnosticOrphanicHass:
+    """Hashable, isolated HA facade; never references the live instance."""
+
+    def __init__(self, fixture):
+        from homeassistant.helpers import entity_registry as er, issue_registry as ir
+
+        self.data = {
+            er.DATA_REGISTRY: SimpleNamespace(entities=fixture.registered),
+            ir.DATA_REGISTRY: SimpleNamespace(
+                async_get_or_create=fixture.create_issue,
+                async_delete=fixture.delete_issue,
+            ),
+        }
+        self.states = SimpleNamespace(async_entity_ids=lambda: list(fixture.live))
+        self.async_add_executor_job = fixture.execute
+
+
+class _DiagnosticOrphanicFixture:
+    """Real manager, read-only synthetic inventory and per-fixture HA registries."""
+
+    A = "counter.ehm_diagnostic_a"
+    B = "counter.ehm_diagnostic_b"
+    REGISTERED = "counter.ehm_diagnostic_registered"
+    LIVE = "sensor.ehm_diagnostic_live"
+
+    def __init__(self):
+        self.inventory = {
+            self.A: {"entity_id": self.A, "record_count": 7},
+            self.B: {"entity_id": self.B, "record_count": 13},
+            self.REGISTERED: {"entity_id": self.REGISTERED, "record_count": 3},
+            self.LIVE: {"entity_id": self.LIVE, "record_count": 5},
+        }
+        self.registered = {self.REGISTERED}
+        self.live = {self.LIVE}
+        self.store = _DiagnosticTimelineStore()
+        self.issues = {}
+        self.tasks = []
+        self.query_started = asyncio.Event()
+        self.query_release = asyncio.Event()
+        self.query_release.set()
+        self.queries = 0
+        self.fail_query = False
+        self.gate = None
+        self.hass = _DiagnosticOrphanicHass(self)
+        self.manager = self.new_manager()
+
+    def create_issue(self, domain, issue_id, **kwargs):
+        self.issues[(domain, issue_id)] = kwargs
+
+    def delete_issue(self, domain, issue_id, **kwargs):
+        self.issues.pop((domain, issue_id), None)
+
+    def background_task(self, hass, coro, name):
+        task = asyncio.create_task(coro, name=name)
+        self.tasks.append(task)
+        return task
+
+    def list_physical_history(self):
+        self.queries += 1
+        if self.fail_query:
+            raise OSError("synthetic_orphanic_query_failure")
+        return deepcopy(self.inventory)
+
+    async def execute(self, fn, *args):
+        # Hold delivery of a captured response without a real executor or DB.
+        response = fn(*args)
+        self.query_started.set()
+        await self.query_release.wait()
+        return response
+
+    def new_manager(self, storage_identity="ehm-diagnostic-only"):
+        from .orphanic.manager import OrphanicManager
+
+        backend = SimpleNamespace(
+            storage_identity=storage_identity,
+            list_physical_history=self.list_physical_history,
+        )
+        entry = SimpleNamespace(
+            entry_id="ehm-diagnostic-only",
+            async_create_background_task=self.background_task,
+        )
+        return OrphanicManager(
+            self.hass, entry, backend, store=self.store,
+            scan_gate=lambda: self.gate,
+        )
+
+    def hold_query(self):
+        self.query_started.clear()
+        self.query_release.clear()
+
+    async def finish(self):
+        _require(bool(self.tasks), "scan_task_missing")
+        await asyncio.shield(self.tasks[-1])
+
+    async def scan(self):
+        _require(self.manager.request_scan(), "scan_not_admitted")
+        await self.finish()
+
+    def check_issue(self, count):
+        issue = self.issues.get((DOMAIN, "orphanic_detection"))
+        if count:
+            _require(len(self.issues) == 1 and issue is not None, "aggregate_issue_missing")
+            _require(issue["translation_placeholders"]["count"] == str(count), "issue_count")
+        else:
+            _require(not self.issues, "stale_issue")
+
+    def check_records(self, expected):
+        _require(self.manager.record_counts == expected, "inventory_record_counts")
+
+    async def close(self):
+        self.query_release.set()
+        for task in self.tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+
+
+@asynccontextmanager
+async def _orphanic_fixture():
+    fixture = _DiagnosticOrphanicFixture()
+    try:
+        yield fixture
+    finally:
+        await fixture.close()
+
+
+async def async_test_orphanic_detection(hass, trace, label: str) -> dict:
+    async with _orphanic_fixture() as f:
+        await f.manager.async_load()
+        _require(f.manager.scan_status == "not_scanned", "initial_status")
+        await f.scan()
+        f.check_records({f.A: 7, f.B: 13})
+        f.check_issue(2)
+        _require(f.manager.scan_status == "complete" and f.manager.last_scan is not None,
+                 "completed_scan_status")
+        # Registry-only and state-only entities both protect their history.
+        f.hold_query()
+        _require(f.manager.request_scan(), "second_scan_not_admitted")
+        await f.query_started.wait()
+        f.registered.add(f.A)
+        f.query_release.set()
+        await f.finish()
+        f.check_records({f.B: 13})
+        f.check_issue(1)
+        _require(f.store.saves == 0, "inventory_persisted")
+    return {"isolated": True, "registered_and_live_excluded": True, "current_registry_used": True}
+
+
+async def async_test_orphanic_ignore(hass, trace, label: str) -> dict:
+    async with _orphanic_fixture() as f:
+        await f.scan()
+        _require(not await f.manager.async_ignore([f.A, f.REGISTERED]), "invalid_batch_accepted")
+        _require(f.manager.ignored_count == 0 and f.store.saves == 0, "invalid_batch_modified")
+        _require(await f.manager.async_ignore([f.A]), "ignore_failed")
+        _require(f.manager.ignored_ids == [f.A] and f.manager.active_count == 1, "ignore_visibility")
+        f.check_issue(1)
+        f.check_records({f.A: 7, f.B: 13})
+        _require(not await f.manager.async_ignore([f.A]), "duplicate_ignore_accepted")
+        _require(not await f.manager.async_unignore([f.A, f.B]), "invalid_unignore_accepted")
+        f.store.fail = True
+        for action, ids in ((f.manager.async_ignore, [f.B]), (f.manager.async_unignore, [f.A])):
+            try:
+                await action(ids)
+            except OSError:
+                pass
+            else:
+                raise DiagnosticFailure("ignore_save_failure_not_propagated")
+            _require(f.manager.ignored_ids == [f.A], "failed_save_changed_ignore_list")
+            f.check_issue(1)
+        f.store.fail = False
+        _require(await f.manager.async_unignore([f.A]), "unignore_failed")
+        await f.finish()
+        _require(f.manager.ignored_count == 0 and f.manager.active_count == 2, "unignore_visibility")
+        f.check_issue(2)
+        _require(f.queries == 2 and f.store.saves == 2, "unexpected_scan_or_save")
+    return {"isolated": True, "save_failures_rolled_back": 2, "unignore_rescanned": True}
+
+
+async def async_test_orphanic_persistence(hass, trace, label: str) -> dict:
+    async with _orphanic_fixture() as f:
+        await f.scan()
+        _require(await f.manager.async_ignore([f.A]), "ignore_failed")
+        _require(await f.store.async_load() == {
+            "storage_identity": "ehm-diagnostic-only", "ignored": [f.A],
+        }, "unexpected_persistent_payload")
+        f.manager = f.new_manager()
+        await f.manager.async_load()
+        _require(f.manager.ignored_ids == [f.A], "ignore_not_restored")
+        _require(f.manager.scan_status == "not_scanned" and f.manager.last_scan is None,
+                 "cache_survived_reload")
+        f.check_records({})
+        f.check_issue(0)
+        await f.scan()
+        _require(f.manager.active_count == 1, "restored_ignore_not_applied")
+        f.manager = f.new_manager("different-diagnostic-storage")
+        await f.manager.async_load()
+        _require(f.manager.ignored_count == 0, "foreign_storage_ignore_adopted")
+        _require(f.store.saves == 1, "load_overwrote_store")
+    return {"isolated": True, "json_roundtrip": True, "storage_identity_checked": True}
+
+
+async def async_test_orphanic_clear(hass, trace, label: str) -> dict:
+    async with _orphanic_fixture() as f:
+        await f.scan()
+        _require(await f.manager.async_ignore([f.A]), "ignore_failed")
+        _require(not await f.manager.async_clear_records([f.A, f.B]), "invalid_clear_accepted")
+        f.check_records({f.A: 7, f.B: 13})
+        _require(await f.manager.async_clear_records([f.B]), "selective_clear_failed")
+        f.check_records({f.A: 7})
+        f.check_issue(0)
+        await f.scan()
+        f.check_records({f.A: 7, f.B: 13})
+        f.check_issue(1)
+        await f.manager.async_clear_scan()
+        f.check_records({})
+        f.check_issue(0)
+        _require(f.manager.scan_status == "not_scanned" and f.manager.last_scan is None,
+                 "clear_status")
+        _require(f.manager.ignored_ids == [f.A] and f.store.saves == 1, "clear_changed_ignore")
+        await f.scan()
+        f.check_records({f.A: 7, f.B: 13})
+        f.check_issue(1)
+    return {"isolated": True, "selective_and_full_clear": True, "ignore_preserved": True}
+
+
+async def async_test_orphanic_concurrent_scan(hass, trace, label: str) -> dict:
+    async with _orphanic_fixture() as f:
+        f.hold_query()
+        _require(f.manager.request_scan(), "first_scan_rejected")
+        await f.query_started.wait()
+        _require(f.manager.scan_status == "scanning", "active_scan_status")
+        _require(not any(f.manager.request_scan() for _ in range(5)), "concurrent_scan_admitted")
+        _require(f.queries == 1, "duplicate_query")
+        f.query_release.set()
+        await f.finish()
+        f.check_records({f.A: 7, f.B: 13})
+        await f.scan()
+        _require(f.queries == 2 and f.manager.scan_status == "complete", "rescan_failed")
+    return {"isolated": True, "duplicate_requests_rejected": 5, "queries": 2}
+
+
+async def async_test_orphanic_scan_invalidation(hass, trace, label: str) -> dict:
+    async with _orphanic_fixture() as f:
+        await f.scan()
+        _require(await f.manager.async_ignore([f.A]), "ignore_failed")
+        for source in ("manual", "Migrator"):
+            f.hold_query()
+            _require(f.manager.request_scan(), "scan_not_admitted")
+            await f.query_started.wait()
+            await f.manager.async_clear_scan(source=source)
+            f.check_records({})
+            f.check_issue(0)
+            f.query_release.set()
+            await f.finish()
+            f.check_records({})
+            f.check_issue(0)
+            _require(f.manager.scan_status == "not_scanned", "discarded_scan_published")
+            _require(f.manager.ignored_ids == [f.A], "discard_changed_ignore")
+            await f.scan()
+            f.check_issue(1)
+        _require(f.store.saves == 1, "discard_persisted_cache")
+    return {"isolated": True, "stale_scans_discarded": 2, "ignore_preserved": True}
+
+
+async def async_test_orphanic_scan_failure(hass, trace, label: str) -> dict:
+    async with _orphanic_fixture() as f:
+        await f.scan()
+        previous = f.manager.last_scan
+        f.inventory[f.B]["record_count"] = 99
+        f.fail_query = True
+        await f.scan()
+        _require(f.manager.scan_status == "error", "query_failure_not_reported")
+        _require(f.manager.last_scan == previous, "failed_scan_replaced_timestamp")
+        f.check_records({f.A: 7, f.B: 13})
+        f.check_issue(2)
+        f.fail_query = False
+        await f.scan()
+        f.check_records({f.A: 7, f.B: 99})
+        _require(f.manager.scan_status == "complete", "scan_error_not_cleared")
+        _require(f.store.saves == 0, "failed_scan_persisted")
+    return {"isolated": True, "previous_results_preserved": True, "recovery_scan": True}
+
+
+async def async_test_orphanic_blocking(hass, trace, label: str) -> dict:
+    async with _orphanic_fixture() as f:
+        f.gate = "synthetic_migrator_blocker"
+        _require(not f.manager.request_scan(), "blocked_scan_admitted")
+        _require(f.queries == 0 and f.manager.scan_status == "blocked", "blocked_scan_status")
+        f.gate = None
+        await f.scan()
+        previous = f.manager.last_scan
+        f.inventory[f.B]["record_count"] = 99
+        f.hold_query()
+        _require(f.manager.request_scan(), "scan_not_admitted")
+        await f.query_started.wait()
+        f.gate = "synthetic_migrator_blocker"
+        f.query_release.set()
+        await f.finish()
+        _require(f.manager.scan_status == "blocked", "midscan_block_not_reported")
+        _require(f.manager.last_scan == previous, "blocked_scan_replaced_timestamp")
+        f.check_records({f.A: 7, f.B: 13})
+        f.check_issue(2)
+        f.gate = None
+        await f.scan()
+        f.check_records({f.A: 7, f.B: 99})
+        _require(f.manager.scan_status == "complete", "scan_not_unblocked")
+    return {"isolated": True, "admission_and_publication_blocked": True, "recovery_scan": True}
+
+
 async def async_run_diagnostics(hass, trace, test: str, hold_seconds: int, concurrent_tasks: int) -> ServiceResponse:
     """Execute predefined tests sequentially; retain single contention response."""
     routines = {
@@ -647,6 +962,14 @@ async def async_run_diagnostics(hass, trace, test: str, hold_seconds: int, concu
         "monitoring_recovery": async_test_monitoring_recovery,
         "monitoring_gaps": async_test_monitoring_gaps,
         "monitoring_persistence": async_test_monitoring_persistence,
+        "orphanic_detection": async_test_orphanic_detection,
+        "orphanic_ignore": async_test_orphanic_ignore,
+        "orphanic_persistence": async_test_orphanic_persistence,
+        "orphanic_clear": async_test_orphanic_clear,
+        "orphanic_concurrent_scan": async_test_orphanic_concurrent_scan,
+        "orphanic_scan_invalidation": async_test_orphanic_scan_invalidation,
+        "orphanic_scan_failure": async_test_orphanic_scan_failure,
+        "orphanic_blocking": async_test_orphanic_blocking,
     }
     run_id = uuid4().hex[:12]
     started = monotonic()

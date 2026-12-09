@@ -2,7 +2,7 @@
 
 A [Home Assistant](https://www.home-assistant.io/) integration that automatically renames historical data in InfluxDB when an Entity ID changes, keeping its history under the new ID.
 
-**Current source version: 0.9.4 (feature-branch milestone build, not a public release).**
+**Current source version: 0.9.4.1 (Orphanic diagnostics service build, not a public release).**
 
 ## Features
 
@@ -41,7 +41,7 @@ Manual installation is supported. The repository has not been submitted to or in
 
 For an upgrade involving a changed module layout, remove the previous integration directory before copying the replacement. Do not remove Home Assistant `.storage` files. The development-only 0.9.3 cutover requires the explicitly approved manual reset of EHM Timeline, Journal and Monitoring, with the old active Ledger ignored, as described in the [Developer Guide](docs/DEVELOPER_GUIDE.md#093--instance-ledger-cutover). Preserve entity history, archived Ledger measurements, HA instance ID and Orphanic Ignore List. This is not a general upgrade procedure.
 
-**0.9.4 requires Journal schema 4 and Ledger schema 2.** No metadata reset is needed when upgrading from valid dev.2–dev.4 metadata. Timeline, Monitoring and Orphanic retain schema 1. Incompatible older metadata blocks setup and exposes a native EHM Reset Repair where a safe reset can be established. Review the exact scope, make an independent database backup, then explicitly confirm backup/reset. The affected metadata is backed up under `/config/ehm_metadata_backups/`; the active instance Ledger only may be removed, never entity history or other Ledgers. The coordinated ownership reset preserves the Orphanic Ignore List. Future schemas, unresolved operations and missing/corrupt ownership evidence require manual recovery. Development acceptance in an isolated environment is still required; no production upgrade is implied.
+**0.9.4 and 0.9.4.1 require Journal schema 4 and Ledger schema 2.** No metadata reset is needed when upgrading from valid dev.2–dev.4 metadata. Timeline, Monitoring and Orphanic retain schema 1. Incompatible older metadata blocks setup and exposes a native EHM Reset Repair where a safe reset can be established. Review the exact scope, make an independent database backup, then explicitly confirm backup/reset. The affected metadata is backed up under `/config/ehm_metadata_backups/`; the active instance Ledger only may be removed, never entity history or other Ledgers. The coordinated ownership reset preserves the Orphanic Ignore List. Future schemas, unresolved operations and missing/corrupt ownership evidence require manual recovery. Development acceptance in an isolated environment is still required; no production upgrade is implied.
 
 ## Configuration
 

@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.4.1 — 2026-12-09 — Orphanic diagnostic tests
+
+- Add eight isolated Orphanic diagnostics to the existing administrator Action; all now runs 23 tests. Cover current-entity exclusion, Ignore List changes and simulated save exceptions, JSON round-trip and storage identity, selective/full Clear, duplicate scans, in-flight invalidation, failed query preservation, and admission/publication blocking.
+- Use the real manager and native HA registry helpers with a fixture-local HA facade, synthetic inventory and isolated Store; no production Registry, Repairs, InfluxDB or metadata access. Use event barriers rather than timed races; drain fixture tasks on exit.
+- Accept an optional Store in OrphanicManager for isolated testing; default production Store behavior remains unchanged. The intentionally failed synthetic query may emit an expected error log.
+- Run the same suite in pinned-native CI and check the Action selector and four-component version ordering. No schema, Worker, ownership, monitoring or UI polling changes. CI and live installation pending.
+
 ## 0.9.4 — 2026-12-09 — Segment-based Ledger milestone
 
 - Consolidate the four development builds into the owner-approved 0.9.4 milestone package on the feature branch. Retain the segment-based Ledger, explicit metadata Reset Repair, conflict Repair hotfix and recovery-safety refactoring.

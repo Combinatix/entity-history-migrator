@@ -1,8 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-09 (0.9.4 milestone build)  
+**Last updated:** 2026-12-09 (0.9.4.1 diagnostics service build)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.4` (exact build CI and installation confirmation pending at source commit)  
+**Feature-branch candidate:** `0.9.4.1` (CI and runtime confirmation pending)
+**Previous milestone:** `0.9.4` (CI, runtime upgrade and 15/15 diagnostic Action passed)    
 **Previous candidate:** `0.9.4-dev.4` (selected runtime regressions passed; limitations below)  
 **Previous candidate:** `0.9.4-dev.3` (CI passed; Repair opens; tracked foreign target Archive blocked by Ledger protection)  
 **Previous candidate:** `0.9.4-dev.2` (selected runtime regressions passed; conflict Repair initialization failed)  
@@ -531,6 +532,16 @@ Installed source `1e62c94baa26a645ecb1399dd4b75f717deb0c89`; [CI 48321089044](ht
 | EH-088 | Registry Rename invalidates Orphanic cache | 0.9.4-dev.4 | **PASS** | EH-082 trace includes CLEAR SCAN source=Migrator count=129 before the Registry lifecycle change. |
 | EH-089 | Untracked overlapping target Archive/Delete and interrupted-write recovery | 0.9.4-dev.4 | **NOT TESTED** | No safe runtime fixture exercised these paths. Do not equate unrelated non-overlapping history preservation with conflict resolution. |
 | ST-023 | Timing and trace wording follow-up | 0.9.4-dev.4 | **PASS (CI)** | Source `87c3ef8bccb2035942d857a37fceedf5fada71ae`, [CI 48404014118](https://github.com/Combinatix/entity-history-migrator/actions/runs/48404014118) successful. 1-second inter-job delay and cleared_records wording not installed during above runtime tests. |
-| ST-024 | Exact milestone package | 0.9.4 | **NOT TESTED** | Exact new source CI/package and subsequent HA installation verification required. |
+| ST-024 | Exact milestone package | 0.9.4 | **PASS** | Source `a03728795b3692cf21d34cccbe2aa3edefcfe73d`, [CI 48406397941](https://github.com/Combinatix/entity-history-migrator/actions/runs/48406397941), all three jobs successful. |
 
 The milestone does not claim general production safety. Count-based runtime checks are not exact-content comparisons. Merge remains disabled; full target resolution, actionable failed-migration recovery, interrupted-write recovery across lifecycle changes and archive Ignore List registration remain open.
+
+
+### 0.9.4 — Final package runtime acceptance
+
+- EH-090: upgrade PASS, 2026-12-09 21:18 UTC, existing Ledger verified, no reset, setup 0.703 s; Worker poll 5 s and inter-job delay 1 s confirmed. Conservative monitoring gap about 63.5 s; clean HA shutdown remains open.
+- ST-025: runtime diagnostic Action PASS, 15/15, 10.013 s, 5 contention tasks, 200 stress operations, peak active 1, no failures or skips. Timeline and Monitoring use isolated stores, not real disk verification.
+
+### 0.9.4.1 — Orphanic diagnostic service build
+
+ST-026: NOT TESTED at source commit. Native CI and HA Action should pass all 23 routines, including eight isolated Orphanic tests. Check numeric version ordering and selector parity in CI. The synthetic failure test intentionally exercises the error path. This tests manager contracts, not actual HA Repair rendering, physical storage faults, real database behavior or registry-listener integration. Installation and runtime results remain pending.

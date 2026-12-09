@@ -1,6 +1,6 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.4 · **Updated:** 2026-12-09
+**Source candidate:** 0.9.4.1 · **Updated:** 2026-12-09
 
 Technical reference for the current source, component boundaries and history operations. The final design section preserves both the segment-model specification and the deferred ownership policy. CI and runtime acceptance are recorded separately. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
 
@@ -350,9 +350,11 @@ LOCK WAIT/CANCELLED and abnormal releases remain visible; routine successful pro
 
 `diagnostics_tests.py`, `services.yaml`: administrator-only Action `entity_history_migrator.run_test`, registered while Trace logging is enabled.
 
-In Developer Tools → Actions, run `test: all` (15 tests) or one of `lock_contention`, `lock_cancellation`, `lock_holder_cancellation`, `lock_exception`, `lock_stress`, `executor_cancellation`, `timeline_lifecycle`, `timeline_identity_reuse`, `timeline_baseline`, `timeline_intervals`, `timeline_persistence`, `monitoring_lifecycle`, `monitoring_recovery`, `monitoring_gaps`, `monitoring_persistence`. The nine Timeline/Monitoring routines use production logic with isolated in-memory JSON stores, including simulated save failure; they do not prove live HA Registry capture or physical disk persistence. Contention parameters: `hold_seconds` 1–10, `concurrent_tasks` 2–5 (including holder); optional example 10 and 2. Stress executes 200 operations.
+In Developer Tools → Actions, run `test: all` (23 tests in 0.9.4.1) or one of `lock_contention`, `lock_cancellation`, `lock_holder_cancellation`, `lock_exception`, `lock_stress`, `executor_cancellation`, `timeline_lifecycle`, `timeline_identity_reuse`, `timeline_baseline`, `timeline_intervals`, `timeline_persistence`, `monitoring_lifecycle`, `monitoring_recovery`, `monitoring_gaps`, `monitoring_persistence`. The nine Timeline/Monitoring routines use production logic with isolated in-memory JSON stores, including simulated save failure; they do not prove live HA Registry capture or physical disk persistence. Contention parameters: `hold_seconds` 1–10, `concurrent_tasks` 2–5 (including holder); optional example 10 and 2. Stress executes 200 operations.
 
 Uses the actual shared lock and synthetic executor work; no history or persistent metadata writes. Runs sequentially, returns PASS/FAIL/SKIP/ERROR and durations. Reject concurrent runs or a lock busy at admission; skip tests if the lock is busy later, or after FAIL/ERROR. Unload cancels and drains the run; disabling Trace logging removes the Action.
+
+The eight Orphanic routines are `orphanic_detection`, `orphanic_ignore`, `orphanic_persistence`, `orphanic_clear`, `orphanic_concurrent_scan`, `orphanic_scan_invalidation`, `orphanic_scan_failure`, `orphanic_blocking`. Each creates a new isolated manager, synthetic inventory and JSON Store, with fixture-local HA Registry and Repairs interfaces. The native registry helper calls remain real; no global patching or live metadata access. Event barriers control query delivery. The optional Store argument defaults to the existing production Store. A simulated query failure intentionally emits an error log; the test verifies the last successful results survive. All fixture tasks are drained on exit. These checks do not prove physical disk durability, actual database availability or native Repair UI behavior.
 
 Run while Migrator is idle. Use native Reload config entry to measure callbacks. See [TESTS](../TESTS.md) for results; synthetic synchronization tests do not establish database-write safety.
 
