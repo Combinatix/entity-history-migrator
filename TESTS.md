@@ -1,8 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-09 (0.9.4-dev.2 candidate)  
+**Last updated:** 2026-12-09 (0.9.4-dev.3 candidate)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.4-dev.2` (CI and runtime results to be recorded separately)  
+**Feature-branch candidate:** `0.9.4-dev.3` (CI and runtime confirmation pending at source commit)
+**Previous candidate:** `0.9.4-dev.2` (selected runtime regressions passed; conflict Repair initialization failed)  
 **Previous build:** `0.9.3` (selected runtime regressions PASS; corrected CI PASS; complete database safety pending)  
 **Previous clean-start build:** `0.9.2` (selected runtime regressions PASS)  
 **Previous transition build:** `0.9.2-dev.1` (Ledger archive Action completed)  
@@ -442,3 +443,30 @@ A successful fixture test does not prove all real-world points or all external-w
 - 0.9.4-dev.1 CI [48184333395](https://github.com/Combinatix/entity-history-migrator/actions/runs/48184333395): all three jobs passed, including disposable InfluxDB exact COPY/DELETE and Ledger persistence. Runtime owner report 2026-12-09 10:22 local: startup rejected legacy Journal at `async_load()` with `ValueError: Invalid or legacy EHM Journal; clean-start metadata required`. No Reset Repair existed in dev.1. This verifies rejection only; no physical history comparison was supplied.
 - 0.9.4-dev.2 automated acceptance: isolated version/scope, missing/future/pending/stale guards, backup failure, failed-setup flow, verified local backup/reset; disposable InfluxDB legacy marker, annotated CSV, incomplete operation guard, exact Ledger deletion preserving other records/instance, clean recreation. CI result pending at source commit.
 - Runtime NOT TESTED: install over the retained old metadata, confirm startup blocks and Repair is visible, open/cancel without changes, review reset scope/versions and backup directory, confirm only after independent DB backup, check backup files, verify unaffected Orphanic Ignore List and history, verify clean initialization/reload and restart. Test future/incomplete cases separately in an isolated environment.
+
+
+### 0.9.4-dev.2 — Runtime evidence (2026-12-09)
+
+Owner-reported test-counter activity in the private HA/InfluxDB environment. Raw traces and production identifiers are intentionally excluded. Times are UTC. No general production-history acceptance is implied.
+
+| ID | Scenario | Version | Status | Result / evidence |
+|---|---|---|---|---|
+| ST-020 | Exact source CI and packaging | 0.9.4-dev.2 | **PASS** | [CI 48273151952](https://github.com/Combinatix/entity-history-migrator/actions/runs/48273151952), source `1abf03ca5fcd38b1f3440988b1986eb3c9eba092`: all three jobs successful, including native HA, isolated metadata reset and disposable InfluxDB regression. |
+| EH-063 | Incompatible metadata Reset Repair | 0.9.4-dev.2 | **PASS (selected)** | Owner confirmed scope preview and backup/reset after independent backup; setup at 10:16:56 initialized Ledger, 711 Baselines, Monitoring and Worker. Full independent before/after comparison and cancel/future-schema runtime cases not verified. |
+| EH-064 | Runtime diagnostics and restart | 0.9.4-dev.2 | **PASS** | 15/15 diagnostics passed; restart 10:26:18 verified existing Ledger and recovered monitoring stop. No new baseline reported. |
+| EH-065 | Rename, repeated Rename, Rename back | 0.9.4-dev.2 | **PASS** | 10:30–11:19: first move 30 field records; second 85; return to original alias 115 across three segments, revisions 4/3/2. Count-verification and completion markers; owner confirmed history in Grafana. |
+| EH-066 | Registry Delete with Delete history | 0.9.4-dev.2 | **PASS (trace)** | 10:33:49: six tracked field records, deletion intent, terminal segment revision 2 with zero records, completion marker. Unknown data retention not independently compared. |
+| EH-067 | Keep, Restore and multiple rapid Renames | 0.9.4-dev.2 | **PASS** | 11:22–11:32: Keep completed with 170 field records, same registry identity restored without new Repair. Three rapid renames collapsed to final analysis; seven segments moved, 270 field records, final revisions 5/4/3/2/2/2/2. Deletion gap excluded. Owner confirmed history in Grafana. |
+| EH-068 | Monitoring Gap followed by Rename | 0.9.4-dev.2 | **PASS (selected)** | 11:35–11:38: 24.664 s gap deferred, two new Known segments (10 and 25 field records), nine segments moved with 305 field records, WRITE DONE. Orphanic found former alias. Exact remaining gap contents not independently compared. |
+| EH-069 | Orphanic scan, Ignore/Remove Ignore and Clear Scan | 0.9.4-dev.2 | **PASS** | 11:43–11:52: 538 physical IDs, 126 orphans, ignored 119→120→117→116 including bulk removal. Clear Scan during scan discarded result. |
+| EH-070 | Conflict detection and Repair initialization | 0.9.4-dev.2 | **FAIL (UI)** | 11:58–11:59: Keep on one test counter, rename another to its former alias; overlapping window with five source and five target field records correctly reports conflict, merge_allowed=False. Opening Repair fails HTTP 500; traceback in `_physical_quantity_label` at `unit_classes = unit_classes(unit)` (UnboundLocalError). No WRITE START in supplied trace. Archive/Delete decisions and disabled Merge menu not runtime verified. |
+
+### 0.9.4-dev.3 — Conflict Repair hotfix acceptance
+
+| ID | Scenario | Version | Status | Result / evidence |
+|---|---|---|---|---|
+| ST-021 | Native-dependency unit label and conflict menu regression | 0.9.4-dev.3 | **NOT TESTED** | Added to `scripts/test_refactoring.py`; exact source CI pending. Covers empty, state/fallback, count, temperature and mixed units, and real conflict initialization with isolated HA interfaces. |
+| EH-071 | Upgrade without schema reset and reopen existing conflict Repair | 0.9.4-dev.3 | **NOT TESTED** | Install over dev.2, preserve metadata, verify existing conflict opens without HTTP 500; Delete/Rename historical data/Ignore visible, Merge unavailable. |
+| EH-072 | Conflict Archive and Delete runtime verification | 0.9.4-dev.3 | **NOT TESTED** | Review exact scopes, verify destination and source data, protected data and Ledger revisions; complete on separate suitable conflicts. |
+
+Runtime recovery from an interrupted write and full per-operation content equality remain unverified. No new ownership policy is activated.

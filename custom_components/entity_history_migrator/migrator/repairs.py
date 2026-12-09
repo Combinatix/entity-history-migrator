@@ -193,9 +193,9 @@ def _physical_quantity_label(entry: JournalEntry) -> str:
         if unit.strip().lower() in {"count", "counts"}:
             classes.add("count")
             continue
-        unit_classes = unit_classes(unit)
-        if unit_classes:
-            classes.update(unit_classes)
+        detected_classes = unit_classes(unit)
+        if detected_classes:
+            classes.update(detected_classes)
         else:
             unknown_units.add(unit)
 
@@ -214,7 +214,7 @@ def _units_compatible_label(entry: JournalEntry) -> str:
 
 def _merge_note(entry: JournalEntry) -> str:
     """Explain the temporary development restriction."""
-    return ("**Merge is temporarily unavailable in 0.9.4-dev.1.** "
+    return ("**Merge is temporarily unavailable in this development build.** "
             "Choose Delete, Rename historical data, or Ignore instead.")
 
 

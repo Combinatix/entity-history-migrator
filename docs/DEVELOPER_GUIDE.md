@@ -1,6 +1,6 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.4-dev.2 · **Updated:** 2026-12-09
+**Source candidate:** 0.9.4-dev.3 · **Updated:** 2026-12-09
 
 Technical reference for the current source, component boundaries and history operations. The final design section preserves both the segment-model specification and the deferred ownership policy. CI and runtime acceptance are recorded separately. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
 
@@ -408,7 +408,7 @@ Use explicit new-format schema validation, not silent fallback, after the delibe
 
 ### 0.9.5 — Ownership analysis and decision rules
 
-Agreed with the owner on 2026-12-08; planned, not implemented. These rules supersede the earlier 2026-12-06 conflict and Merge eligibility design. The complete agreed rules below are retained and deferred to 0.9.5, after the segment-based Ledger is validated. Do not activate them in 0.9.4-dev.1. The repository source candidate is 0.9.4-dev.2. The deferred rules are not activated.
+Agreed with the owner on 2026-12-08; planned, not implemented. These rules supersede the earlier 2026-12-06 conflict and Merge eligibility design. The complete agreed rules below are retained and deferred to 0.9.5, after the segment-based Ledger is validated. Do not activate them in 0.9.4-dev.1. The repository source candidate is 0.9.4-dev.3, a Conflict Repair UI hotfix with unchanged schemas and ownership rules. The deferred rules are not activated.
 
 #### Terminology and authority
 

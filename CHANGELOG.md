@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.4-dev.3 — 2026-12-09 — Conflict Repair hotfix
+
+- Fix local name shadowing of the shared `unit_classes()` function when building the physical quantity label in the history conflict Repair. This resolves the reported HTTP 500 on opening a conflict involving unitless counter history.
+- Replace the stale build-specific Merge-disabled note with version-independent wording. The existing Delete, Rename historical data and Ignore menu remains unchanged; Merge stays disabled.
+- Add native-dependency regression coverage for empty, fallback, count, known and mixed unit labels and conflict menu initialization.
+- No changes to storage schemas, ownership policy, Worker, backend or operation plans; no metadata reset required for an upgrade from dev.2.
+
 ## 0.9.4-dev.2 — 2026-12-09 — Metadata schema and Reset Repair
 
 - Use independently required integer schema versions: Timeline 1, Journal 4, Monitoring 1, Orphanic 1, Ledger 2. Use the existing HA Store envelope version and Ledger initialization field; reject newer versions and inspect local envelopes before Store loading.

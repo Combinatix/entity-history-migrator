@@ -64,6 +64,44 @@ def test_units():
     print(f"PASS  All {len(units)} native units; {len(ambiguous)} ambiguous units")
 
 
+async def test_conflict_repair():
+    """Regression: a conflict with state/fallback or physical units must open."""
+    from unittest.mock import patch
+
+    label = repairs._physical_quantity_label
+    assert label({}) == "Not identified"
+    assert label({"source_units": ["state"], "target_units": ["state"]}) == "Not identified"
+    assert label({"source_units": ["count"], "target_units": ["counts"]}) == "Count"
+    assert label({"source_units": ["°C"], "target_units": ["°F"]}) == "Temperature"
+    assert label({"source_units": ["°C"], "target_units": ["state"]}) == "Temperature, Not identified"
+    assert label({"source_units": ["unitless"], "target_units": ["no unit"]}) == "Not identified"
+
+    current = {
+        "old_entity_id": "counter.source", "new_entity_id": "counter.target",
+        "source_units": ["state"], "target_units": ["state"],
+        "current_unit_known": True, "current_unit": None,
+        "source_records": 5, "unknown_target_records": 5,
+        "source_measurements": 1, "unknown_target_measurements": 1,
+    }
+    backend = SimpleNamespace(storage_identity="test", history_time_bounds=lambda _: (None, None))
+    async def executor(fn, *args):
+        return fn(*args)
+    flow = repairs.HistoryConflictRepairFlow()
+    flow.hass = SimpleNamespace(async_add_executor_job=executor)
+    with patch.object(flow, "_loaded_data", return_value=(None, None, None, backend)), \
+         patch.object(flow, "_current_entry", return_value=current), \
+         patch.object(flow, "async_show_menu", side_effect=lambda **kw: kw):
+        menu = await flow.async_step_init()
+        assert menu["menu_options"] == ["delete", "custom", "ignore"]
+        placeholders = menu["description_placeholders"]
+        assert placeholders["physical_quantity"] == "Not identified"
+        assert placeholders["source_units"] == placeholders["target_units"] == "No unit"
+        assert placeholders["source_records"] == placeholders["unknown_target_records"] == "5"
+        assert "Merge is temporarily unavailable" in placeholders["merge_note"]
+        assert "0.9.4-dev.1" not in placeholders["merge_note"]
+    print("PASS  Conflict Repair unit labels and menu initialization (Merge disabled)")
+
+
 def test_timestamps():
     original = dt_util.DEFAULT_TIME_ZONE
     try:
@@ -341,6 +379,7 @@ def test_instance_ledger():
 if __name__ == "__main__":
     test_instance_ledger()
     test_units()
+    asyncio.run(test_conflict_repair())
     test_timestamps()
     test_entity_ids()
     test_config_entries()
