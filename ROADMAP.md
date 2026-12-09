@@ -53,6 +53,8 @@ Owner-agreed scope split, 2026-12-08. First development build: **0.9.4-dev.1**. 
 - Version every persistent EHM schema; block incompatible startup with an explicit Reset Repair, backup and dependency/recovery checks. No legacy conversions or unattended reset.
 - Include actual Ledger measurement name in initialization/verification trace messages. Verify fresh setup, schema rejection/reset safety, repeated Rename, deletion/Keep/Restore, reload/crash recovery, duplicate prevention, unchanged Unknown history, blocked partial operations and disabled Merge. Verify exact content and collision safety in a disposable bucket before enabling writes. Identify and back up incompatible stores before installation; no legacy conversion or automatic destructive reset.
 
+**Source review (2026-12-09):** [0.9.4-dev.3 review and simplification proposals](docs/REVIEW_0.9.4-dev.3_2026-12-09.md). The review records source-level defects, parameter-contract limitations and duplication, with proposed regression coverage. Scope and version of any cleanup build require separate owner approval; no new functional change is implied.
+
 ### 0.9.5 — Ownership & Conflict Resolution (deferred, agreed design)
 
 The following owner-agreed decision rules from 2026-12-08 are retained, not canceled. Activate them only after the segment-based Ledger has been validated and the next build is explicitly approved. See [Developer Guide](docs/DEVELOPER_GUIDE.md#095--ownership-analysis-and-decision-rules).
