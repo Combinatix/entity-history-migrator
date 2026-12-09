@@ -23,6 +23,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.instance_id import async_get as async_get_instance_id
 
 from .backends import create_backend
+from .helpers import async_run_write
 from .const import (
     DOMAIN, TIMELINE_STORAGE_KEY, TIMELINE_SCHEMA_VERSION,
     JOURNAL_STORAGE_KEY, JOURNAL_SCHEMA_VERSION,
@@ -199,9 +200,12 @@ def execute_reset(directory: Path, backup_root: Path, backend,
     if not plan.scope or current.fingerprint != plan.fingerprint:
         raise ValueError("Storage reset plan changed; review again")
     if "Ledger" in plan.scope:
-        if ledger_export is None or backend.export_ledger() != ledger_export:
+        if ledger_export is None or not backend.ledger_export_matches(ledger_export):
             raise ValueError("Ledger changed after review; reset is blocked")
     backup_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if backup_root.is_symlink():
+        raise ValueError("Backup root must not be a symbolic link")
+    _sync_directory(backup_root.parent)
     backup = backup_root / (datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex)
     backup.mkdir(mode=0o700)
     for name in plan.scope:
@@ -327,8 +331,8 @@ class StorageResetRepairFlow(RepairsFlow):
                 return self.async_abort(reason="storage_reset_not_stopped")
             try:
                 backend = await self._backend(entry)
-                backup = await self.hass.async_add_executor_job(
-                    execute_reset, _directory(self.hass),
+                backup = await async_run_write(
+                    self.hass, execute_reset, _directory(self.hass),
                     Path(self.hass.config.path(BACKUP_DIR)), backend, self._plan, self._export,
                 )
             except Exception:
@@ -340,6 +344,6 @@ class StorageResetRepairFlow(RepairsFlow):
         except Exception:
             _LOGGER.exception("Metadata reset finished, but reload failed; backup=%s", backup)
             return self.async_abort(reason="storage_reset_reload_failed")
-        if not loaded:
+        if not loaded or entry.state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="storage_reset_reload_failed")
         return self.async_create_entry(title="", data={})

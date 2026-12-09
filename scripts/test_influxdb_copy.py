@@ -24,7 +24,7 @@ from custom_components.entity_history_migrator.backends.influxdb_flux import (
 )
 
 from custom_components.entity_history_migrator.migrator.ledger import (
-    append_segment_state, latest_segment_states,
+    append_segment_state, latest_segment_states, append_operation_marker,
 )
 
 _RESERVED = {"result", "table", "_start", "_stop", "_time", "_measurement",
@@ -170,6 +170,46 @@ def main():
         require(len(backend.list_ledger_entries_by_logical("sensor.source")) == 2,
                 "Logical alias lookup failed")
         print("PASS actual Ledger initialization, revision persistence, idempotency and cross-owner lookup")
+        # Another instance's Ledger and all entity records must survive reset.
+        other = InfluxDBFluxBackend(settings, "b" * 32)
+        require(other.initialize_ledger(True), "Other Ledger fixture initialization failed")
+        old = InfluxDBFluxBackend(settings, "c" * 32)
+        client.write_api(write_options=SYNCHRONOUS).write(
+            bucket=settings["bucket"], org=settings["organization"],
+            record=Point(old.ledger_measurement).tag("kind", "initialized")
+                  .field("initialized", 1).time(datetime.now(UTC)),
+        )
+        require(old.ledger_schema_version() == 1, "Legacy Ledger schema detection failed")
+        old_export = old.export_ledger()
+        require(old.ledger_export_matches(old_export), "Legacy Ledger export unstable")
+        old.reset_ledger(old_export)
+        require(old.ledger_schema_version() is None, "Legacy Ledger reset failed")
+
+        pending_id = str(uuid4())
+        marker = dict(backend=backend, registry_entry_id="owner-b", timeline_event_id="fixture",
+                      operation_id=pending_id, entity_id="sensor.target", timestamp=start.isoformat())
+        append_operation_marker(**marker, marker="migration_started", record_count=1)
+        try:
+            backend.reset_ledger(backend.export_ledger())
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("Reset accepted unfinished migration")
+        append_operation_marker(**marker, marker="migration_complete")
+        export = backend.export_ledger()
+        require(backend.ledger_export_matches(export), "Ledger export does not match stored metadata")
+        require(sum(backend._ledger_csv_records(export).values()) == 5,
+                "Ledger export is missing initialization, revisions or operation markers")
+        before_reset = snapshot(client, settings)
+        wanted_after_reset = Counter({row: count for row, count in before_reset.items()
+                                      if row[0] != backend.ledger_measurement})
+        backend.reset_ledger(export)
+        require(snapshot(client, settings) == wanted_after_reset,
+                "Scoped Ledger reset changed entity history or other Ledger")
+        require(backend.ledger_schema_version() is None, "Ledger remains after reset")
+        require(other.ledger_schema_version() == 2, "Other instance Ledger changed")
+        require(backend.initialize_ledger(True), "Clean Ledger recreation failed")
+        print("PASS legacy schema detection, annotated Ledger export, pending-operation guard, exact measurement reset and clean recreation")
     finally:
         client.close()
 

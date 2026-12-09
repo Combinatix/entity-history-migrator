@@ -166,6 +166,9 @@ class HistoryBackend(ABC):
         """Export the exact active Ledger, including initialization and audit data."""
         raise NotImplementedError("Backend cannot export Ledger")
 
+    def ledger_export_matches(self, expected_export: str) -> bool:
+        return self.export_ledger() == expected_export
+
     def assert_ledger_reset_safe(self) -> None:
         """Reject unresolved operation evidence before a metadata reset."""
         raise NotImplementedError("Backend cannot verify Ledger reset safety")

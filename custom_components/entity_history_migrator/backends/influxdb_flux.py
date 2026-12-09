@@ -8,10 +8,13 @@ migration engine.
 
 from __future__ import annotations
 
+from collections import Counter
+import csv
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 import hashlib
 import json
+import io
 import re
 from typing import TypedDict
 
@@ -607,18 +610,58 @@ class InfluxDBFluxBackend(HistoryBackend):
             raise ValueError("Incompatible instance Ledger schema")
         return True
 
+    @staticmethod
+    def _ledger_csv_records(text: str) -> Counter:
+        """Compare annotated records independently of Flux table order/numbering."""
+        types = groups = defaults = columns = None
+        records = Counter()
+        for row in csv.reader(io.StringIO(text)):
+            if not row:
+                continue
+            if row[0] == "#datatype":
+                types, groups, defaults, columns = row, None, None, None
+            elif row[0] == "#group":
+                groups = row
+            elif row[0] == "#default":
+                defaults = row
+            elif row[0] != "":
+                raise ValueError("Unexpected Ledger CSV annotation")
+            elif columns is None:
+                columns = row
+                if (not {"_measurement", "_field", "_time", "_value"} <= set(columns)
+                        or not all(item is not None and len(item) == len(columns)
+                                   for item in (types, groups, defaults))):
+                    raise ValueError("Invalid Ledger CSV schema")
+            else:
+                if len(row) != len(columns):
+                    raise ValueError("Invalid Ledger CSV record")
+                record = tuple(sorted(
+                    (name, types[index], groups[index], value or defaults[index])
+                    for index, (name, value) in enumerate(zip(columns, row))
+                    if name not in {"", "result", "table", "_start", "_stop"}
+                ))
+                records[record] += 1
+        return records
+
+    def ledger_export_matches(self, expected_export: str) -> bool:
+        return self._ledger_csv_records(self.export_ledger()) == self._ledger_csv_records(expected_export)
+
     def export_ledger(self) -> str:
         """Annotated CSV preserves field types, tags and nanosecond timestamps."""
         client = self._new_client()
         try:
-            result = client.query_api().query_raw(
+            rows = client.query_api().query_csv(
                 self._ledger_query(), org=self.settings["organization"],
                 dialect=Dialect(header=True, delimiter=",",
                                 annotations=["datatype", "group", "default"],
                                 date_time_format="RFC3339Nano"),
             )
-            if not isinstance(result, str):
-                raise TypeError("Ledger export is not annotated CSV text")
+            output = io.StringIO(newline="")
+            csv.writer(output).writerows(rows)
+            result = output.getvalue()
+            records = self._ledger_csv_records(result)
+            if not records and self.ledger_schema_version() is not None:
+                raise ValueError("Ledger export unexpectedly contains no records")
             return result
         finally:
             client.close()
@@ -654,7 +697,7 @@ class InfluxDBFluxBackend(HistoryBackend):
         if not self.write_enabled:
             raise PermissionError("Backend writes are disabled")
         self.assert_ledger_reset_safe()
-        if self.export_ledger() != expected_export:
+        if not self.ledger_export_matches(expected_export):
             raise ValueError("Ledger changed after backup; reset is blocked")
         client = self._new_client()
         try:

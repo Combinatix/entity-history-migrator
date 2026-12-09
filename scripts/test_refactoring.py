@@ -167,7 +167,7 @@ async def test_imports_and_identity():
         assert entity.device_info["identifiers"] == {(const.DOMAIN, device_id)}
     assert const.DOMAIN == "entity_history_migrator"
     assert const.TIMELINE_STORAGE_KEY == "entity_history_migrator.timeline" and const.TIMELINE_STORAGE_VERSION == 1
-    assert const.JOURNAL_STORAGE_KEY == "entity_history_migrator.journal" and const.JOURNAL_STORAGE_VERSION == 1
+    assert const.JOURNAL_STORAGE_KEY == "entity_history_migrator.journal" and const.JOURNAL_STORAGE_VERSION == 4
     assert manager._STORE_KEY == "entity_history_migrator.orphanic" and manager._STORE_VERSION == 1
     assert const.TRACE_LOG_FILENAME == "entity_history_migrator.log"
     assert flux._LEDGER_PREFIX == "_ehm_ledger_"  # Instance-specific naming is exercised by test_instance_ledger.
