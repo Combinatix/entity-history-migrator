@@ -346,4 +346,4 @@ class StorageResetRepairFlow(RepairsFlow):
             return self.async_abort(reason="storage_reset_reload_failed")
         if not loaded or entry.state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="storage_reset_reload_failed")
-        return self.async_create_entry(title="", data={})
+        return self.async_create_entry(data={})

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from inspect import signature
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -171,10 +172,12 @@ async def test_flow():
             flow = await async_create_fix_flow(hass, reset.ISSUE_ID,
                                               {"repair_type": "storage_schema", "entry_id": entry.entry_id})
             assert isinstance(flow, reset.StorageResetRepairFlow)
+            # Verify actual native method contract before mocking the flow result.
+            signature(flow.async_create_entry).bind(data={})
             flow.hass = hass
             flow.data = {"entry_id": entry.entry_id}
             with patch.object(flow, "async_show_menu", side_effect=lambda **kw: kw), \
-                 patch.object(flow, "async_create_entry", side_effect=lambda **kw: kw):
+                 patch.object(flow, "async_create_entry", side_effect=lambda *, data: {"data": data}):
                 preview = await flow.async_step_init()
                 assert preview["menu_options"] == ["confirm_reset"]
                 assert backend.resets == 0 and not reloaded

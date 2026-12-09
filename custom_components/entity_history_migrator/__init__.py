@@ -105,7 +105,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     # Validate raw schema versions before HA Store can try loading/migrating them.
-    if not await async_storage_preflight(hass, entry, backend):
+    try:
+        compatible = await async_storage_preflight(hass, entry, backend)
+    except Exception as err:  # noqa: BLE001
+        raise ConfigEntryNotReady("Cannot inspect EHM storage schemas") from err
+    if not compatible:
         return False
 
     timeline = EntityTimeline(hass)

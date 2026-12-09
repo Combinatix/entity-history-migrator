@@ -689,7 +689,7 @@ class InfluxDBFluxBackend(HistoryBackend):
                 action, state = marker.rsplit("_", 1)
                 identity = (action, row.get("timeline_event_id"))
                 (starts if state == "pending" else completions).add(identity)
-        if any(not key for _, key in starts | completions) or starts - completions:
+        if any(not key for _, key in starts | completions) or starts != completions:
             raise ValueError("Ledger contains an unresolved operation; reset is blocked")
 
     def reset_ledger(self, expected_export: str) -> None:
