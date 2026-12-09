@@ -4,6 +4,8 @@ Notable changes to Entity History Migrator are recorded here.
 
 ## 0.9.4-dev.4 — 2026-12-09 — Refactoring and recovery safety
 
+- Reduce the Worker inter-job delay from 10 seconds to 1 second, as approved during dev.4 runtime testing. The configurable migration settling delay and 5-second idle polling interval remain unchanged. This source revision requires separate CI/runtime confirmation from the earlier dev.4 artifact.
+
 - Use one prioritized Worker dispatch for Archive, conflict Delete and Ready migration. Remove unused window/merge helpers and redundant operation wrappers; keep Merge explicitly rejected.
 - Pass a single analysis result to Journal; consolidate active-state transitions including Ready supersession. Stage snapshots, publish only after verified HA Store save, drain cancellation, and block further work after an ambiguous save. Journal uses atomic Store writes with actual envelope readback, because HA Store may log write failures without raising.
 - Recreate failed Keep Repairs; permit a fresh review after a stale deletion plan only when no prior operation or decision evidence exists. Preserve admitted interrupted plans. Deterministic Ledger recovery blockers fail closed instead of retrying indefinitely. Obsolete partially executed migrations still require manual recovery; do not replay them automatically.
