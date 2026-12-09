@@ -66,7 +66,15 @@ ROADMAP contains agreed milestones and clearly marked provisional plans, not eve
 
 ## 5. Version and release housekeeping
 
-Use `MAJOR.MINOR.PATCH`. Before 1.0.0, minor versions identify agreed milestones; patch versions identify individual builds. The owner approves the exact next version. Follow ROADMAP, not historical plans.
+Use `MAJOR.MINOR.PATCH[.BUILD]` (owner-approved 2026-12-09). The first three numeric components identify the functional version; the optional fourth identifies successive service builds within that version.
+
+- Before 1.0.0, follow the agreed functional milestones in ROADMAP (for example 0.9.4 for Segment-based Ledger and 0.9.5 for Ownership & Conflict Resolution).
+- Use a positive fourth component for diagnostic extensions, fixes, refactoring and optimizations that do not introduce a new functional milestone: 0.9.4.1, 0.9.4.2, and so on. Increment it for each approved materially different service build. Do not write a redundant .0.
+- When advancing the functional version, omit the fourth component and start its service-build sequence at 1 if needed. Numeric ordering must be preserved: 0.9.4 < 0.9.4.1 < 0.9.4.2 < 0.9.4.10 < 0.9.5.
+- Retain historical -dev versions and their evidence unchanged. A genuine pre-release suffix may still be used for a candidate that must sort before its intended final functional version; do not use -dev as a substitute for post-milestone service builds.
+- The owner approves the exact next version and build scope. A version number alone does not establish stability, runtime acceptance or permission to release. Integration versions remain independent of metadata schema versions.
+
+Compatibility review (2026-12-09): Home Assistant 2026.11.0 pins AwesomeVersion 25.8.0. Its [loader](https://github.com/home-assistant/core/blob/2026.11.0/homeassistant/loader.py) admits SimpleVer and PEP440 in addition to SemVer; [AwesomeVersion's pinned regex](https://github.com/ludeeus/awesomeversion/blob/25.8.0/awesomeversion/utils/regex.py) accepts four numeric components and its [comparison tests](https://github.com/ludeeus/awesomeversion/blob/25.8.0/tests/test_compare.py) explicitly include 1.2.3.4 versus 1.2.3. The [HACS comparison utility](https://github.com/hacs/integration/blob/main/custom_components/hacs/utils/version.py) also uses AwesomeVersion. The EHM static validator compares the complete version strings, and packaging uses the complete manifest version in the ZIP and artifact names. No implementation change is necessary for four-component version strings. This is source-level compatibility verification, not a live four-component installation or HACS publication test. Include native version ordering and installation checks with the first 0.9.4.1 build. The numbering scheme is not strict SemVer.
 
 For a new integration version, update:
 
