@@ -1,6 +1,6 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.4-dev.1 · **Updated:** 2026-12-08
+**Source candidate:** 0.9.4-dev.2 · **Updated:** 2026-12-09
 
 Technical reference for the current source, component boundaries and history operations. The final design section preserves both the segment-model specification and the deferred ownership policy. CI and runtime acceptance are recorded separately. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
 
@@ -408,7 +408,7 @@ Use explicit new-format schema validation, not silent fallback, after the delibe
 
 ### 0.9.5 — Ownership analysis and decision rules
 
-Agreed with the owner on 2026-12-08; planned, not implemented. These rules supersede the earlier 2026-12-06 conflict and Merge eligibility design. The complete agreed rules below are retained and deferred to 0.9.5, after the segment-based Ledger is validated. Do not activate them in 0.9.4-dev.1. The repository source candidate is 0.9.4-dev.1. The deferred rules are not activated.
+Agreed with the owner on 2026-12-08; planned, not implemented. These rules supersede the earlier 2026-12-06 conflict and Merge eligibility design. The complete agreed rules below are retained and deferred to 0.9.5, after the segment-based Ledger is validated. Do not activate them in 0.9.4-dev.1. The repository source candidate is 0.9.4-dev.2. The deferred rules are not activated.
 
 #### Terminology and authority
 
@@ -534,7 +534,19 @@ Ledger marker schema 2 and Journal v4 are incompatible with 0.9.3 metadata. Time
 
 Add explicit Journal `module` identification (`migrator`, `orphanic`) to prepare the existing Journal for both modules; no additional persistent file. Orphanic remains a read-only independent auditor in 0.9.4 and does not consult Migrator ownership or Timeline. Its future deletion jobs may use shared Journal/Worker infrastructure without introducing that dependency. No backward-compatibility conversion for old Journal rows.
 
-Give every persistent EHM store an explicit independently versioned schema: Timeline, Journal, Monitoring, Orphanic and database Ledger. Integration version and schema version are distinct; increase schema versions for incompatible format changes. Validate all stores before activating Worker/Orphanic. Incompatible format must block EHM startup and create a native Repair offering explicit owner-approved reset (e.g. **Reset Journal**). Back up affected metadata before recreation; identify dependencies (e.g. Timeline/Monitoring/Journal and Ledger) and outstanding writes before permitting reset. No silent reset, automatic upgrade, legacy readers or destructive database reset. Protect historical measurements and metadata evidence; a reset of Ledger or dependent ownership metadata requires its own reviewed safe scope. Follow [CONTRIBUTING](../CONTRIBUTING.md#development-storage-compatibility-policy). Exact HA failed-setup Repair/reload plumbing, backup and reset dependency/recovery design remain open.
+Give every persistent EHM store an explicit independently versioned schema: Timeline, Journal, Monitoring, Orphanic and database Ledger. Integration version and schema version are distinct; increase schema versions for incompatible format changes. Validate all stores before activating Worker/Orphanic. Incompatible format must block EHM startup and create a native Repair offering explicit owner-approved reset (e.g. **Reset Journal**). Back up affected metadata before recreation; identify dependencies (e.g. Timeline/Monitoring/Journal and Ledger) and outstanding writes before permitting reset. No silent reset, automatic upgrade, legacy readers or destructive database reset. Protect historical measurements and metadata evidence; a reset of Ledger or dependent ownership metadata requires its own reviewed safe scope. Follow [CONTRIBUTING](../CONTRIBUTING.md#development-storage-compatibility-policy). 0.9.4-dev.2 implements the owner-approved independent integer schema scheme and failed-setup Reset Repair.
+
+| Store | Required schema | Encoding |
+|---|---:|---|
+| Timeline | 1 | HA Store envelope `version` |
+| Journal | 4 | HA Store envelope `version`; existing v4 payload validation retained |
+| Monitoring | 1 | HA Store envelope `version` |
+| Orphanic | 1 | HA Store envelope `version` |
+| Ledger | 2 | Initialization field `initialized` |
+
+Using HA's existing integer version avoids adding redundant fields to local stores and preserves compatible data. Each required version is a separate constant in const.py. Compare exact versions: older is incompatible, newer is blocked without reset (downgrade is unsupported). Missing or corrupt ownership evidence does not authorize reset. Inspect raw local envelopes before HA Store loading; legacy Ledger marker inspection is only for reset detection, not a legacy loader.
+
+For incompatible Timeline, Journal or Ledger, review a coordinated reset of Timeline, Journal, Monitoring and active Ledger. Incompatible Monitoring alone can be reset conservatively (recover a session from Timeline facts); Orphanic alone is independent. A compatible Orphanic Ignore List is preserved. Refuse reset on incomplete/ambiguous Journal writes or unresolved Ledger intent markers. The flow is available when setup fails and uses an explicit confirmation, not a loaded Worker. Revalidate exact local bytes, scope, target identity and Ledger export; back up all affected metadata under `/config/ehm_metadata_backups/<timestamp-uuid>/` (original JSON files, annotated CSV Ledger export, manifest), sync and read back before deletion. Delete the exact instance measurement only, verify absence, then remove affected local files and reload. No entity history, HA instance ID or other instance/archived Ledgers are reset. The old ownership evidence is no longer active after a cohort reset; pre-baseline data is Unknown. Partial reset or failed reload requires manual review/restoration from matching backups. The CSV is an export, not an automated restore workflow; retain the independent full DB backup. Concurrent external writes cannot be made atomic with the reset. Runtime acceptance remains required.
 
 ### 0.9.x — Serialization and write safety
 
@@ -555,7 +567,7 @@ Common user-facing EHM configuration menu view for Migrator and Orphanic actions
 
 ### 0.9.x — Build sequence
 
-The owner agreed to separate the Ledger refactor from the new decision policy on 2026-12-08. 0.9.4-dev.1 introduces the segment-based Ledger, revision ordering, shared Journal operation IDs/module, schema validation/reset safety, necessary Worker/Repairs adaptations for existing workflows, Ledger trace wording and regression tests; Merge is disabled. Preserve all agreed ownership decision rules above for 0.9.5, which activates ownership transfer, new Ownership Analysis, target/source decisions and per-identity issue priority only after Ledger validation and explicit approval. 0.9.6 aggregated Repairs remain provisional; aggregation changes presentation only, not the per-identity active issue/decision rule. Orphanic Deletion remains 0.10.x. See [ROADMAP](../ROADMAP.md).
+The owner agreed to separate the Ledger refactor from the new decision policy on 2026-12-08. 0.9.4-dev.1 introduces the segment-based Ledger, revision ordering, shared Journal operation IDs/module, necessary Worker/Repairs adaptations for existing workflows, Ledger trace wording and regression tests; 0.9.4-dev.2 adds independent schema admission and explicit Reset Repair. Merge is disabled. Preserve all agreed ownership decision rules above for 0.9.5, which activates ownership transfer, new Ownership Analysis, target/source decisions and per-identity issue priority only after Ledger validation and explicit approval. 0.9.6 aggregated Repairs remain provisional; aggregation changes presentation only, not the per-identity active issue/decision rule. Orphanic Deletion remains 0.10.x. See [ROADMAP](../ROADMAP.md).
 
 ### 0.9.x — Aggregated Migrator Repairs
 

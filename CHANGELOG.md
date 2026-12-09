@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.4-dev.2 — 2026-12-09 — Metadata schema and Reset Repair
+
+- Use independently required integer schema versions: Timeline 1, Journal 4, Monitoring 1, Orphanic 1, Ledger 2. Use the existing HA Store envelope version and Ledger initialization field; reject newer versions and inspect local envelopes before Store loading.
+- Block startup on older incompatible metadata, offering a native Reset Repair with reviewed scope; block reset for missing/ambiguous ownership evidence or unfinished operations. No legacy conversion.
+- Back up exact affected local files and annotated CSV of the active Ledger before explicit reset, revalidate the plan and physical Ledger export, remove only affected metadata and reload. Preserve other Ledgers, entity history, HA instance ID and unaffected Orphanic Ignore List.
+- Add isolated reset/Repair and actual disposable InfluxDB scoped reset regressions. Runtime acceptance pending; no new migration or ownership decision logic.
+
 ## 0.9.4-dev.1 — 2026-12-08 — Segment-based Ledger development candidate
 
 - Introduce immutable segment UUIDs and integer revisions; append complete snapshots and resolve all revisions before filtering by owner or alias. Replace segment `kind` with `segment_state`; retain separate initialization and operation markers. Ledger schema marker 2, Journal schema v4; reject incompatible metadata.

@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.4-dev.1 (segment-based Ledger candidate, not released)  
+**Current source:** 0.9.4-dev.2 (metadata Reset Repair candidate, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-08
 
@@ -39,7 +39,7 @@ Compatible units belong to one history scope; no measurement-scoped migration or
 
 ### 0.9.4 — Segment-based Ledger (development candidate)
 
-**Implementation checkpoint:** 0.9.4-dev.1 source integrates the segment model, Journal v4, Ledger schema marker 2 and whole-segment Worker paths. Merge is disabled. CI and disposable-bucket tests must pass before packaging; HA runtime acceptance remains pending. Native Reset Repair is not implemented in dev.1; use a separately reviewed manual cutover or fresh isolated environment.
+**Implementation checkpoint:** 0.9.4-dev.1 introduced the segment model and whole-segment Worker paths; all three CI jobs passed. The owner confirmed rejection of the old Journal on 2026-12-09. 0.9.4-dev.2 adds independently versioned metadata admission and confirmed Reset Repair with backup and coordinated dependencies. Merge stays disabled. CI and disposable-bucket tests must pass before packaging; HA runtime acceptance remains pending.
 
 Owner-agreed scope split, 2026-12-08. First development build: **0.9.4-dev.1**. Isolate the Ledger refactor from the previously agreed ownership and conflict decision changes, which move to 0.9.5 below. Keep the existing user-facing decision logic wherever compatible with the new whole-segment model. Adapt existing Rename, deletion/Keep and restoration workflows and their recovery paths; do not activate the new conflict or Unknown-adoption rules in this build. **Temporarily disable Merge in both Repairs UI and Worker admission/execution**, including queued or stale approvals. Owner approved this development build on 2026-12-08; no release or main merge approval.
 
