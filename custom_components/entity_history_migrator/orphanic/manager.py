@@ -249,7 +249,7 @@ class OrphanicManager:
                 self._last_error = None
                 self._last_request_blocked = False
                 self.sync_issue()
-            await self._async_trace(f"CLEAR SCAN source={source} count={count}")
+            await self._async_trace(f"CLEAR SCAN source={source} cleared_records={count}")
         finally:
             self._clear_pending -= 1
 
