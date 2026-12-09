@@ -20,15 +20,15 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
 
 from ..backends.base import HistoryBackend
-from ..const import DOMAIN
+from ..const import DOMAIN, ORPHANIC_SCHEMA_VERSION, ORPHANIC_STORAGE_KEY
 from ..helpers import format_timestamp
 
 if TYPE_CHECKING:
     from ..trace import TraceLog
 
 _LOGGER = logging.getLogger(__package__)
-_STORE_VERSION = 1
-_STORE_KEY = f"{DOMAIN}.orphanic"
+_STORE_VERSION = ORPHANIC_SCHEMA_VERSION
+_STORE_KEY = ORPHANIC_STORAGE_KEY
 _ISSUE_ID = "orphanic_detection"
 
 

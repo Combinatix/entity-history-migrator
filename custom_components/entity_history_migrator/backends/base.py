@@ -158,6 +158,22 @@ class HistoryBackend(ABC):
     ) -> None:
         """Delete one exact historical interval for an entity ID."""
 
+    def ledger_schema_version(self) -> int | None:
+        """Read the exact instance Ledger schema without modifying data."""
+        raise NotImplementedError("Backend cannot inspect Ledger schema")
+
+    def export_ledger(self) -> str:
+        """Export the exact active Ledger, including initialization and audit data."""
+        raise NotImplementedError("Backend cannot export Ledger")
+
+    def assert_ledger_reset_safe(self) -> None:
+        """Reject unresolved operation evidence before a metadata reset."""
+        raise NotImplementedError("Backend cannot verify Ledger reset safety")
+
+    def reset_ledger(self, expected_export: str) -> None:
+        """Remove only the active Ledger after validating its reviewed export."""
+        raise NotImplementedError("Backend cannot reset Ledger")
+
     def has_ledger_records(self) -> bool:
         """Check the exact active Ledger, independent of registry identity."""
         raise NotImplementedError("Backend cannot verify empty Ledger")

@@ -15,7 +15,7 @@ import json
 import re
 from typing import TypedDict
 
-from influxdb_client import InfluxDBClient, Point
+from influxdb_client import Dialect, InfluxDBClient, Point
 from influxdb_client.client.write_api import SYNCHRONOUS
 
 from homeassistant.components.influxdb.const import API_VERSION_2, CONF_BUCKET, CONF_ORG
@@ -26,6 +26,7 @@ from homeassistant.core import HomeAssistant, split_entity_id
 from ..const import (
     BACKEND_INFLUXDB_FLUX,
     MIGRATION_TIMEOUT,
+    LEDGER_SCHEMA_VERSION,
 )
 
 from ..trace import trace_ledger_event
@@ -566,27 +567,107 @@ class InfluxDBFluxBackend(HistoryBackend):
         finally:
             client.close()
 
-    def _ledger_initialized(self) -> bool:
-        """Read the dedicated marker, which is not an ownership/audit row."""
+    def _ledger_query(self) -> str:
+        return (
+            f'from(bucket: {_flux_string(self.settings["bucket"])})\n'
+            + _LEDGER_RANGE
+            + f'  |> filter(fn: (r) => r._measurement == {_flux_string(self.ledger_measurement)})\n'
+        )
+
+    def ledger_schema_version(self) -> int | None:
+        """Inspect the marker only; recognize the old marker for reset, not loading."""
         client = self._new_client()
         try:
-            query = (
-                f'from(bucket: {_flux_string(self.settings["bucket"])})\n'
-                + _LEDGER_RANGE
-                + f'  |> filter(fn: (r) => r._measurement == {_flux_string(self.ledger_measurement)} and r._field == "initialized")\n'
-                + '  |> limit(n: 2)'
-            )
-            markers = [record for table in client.query_api().query(
-                query, org=self.settings["organization"],
-            ) for record in table.records]
-            if not markers:
-                return False
-            if (len(markers) != 1 or markers[0].values.get("record_type") != "initialization"
-                    or type(markers[0].get_value()) is not int or markers[0].get_value() != 2):
-                raise ValueError("Invalid instance Ledger initialization marker")
-            return True
+            markers = [
+                record for table in client.query_api().query(
+                    self._ledger_query() + '  |> filter(fn: (r) => r._field == "initialized")',
+                    org=self.settings["organization"],
+                ) for record in table.records
+            ]
         finally:
             client.close()
+        if not markers:
+            if self.has_ledger_records():
+                raise ValueError("Ledger audit rows exist without initialization marker")
+            return None
+        if len(markers) != 1 or type(version := markers[0].get_value()) is not int or version < 1:
+            raise ValueError("Invalid instance Ledger initialization marker")
+        values = markers[0].values
+        if values.get("record_type") != "initialization" and not (
+            version == 1 and values.get("kind") == "initialized"
+        ):
+            raise ValueError("Invalid instance Ledger initialization marker")
+        return version
+
+    def _ledger_initialized(self) -> bool:
+        version = self.ledger_schema_version()
+        if version is None:
+            return False
+        if version != LEDGER_SCHEMA_VERSION:
+            raise ValueError("Incompatible instance Ledger schema")
+        return True
+
+    def export_ledger(self) -> str:
+        """Annotated CSV preserves field types, tags and nanosecond timestamps."""
+        client = self._new_client()
+        try:
+            result = client.query_api().query_raw(
+                self._ledger_query(), org=self.settings["organization"],
+                dialect=Dialect(header=True, delimiter=",",
+                                annotations=["datatype", "group", "default"],
+                                date_time_format="RFC3339Nano"),
+            )
+            if not isinstance(result, str):
+                raise TypeError("Ledger export is not annotated CSV text")
+            return result
+        finally:
+            client.close()
+
+    def assert_ledger_reset_safe(self) -> None:
+        """Check intent/completion pairs even for the previous marker format."""
+        client = self._new_client()
+        try:
+            records = [
+                row.values for table in client.query_api().query(
+                    self._ledger_query(), org=self.settings["organization"],
+                ) for row in table.records
+            ]
+        finally:
+            client.close()
+        starts, completions = set(), set()
+        for row in records:
+            marker = row.get("marker") or row.get("kind")
+            if marker == "migration_started":
+                starts.add(("migration", row.get("operation_id")))
+            elif marker == "migration_complete":
+                completions.add(("migration", row.get("operation_id")))
+            elif marker in {"deleted_keep_pending", "deleted_delete_pending",
+                            "deleted_keep_complete", "deleted_delete_complete"}:
+                action, state = marker.rsplit("_", 1)
+                identity = (action, row.get("timeline_event_id"))
+                (starts if state == "pending" else completions).add(identity)
+        if any(not key for _, key in starts | completions) or starts - completions:
+            raise ValueError("Ledger contains an unresolved operation; reset is blocked")
+
+    def reset_ledger(self, expected_export: str) -> None:
+        """Delete the exact instance measurement only, never entity history."""
+        if not self.write_enabled:
+            raise PermissionError("Backend writes are disabled")
+        self.assert_ledger_reset_safe()
+        if self.export_ledger() != expected_export:
+            raise ValueError("Ledger changed after backup; reset is blocked")
+        client = self._new_client()
+        try:
+            client.delete_api().delete(
+                start="1677-09-21T00:12:43.145224194Z",
+                stop="2262-04-11T23:47:16.854775806Z",
+                predicate=f'_measurement="{self.ledger_measurement}"',
+                bucket=self.settings["bucket"], org=self.settings["organization"],
+            )
+        finally:
+            client.close()
+        if self.ledger_schema_version() is not None or self.has_ledger_records():
+            raise RuntimeError("Ledger reset could not be verified")
 
     def initialize_ledger(self, fresh: bool) -> bool:
         """Initialize only empty local metadata; do not repair mismatches."""
@@ -600,7 +681,7 @@ class InfluxDBFluxBackend(HistoryBackend):
         point = (
             Point(self.ledger_measurement)
             .tag("record_type", "initialization")
-            .field("initialized", 2)
+            .field("initialized", LEDGER_SCHEMA_VERSION)
             .time(datetime.now(UTC))
         )
         client = self._new_client()
