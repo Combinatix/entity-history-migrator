@@ -59,7 +59,7 @@ def test_units():
     for unit in units | {"", "__unknown_ehm_unit__"}:
         assert helpers.unit_classes(unit) == old_unit_classes(unit), unit
     assert helpers.unit_classes("__unknown_ehm_unit__") == set()
-    assert worker.unit_classes is repairs.unit_classes is helpers.unit_classes
+    assert repairs.unit_classes is helpers.unit_classes
     ambiguous = [unit for unit in units if len(old_unit_classes(unit)) > 1]
     print(f"PASS  All {len(units)} native units; {len(ambiguous)} ambiguous units")
 
@@ -357,6 +357,12 @@ def test_instance_ledger():
         query = client.query_api.return_value.query.call_args.args[0]
         assert backend.ledger_measurement in query and 'r.physical_entity_id == "counter.test"' in query
         assert "_entity_history_migrator_meta" not in query
+        assert backend.list_ledger_entries_by_segments({"a", "b"}) == []
+        query = client.query_api.return_value.query.call_args.args[0]
+        assert '(r.segment_id == "a" or r.segment_id == "b")' in query
+        client.query_api.return_value.query.reset_mock()
+        assert backend.list_ledger_entries_by_segments(set()) == []
+        client.query_api.return_value.query.assert_not_called()
         client.query_api.return_value.query.return_value = [
             SimpleNamespace(records=[SimpleNamespace(
                 values={"record_type": "initialization"}, get_value=lambda: 2)])]

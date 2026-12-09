@@ -110,14 +110,12 @@ def physical_segment_states(backend: HistoryBackend, entity_id: str) -> list[Led
     """Find current claims using all revisions of every historically matching UUID."""
     ids = {row["segment_id"] for row in backend.list_ledger_entries_by_physical(entity_id)
            if row["record_type"] == "segment"}
-    result = []
-    for sid in sorted(ids):
-        row = latest_segment_states(backend.list_ledger_entries_by_segment(sid)).get(sid)
-        if row is None:
-            raise ValueError("Missing complete Ledger segment history")
-        if row["physical_entity_id"] == entity_id and row["segment_state"] != "deleted":
-            result.append(row)
-    return result
+    states = latest_segment_states(backend.list_ledger_entries_by_segments(ids))
+    if set(states) != ids:
+        raise ValueError("Missing complete Ledger segment history")
+    return [states[sid] for sid in sorted(ids)
+            if states[sid]["physical_entity_id"] == entity_id
+            and states[sid]["segment_state"] != "deleted"]
 
 
 def assert_exclusive_scope(backend: HistoryBackend, entity_id: str, start: str,

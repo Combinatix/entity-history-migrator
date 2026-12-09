@@ -169,6 +169,8 @@ def main():
                 "Physical alias lookup failed")
         require(len(backend.list_ledger_entries_by_logical("sensor.source")) == 2,
                 "Logical alias lookup failed")
+        require(len(backend.list_ledger_entries_by_segments({segment_id, str(uuid4())})) == 2,
+                "Batched segment lookup did not retain complete revisions")
         print("PASS actual Ledger initialization, revision persistence, idempotency and cross-owner lookup")
         # Another instance's Ledger and all entity records must survive reset.
         other = InfluxDBFluxBackend(settings, "b" * 32)

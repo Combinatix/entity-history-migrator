@@ -182,6 +182,7 @@ def run_tests(component):
         backend = SimpleNamespace(
             list_ledger_entries_by_physical=lambda _: [a, b, c, removed],
             list_ledger_entries_by_segment=lambda sid: histories[sid],
+            list_ledger_entries_by_segments=lambda ids: [row for sid in ids for row in histories[sid]],
         )
         lookup = scope["physical_ledger_scopes"]
         found = lookup(backend, alias, "a")

@@ -42,6 +42,7 @@ from .migrator.ledger import (
     LedgerRecoveryRequired,
     append_segment_state,
     delete_deletion_history,
+    deletion_decision_state,
     ensure_ledger,
     keep_deletion_history,
     latest_segment_states,
@@ -626,8 +627,23 @@ async def _async_process_deletion_request(
         else:
             await _async_run_write(hass, keep_deletion_history, backend, event, request["operation_id"])
     except DeletionPlanChanged as err:
-        await journal.async_finish_deletion_request(request, "review")
-        await trace.async_write(f"DELETION DECISION REVIEW {label} reason={err}")
+        # Only an unstarted approval can be discarded for a fresh review.
+        # The shared history lock is held; any recorded operation evidence
+        # keeps the original approval immutable for recovery.
+        unstarted = False
+        if event is not None:
+            try:
+                evidence = await hass.async_add_executor_job(
+                    backend.list_ledger_entries_by_operation, request["operation_id"])
+                state = await hass.async_add_executor_job(deletion_decision_state, backend, event)
+                unstarted = not evidence and state is None
+            except Exception:
+                _LOGGER.exception("Could not establish whether the deletion approval started")
+        await journal.async_finish_deletion_request(request, None if unstarted else "review")
+        await trace.async_write(f"DELETION DECISION REVIEW {label} unstarted={unstarted} reason={err}")
+        if unstarted and timeline.restoration_for_deletion(event) is not None:
+            async_remove_deletion_issue(hass, event)
+            return
     except Exception:  # noqa: BLE001
         await journal.async_finish_deletion_request(request, "failed")
         _LOGGER.exception("Deletion decision failed for %s", event_id)

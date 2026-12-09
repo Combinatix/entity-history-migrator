@@ -677,19 +677,46 @@ class InfluxDBFluxBackend(HistoryBackend):
             ]
         finally:
             client.close()
-        starts, completions = set(), set()
+        starts, completions, required, seen = set(), set(), set(), set()
         for row in records:
-            marker = row.get("marker") or row.get("kind")
-            if marker == "migration_started":
-                starts.add(("migration", row.get("operation_id")))
-            elif marker == "migration_complete":
-                completions.add(("migration", row.get("operation_id")))
+            current = row.get("record_type") == "marker"
+            marker = row.get("marker") if current else row.get("kind")
+            if not isinstance(marker, str):
+                continue
+            if marker in {"migration_started", "migration_complete"}:
+                action, state = "migration", marker.removeprefix("migration_")
             elif marker in {"deleted_keep_pending", "deleted_delete_pending",
                             "deleted_keep_complete", "deleted_delete_complete"}:
                 action, state = marker.rsplit("_", 1)
-                identity = (action, row.get("timeline_event_id"))
-                (starts if state == "pending" else completions).add(identity)
-        if any(not key for _, key in starts | completions) or starts != completions:
+            elif current and marker.startswith((
+                "copy_count_verified:", "source_delete_intent:",
+                "archive_copy_count_verified:", "target_delete_intent:", "target_cleared:",
+                "deletion_intent:",
+            )):
+                action = "deleted_delete" if marker.startswith("deletion_intent:") else "migration"
+                state = "step"
+            else:
+                continue
+            if current:
+                key = (action, row.get("registry_entry_id"),
+                       row.get("timeline_event_id"), row.get("operation_id"))
+            else:
+                # Limited old-schema evidence inspection only, not a loader.
+                key = ("legacy", action, row.get(
+                    "operation_id" if action == "migration" else "timeline_event_id"))
+            if not all(isinstance(item, str) and item for item in key):
+                raise ValueError("Invalid Ledger operation identity; reset is blocked")
+            identity = (key, marker)
+            if identity in seen:
+                raise ValueError("Duplicate Ledger operation evidence; reset is blocked")
+            seen.add(identity)
+            if state == "step":
+                required.add(key)
+            elif state in {"started", "pending"}:
+                starts.add(key)
+            else:
+                completions.add(key)
+        if starts != completions or not required <= starts:
             raise ValueError("Ledger contains an unresolved operation; reset is blocked")
 
     def reset_ledger(self, expected_export: str) -> None:
@@ -743,12 +770,14 @@ class InfluxDBFluxBackend(HistoryBackend):
         rows = self._list_ledger_entries("registry_entry_id", registry_entry_id)
         ids = {row["segment_id"] for row in rows if row["record_type"] == "segment"}
         all_rows = {row["record_id"]: row for row in rows}
-        for sid in ids:
-            for row in self.list_ledger_entries_by_segment(sid):
-                previous = all_rows.get(row["record_id"])
-                if previous is not None and previous != row:
-                    raise ValueError("Conflicting Ledger rows")
-                all_rows[row["record_id"]] = row
+        revisions = self.list_ledger_entries_by_segments(ids)
+        if {row["segment_id"] for row in revisions} != ids:
+            raise ValueError("Missing complete Ledger segment history")
+        for row in revisions:
+            previous = all_rows.get(row["record_id"])
+            if previous is not None and previous != row:
+                raise ValueError("Conflicting Ledger rows")
+            all_rows[row["record_id"]] = row
         return list(all_rows.values())
 
     def list_ledger_entries_by_physical(self, entity_id: str) -> list[LedgerEntry]:
@@ -761,12 +790,22 @@ class InfluxDBFluxBackend(HistoryBackend):
     def list_ledger_entries_by_segment(self, segment_id: str) -> list[LedgerEntry]:
         return self._list_ledger_entries("segment_id", segment_id)
 
+    def list_ledger_entries_by_segments(self, segment_ids: set[str]) -> list[LedgerEntry]:
+        """Batch exact tag predicates, keeping every revision across owners and aliases."""
+        ids = sorted(segment_ids)
+        return [row for offset in range(0, len(ids), 50)
+                for row in self._list_ledger_entries("segment_id", ids[offset:offset + 50])]
+
     def list_ledger_entries_by_operation(self, operation_id: str) -> list[LedgerEntry]:
         return self._list_ledger_entries("operation_id", operation_id)
 
-    def _list_ledger_entries(self, tag: str, value: str) -> list[LedgerEntry]:
+    def _list_ledger_entries(self, tag: str, value: str | list[str]) -> list[LedgerEntry]:
         if tag not in {"registry_entry_id", "physical_entity_id", "logical_entity_id", "segment_id", "operation_id"}:
             raise ValueError("Unsupported Ledger lookup tag")
+        values = [value] if isinstance(value, str) else value
+        if not values:
+            return []
+        predicate = " or ".join(f"r.{tag} == {_flux_string(item)}" for item in values)
         client = self._new_client()
         try:
             query = (
@@ -774,7 +813,7 @@ class InfluxDBFluxBackend(HistoryBackend):
                 + _LEDGER_RANGE
                 + f'  |> filter(fn: (r) => '
                 f'r._measurement == {_flux_string(self.ledger_measurement)} and '
-                f'exists r.{tag} and r.{tag} == {_flux_string(value)} and '
+                f'exists r.{tag} and ({predicate}) and '
                 'r._field == "record_count")\n'
                 '  |> sort(columns: ["_time"])'
             )

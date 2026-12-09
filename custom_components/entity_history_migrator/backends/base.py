@@ -205,6 +205,10 @@ class HistoryBackend(ABC):
         """Read every revision, irrespective of owner or location."""
         raise NotImplementedError("Backend cannot query segment revisions")
 
+    def list_ledger_entries_by_segments(self, segment_ids: set[str]) -> list[LedgerEntry]:
+        """Read complete revisions of the requested segments; implementations may batch."""
+        return [row for sid in sorted(segment_ids) for row in self.list_ledger_entries_by_segment(sid)]
+
     def list_ledger_entries_by_operation(self, operation_id: str) -> list[LedgerEntry]:
         """Read all snapshots and markers for an operation."""
         raise NotImplementedError("Backend cannot query operation evidence")

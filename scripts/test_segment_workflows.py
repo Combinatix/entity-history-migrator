@@ -58,6 +58,9 @@ def run_tests(component: Path):
         def list_ledger_entries_by_segment(self, sid):
             return [row for row in self.rows if row["segment_id"] == sid]
 
+        def list_ledger_entries_by_segments(self, ids):
+            return [row for row in self.rows if row["segment_id"] in ids]
+
         def list_ledger_entries_by_operation(self, op):
             return [row for row in self.rows if row["operation_id"] == op]
 
