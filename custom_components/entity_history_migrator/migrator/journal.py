@@ -244,14 +244,11 @@ class ProcessingJournal:
                         # Restore the approved operation and let the writer infer
                         # progress from verified source/target counts in the DB.
                         operation = entry.get("write_operation")
-                        if operation == "merge":
-                            entry["status"] = STATUS_FAILED
-                        elif operation == "delete":
-                            entry["status"] = STATUS_APPROVED_DELETE
-                        elif operation == "custom_target":
-                            entry["status"] = STATUS_APPROVED_CUSTOM_TARGET
-                        else:
-                            entry["status"] = STATUS_READY
+                        entry["status"] = {
+                            "ready": STATUS_READY,
+                            "delete": STATUS_APPROVED_DELETE,
+                            "custom_target": STATUS_APPROVED_CUSTOM_TARGET,
+                        }.get(operation, STATUS_FAILED)
                         entry["last_error"] = (
                             "Recovered after Home Assistant restart while migrating"
                         )

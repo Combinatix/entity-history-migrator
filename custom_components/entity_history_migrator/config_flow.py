@@ -66,26 +66,10 @@ async def _async_validate_connection(
     This is deliberately read-only and verifies that exactly one selected bucket
     is visible to the supplied InfluxDB v2 credentials.
     """
-    bucket = data[CONF_BUCKET]
-
-    def _test_connection() -> None:
-        validate_connection_data(data)
-
     try:
-        await hass.async_add_executor_job(_test_connection)
+        await hass.async_add_executor_job(validate_connection_data, data)
     except LookupError:
         return {"base": "invalid_bucket"}
-    except ConnectionError as err:
-        message = str(err).lower()
-        if (
-            "organization" in message
-            or "could not find org" in message
-            or "org not found" in message
-        ) and "not found" in message:
-            return {"base": "invalid_organization"}
-        if "authorization" in message or "unauthorized" in message or "token" in message:
-            return {"base": "invalid_auth"}
-        return {"base": "cannot_connect"}
     except Exception as err:  # noqa: BLE001 - map library-specific validation errors
         message = str(err).lower()
         if (
@@ -94,14 +78,11 @@ async def _async_validate_connection(
             or "org not found" in message
         ) and "not found" in message:
             return {"base": "invalid_organization"}
-        if (
-            "authorization" in message
-            or "unauthorized" in message
-            or "forbidden" in message
-            or "token" in message
-            or "401" in message
-            or "403" in message
-        ):
+        if any(token in message for token in ("authorization", "unauthorized", "token")):
+            return {"base": "invalid_auth"}
+        if isinstance(err, ConnectionError):
+            return {"base": "cannot_connect"}
+        if any(token in message for token in ("forbidden", "401", "403")):
             return {"base": "invalid_auth"}
         return {"base": "unknown"}
 

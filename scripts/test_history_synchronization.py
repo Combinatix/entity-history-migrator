@@ -240,7 +240,8 @@ def run_tests(component: Path):
 
     worker = component / "worker.py"
     source = worker.read_text(encoding="utf-8")
-    assert source.count("await _async_process_claimed_write(") == 4
+    assert source.count("await _async_process_claimed_write(") == 1
+    assert source.index("journal.async_claim_custom_target_for_write") < source.index("journal.async_claim_delete_for_write") < source.index("journal.async_claim_ready_for_write")
     assert "async with async_history_operation(" in source
     assert "_async_process_analysis(hass, entry, timeline, journal, trace, backend, job)" in source
     assert "async with lock:" in source  # lifetime lock retained

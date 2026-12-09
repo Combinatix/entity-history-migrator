@@ -43,8 +43,6 @@ def run_tests(component: Path):
             isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.Assign)))
     execute(component / "worker.py", lambda node: getattr(node, "name", "") in {
         "WriteVerificationError", "_async_build_write_plan", "_async_process_segment_write",
-        "_async_process_ready_write", "_async_process_delete_write",
-        "_async_process_custom_target_write", "_async_process_merge_write",
     })
 
     class Backend:
@@ -316,7 +314,7 @@ def run_tests(component: Path):
         assert not scope["deletion_history_segments"](backend, event)
 
         journal = Journal()
-        await scope["_async_process_merge_write"](hass, None, journal, trace, backend, plan)
+        await scope["_async_process_segment_write"](hass, None, journal, trace, backend, plan, "merge")
         assert journal.error and "Merge is disabled" in journal.error
 
     asyncio.run(exercise())

@@ -39,7 +39,7 @@ from .migrator.ownership import (
 )
 from .migrator.ledger import (
     DeletionPlanChanged,
-    append_archive_record,
+    LedgerRecoveryRequired,
     append_segment_state,
     delete_deletion_history,
     ensure_ledger,
@@ -55,13 +55,10 @@ from .migrator.repairs import (
     async_sync_conflict_issues,
 )
 from .migrator.timeline import EntityTimeline, TimelineEvent
-from .helpers import async_history_operation, async_run_write as _async_run_write, unit_classes
+from .helpers import async_history_operation, async_run_write as _async_run_write
 from .trace import TraceLog
 
 _LOGGER = logging.getLogger(f"{__package__}.engine.worker")
-
-_EPOCH = "1970-01-01T00:00:00.000000Z"
-
 
 class TimelineError(Exception):
     """The observed rename events do not form one continuous timeline."""
@@ -69,13 +66,6 @@ class TimelineError(Exception):
 
 class WriteVerificationError(Exception):
     """A copy/delete verification step did not match the expected counts."""
-
-
-class WindowSnapshot(TypedDict):
-    """Current source/target counts for one migration window."""
-
-    source_records: int
-    target_records: int
 
 
 class WindowCount(TypedDict):
@@ -115,45 +105,7 @@ class AnalysisResult(TypedDict):
     current_unit: str | None
     current_unit_known: bool
     merge_allowed: bool
-    merge_block_reason: str | None
     duration_seconds: float
-
-
-def _merge_units_compatible(
-    source_units: set[str],
-    target_units: set[str],
-    current_unit: str | None,
-    current_unit_known: bool,
-) -> tuple[bool, str | None]:
-    """Check that known units all represent the same physical quantity.
-
-    A unitless current HA entity is intentionally unrestricted. Multiple
-    historical units are valid when HA recognizes them as convertible within
-    one unit class (for example V/mV or °C/°F).
-    """
-    if current_unit_known and current_unit is None:
-        return True, None
-
-    detected = set(source_units) | set(target_units)
-    if current_unit is not None:
-        detected.add(current_unit)
-    if len(detected) <= 1:
-        return True, None
-
-    class_sets = [unit_classes(unit) for unit in detected]
-    if all(class_sets):
-        common = set.intersection(*class_sets)
-        if common:
-            return True, None
-
-    # Unknown/custom units are still safe when the literal unit is identical;
-    # reaching this point means at least two different units could not be shown
-    # to belong to one HA conversion class.
-    return (
-        False,
-        "Detected source/target units do not belong to one compatible "
-        "Home Assistant unit class",
-    )
 
 
 def _derive_intervals(
@@ -168,40 +120,6 @@ def _derive_intervals(
     if current_entity_id is None:
         raise TimelineError("Timeline ends while the registry entry is deleted")
     return current_entity_id, intervals  # type: ignore[return-value]
-
-
-def _historical_windows(
-    current_entity_id: str,
-    intervals: list[OwnershipInterval],
-) -> list[OwnershipInterval]:
-    """Return every closed logical interval before the current live interval.
-
-    A known alias does not make every record under that name trusted. Only the
-    exact ownership interval belongs to this registry identity. Records can also
-    have been physically moved by an earlier migration, so physical location is
-    resolved from the database ledger rather than inferred from the alias.
-    """
-    del current_entity_id
-    return [interval for interval in intervals if interval["stop"] is not None]
-
-
-def _window_snapshot(
-    backend: HistoryBackend,
-    source_entity_id: str,
-    target_entity_id: str,
-    *,
-    start: str,
-    stop: str,
-) -> WindowSnapshot:
-    """Read source and target counts through the configured backend."""
-    return {
-        "source_records": backend.count_records(
-            source_entity_id, start=start, stop=stop
-        ),
-        "target_records": backend.count_records(
-            target_entity_id, start=start, stop=stop
-        ),
-    }
 
 
 def _registry_target_is_current(
@@ -324,6 +242,8 @@ async def _async_process_segment_write(hass, timeline, journal, trace, backend, 
     try:
         if not backend.write_enabled:
             raise WriteVerificationError("Backend writes are disabled")
+        if operation == "merge":
+            raise WriteVerificationError("Merge is disabled in this development build")
         if operation not in {"ready", "delete", "custom_target"}:
             raise WriteVerificationError("Unsupported segment operation")
         if operation == "custom_target" and (not archive or archive == target):
@@ -449,17 +369,13 @@ async def _async_process_segment_write(hass, timeline, journal, trace, backend, 
                 if archive:
                     if not has_mark(archive_verified, conflict) or await count(archive, start, stop) != conflict:
                         raise WriteVerificationError("Archive verification evidence is incomplete")
-                    await _async_run_write(hass, lambda: append_archive_record(
-                        backend, registry_entry_id=owner, timeline_event_id=revision,
-                        operation_id=operation_id, logical_entity_id=target,
-                        archive_entity_id=archive, start=start, stop=stop,
-                        record_count=conflict, segment_id=target_sid))
-                else:
-                    await _async_run_write(hass, lambda: append_segment_state(
-                        backend, registry_entry_id="unknown", timeline_event_id=revision,
-                        operation_id=operation_id, logical_entity_id=target,
-                        physical_entity_id=target, start=start, stop=stop, record_count=0,
-                        segment_id=target_sid, segment_revision=1, segment_state="deleted"))
+                await _async_run_write(hass, lambda: append_segment_state(
+                    backend, registry_entry_id="unknown", timeline_event_id=revision,
+                    operation_id=operation_id, logical_entity_id=target,
+                    physical_entity_id=archive if archive else target, start=start, stop=stop,
+                    record_count=conflict if archive else 0,
+                    segment_id=target_sid, segment_revision=1,
+                    segment_state="archived" if archive else "deleted"))
             elif archive and archive_now:
                 raise WriteVerificationError("Unexpected archive data in non-conflict window")
 
@@ -523,23 +439,6 @@ async def _async_process_segment_write(hass, timeline, journal, trace, backend, 
         await trace.async_write(f"WRITE FAILED operation={operation_id} registry={owner} error={error}")
 
 
-async def _async_process_ready_write(hass, timeline, journal, trace, backend, job) -> None:
-    await _async_process_segment_write(hass, timeline, journal, trace, backend, job, "ready")
-
-
-async def _async_process_delete_write(hass, timeline, journal, trace, backend, job) -> None:
-    await _async_process_segment_write(hass, timeline, journal, trace, backend, job, "delete")
-
-
-async def _async_process_custom_target_write(hass, timeline, journal, trace, backend, job) -> None:
-    await _async_process_segment_write(hass, timeline, journal, trace, backend, job, "custom_target")
-
-
-async def _async_process_merge_write(hass, timeline, journal, trace, backend, job) -> None:
-    """Reject even a stale or directly supplied Merge approval."""
-    await journal.async_mark_write_failed(job["timeline_event_id"], "Merge is disabled in 0.9.4-dev.1")
-
-
 def _run_analysis(
     backend: HistoryBackend,
     events: tuple[TimelineEvent, ...],
@@ -555,7 +454,7 @@ def _run_analysis(
         raise TimelineError(str(err)) from err
     if current_entity_id is None:
         raise TimelineError("Timeline ends while the registry entry is deleted")
-    windows = _historical_windows(current_entity_id, intervals)
+    windows = [interval for interval in intervals if interval["stop"] is not None]
     states = owner_interval_states(ledger_entries, events[-1]["registry_entry_id"])
 
     window_counts: list[WindowCount] = []
@@ -665,7 +564,6 @@ def _run_analysis(
         if item["unknown_target_records"] > 0
     }
     merge_allowed = False
-    merge_block_reason = "Merge is disabled in 0.9.4-dev.1"
 
     return {
         "current_entity_id": current_entity_id,
@@ -687,7 +585,6 @@ def _run_analysis(
         "current_unit": current_unit,
         "current_unit_known": current_unit_known,
         "merge_allowed": merge_allowed,
-        "merge_block_reason": merge_block_reason,
         "duration_seconds": time.monotonic() - started,
     }
 
@@ -760,7 +657,7 @@ def _claimed_job_current(hass, timeline, journal, job, status: str) -> bool:
 
 
 async def _async_process_claimed_write(
-    hass, timeline, journal, trace, backend, job, processor, action: str
+    hass, timeline, journal, trace, backend, job, action: str
 ) -> None:
     async with async_history_operation(
         hass, trace, f"source=Worker action={action} revision={job['timeline_event_id']}"
@@ -771,7 +668,9 @@ async def _async_process_claimed_write(
         if not _claimed_job_current(hass, timeline, journal, job, STATUS_MIGRATING):
             await journal.async_mark_superseded(job["timeline_event_id"])
             return
-        await processor(hass, timeline, journal, trace, backend, job)
+        await _async_process_segment_write(
+            hass, timeline, journal, trace, backend, job, job["write_operation"]
+        )
 
 
 async def _async_process_analysis(
@@ -853,7 +752,7 @@ async def _async_process_analysis(
             current_unit,
             current_unit_known,
         )
-    except TimelineError as err:
+    except (TimelineError, LedgerRecoveryRequired) as err:
         error = f"{type(err).__name__}: {err}"
         await journal.async_mark_failed(revision, error)
         _LOGGER.error(
@@ -1027,42 +926,20 @@ async def _async_worker(
             )
 
             if backend.write_enabled:
-                custom_job = await journal.async_claim_custom_target_for_write(timeline)
-                if custom_job is not None:
-                    await _async_process_claimed_write(
-                        hass, timeline, journal, trace, backend, custom_job,
-                        _async_process_custom_target_write, "archive",
-                    )
-                    async_sync_conflict_issues(hass, entry, journal, timeline)
-                    await asyncio.sleep(INTER_JOB_DELAY)
-                    continue
-
-                delete_job = await journal.async_claim_delete_for_write(timeline)
-                if delete_job is not None:
-                    await _async_process_claimed_write(
-                        hass, timeline, journal, trace, backend, delete_job,
-                        _async_process_delete_write, "conflict_delete",
-                    )
-                    async_sync_conflict_issues(hass, entry, journal, timeline)
-                    await asyncio.sleep(INTER_JOB_DELAY)
-                    continue
-
-                merge_job = await journal.async_claim_merge_for_write(timeline)
-                if merge_job is not None:
-                    await _async_process_claimed_write(
-                        hass, timeline, journal, trace, backend, merge_job,
-                        _async_process_merge_write, "merge",
-                    )
-                    async_sync_conflict_issues(hass, entry, journal, timeline)
-                    await asyncio.sleep(INTER_JOB_DELAY)
-                    continue
-
-                write_job = await journal.async_claim_ready_for_write(timeline)
+                # Preserve the existing priority without parallel dispatch paths.
+                write_job = None
+                for claim, action in (
+                    (journal.async_claim_custom_target_for_write, "archive"),
+                    (journal.async_claim_delete_for_write, "conflict_delete"),
+                    (journal.async_claim_ready_for_write, "ready"),
+                ):
+                    write_job = await claim(timeline)
+                    if write_job is not None:
+                        await _async_process_claimed_write(
+                            hass, timeline, journal, trace, backend, write_job, action,
+                        )
+                        break
                 if write_job is not None:
-                    await _async_process_claimed_write(
-                        hass, timeline, journal, trace, backend, write_job,
-                        _async_process_ready_write, "ready",
-                    )
                     async_sync_conflict_issues(hass, entry, journal, timeline)
                     await asyncio.sleep(INTER_JOB_DELAY)
                     continue

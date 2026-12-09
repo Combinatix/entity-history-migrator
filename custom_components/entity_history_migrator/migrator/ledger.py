@@ -37,6 +37,10 @@ class DeletionSegment(TypedDict):
     segment_revision: int
 
 
+class LedgerRecoveryRequired(ValueError):
+    """Existing evidence blocks new analysis until recovery is resolved."""
+
+
 class DeletionPlanChanged(RuntimeError):
     """The approved deletion no longer matches current history."""
 
@@ -166,21 +170,6 @@ def append_segment_state(
     ))
 
 
-def append_archive_record(
-    backend: HistoryBackend, *, registry_entry_id: str, timeline_event_id: str,
-    operation_id: str, logical_entity_id: str, archive_entity_id: str,
-    start: str, stop: str, record_count: int, segment_id: str,
-) -> None:
-    """Record an archived untracked conflict without inventing an owner."""
-    append_segment_state(
-        backend, registry_entry_id="unknown", timeline_event_id=timeline_event_id,
-        operation_id=operation_id, logical_entity_id=logical_entity_id,
-        physical_entity_id=archive_entity_id, start=start, stop=stop,
-        record_count=record_count, segment_id=segment_id,
-        segment_revision=1, segment_state="archived",
-    )
-
-
 def append_operation_marker(
     backend: HistoryBackend, *, registry_entry_id: str, timeline_event_id: str,
     operation_id: str, entity_id: str, timestamp: str, marker: str,
@@ -303,19 +292,11 @@ def _append_deletion_intent(
 ) -> None:
     """Persist the selected action before any per-segment work begins."""
     kind = "deleted_keep_pending" if decision == "keep" else "deleted_delete_pending"
-    event_id = str(event["id"])
-    backend.append_ledger_entry(
-        make_ledger_entry(
-            registry_entry_id=str(event["registry_entry_id"]),
-            timeline_event_id=event_id,
-            operation_id=operation_id,
-            marker=kind,
-            logical_entity_id=str(event["entity_id"]),
-            physical_entity_id=str(event["entity_id"]),
-            start=str(event["event_timestamp"]),
-            stop=str(event["event_timestamp"]),
-            record_count=record_count,
-        )
+    append_operation_marker(
+        backend, registry_entry_id=str(event["registry_entry_id"]),
+        timeline_event_id=str(event["id"]), operation_id=operation_id,
+        entity_id=str(event["entity_id"]), timestamp=str(event["event_timestamp"]),
+        marker=kind, record_count=record_count,
     )
 
 
@@ -386,20 +367,11 @@ def _append_deletion_completion(
     operation_id: str,
 ) -> None:
     """Record completion after all intervals have been processed."""
-    registry_entry_id = str(event["registry_entry_id"])
-    event_id = str(event["id"])
-    backend.append_ledger_entry(
-        make_ledger_entry(
-            registry_entry_id=registry_entry_id,
-            timeline_event_id=event_id,
-            operation_id=operation_id,
-            marker=decision_kind,
-            logical_entity_id=str(event["entity_id"]),
-            physical_entity_id=str(event["entity_id"]),
-            start=str(event["event_timestamp"]),
-            stop=str(event["event_timestamp"]),
-            record_count=total_records,
-        )
+    append_operation_marker(
+        backend, registry_entry_id=str(event["registry_entry_id"]),
+        timeline_event_id=str(event["id"]), operation_id=operation_id,
+        entity_id=str(event["entity_id"]), timestamp=str(event["event_timestamp"]),
+        marker=decision_kind, record_count=total_records,
     )
 
 
@@ -605,11 +577,11 @@ def ensure_ledger(
             continue
         operation_id = job.get("operation_id")
         if not operation_id or not job.get("analysis_windows"):
-            raise ValueError("Missing persisted migration plan")
+            raise LedgerRecoveryRequired("Missing persisted migration plan")
         evidence = backend.list_ledger_entries_by_operation(operation_id)
         if not any(row["marker"] == "migration_complete" for row in evidence):
             if evidence or job["status"] == "completed":
-                raise ValueError("Prior migration requires recovery before new analysis")
+                raise LedgerRecoveryRequired(f"Prior migration {operation_id} requires recovery before new analysis")
             # The Journal claim alone cannot have modified physical data.
             continue
         for window in job["analysis_windows"]:
@@ -618,22 +590,24 @@ def ensure_ledger(
                     and row["segment_revision"] == window["segment_revision"] + 1
                     and row["physical_entity_id"] == job["new_entity_id"]
                     and row["segment_state"] == "normal" for row in evidence):
-                raise ValueError("Missing Ledger evidence for completed migration")
+                raise LedgerRecoveryRequired("Missing Ledger evidence for completed migration")
             if window["unknown_target_records"] and not any(
                     row["segment_id"] == window.get("target_segment_id")
                     and row["segment_revision"] == 1
                     and row["segment_state"] in {"archived", "deleted"} for row in evidence):
-                raise ValueError("Missing Ledger conflict resolution evidence")
+                raise LedgerRecoveryRequired("Missing Ledger conflict resolution evidence")
 
+    known_keys = set(states)
+    changed = False
     for interval in _logical_intervals(ordered):
         start, stop = str(interval["start"]), str(interval["stop"])
         entity_id = str(interval["entity_id"])
         key = (entity_id, start, stop)
-        if key in states:
+        if key in known_keys:
             continue
         sid = observed_segment_id(registry_entry_id, entity_id, start, stop)
         if backend.list_ledger_entries_by_segment(sid):
-            raise ValueError("Observed segment already has conflicting ownership evidence")
+            raise LedgerRecoveryRequired("Observed segment already has conflicting ownership evidence")
         record_count = backend.count_records(entity_id, start=start, stop=stop)
         if not record_count:
             continue
@@ -643,7 +617,7 @@ def ensure_ledger(
         for row in prior_rows:
             if (row["record_type"] == "segment" and row["start"] < stop and start < row["stop"]
                     and row["segment_id"] != sid):
-                raise ValueError("Observed interval overlaps existing Ledger evidence")
+                raise LedgerRecoveryRequired("Observed interval overlaps existing Ledger evidence")
         containing_event = next((event for event in ordered
                                  if event["event_timestamp"] == stop), ordered[-1])
         append_segment_state(
@@ -654,10 +628,10 @@ def ensure_ledger(
             start=start, stop=stop, record_count=record_count,
             segment_id=sid, segment_revision=1,
         )
-        entries = backend.list_ledger_entries(registry_entry_id)
-        states = owner_interval_states(entries, registry_entry_id)
+        known_keys.add(key)
+        changed = True
 
-    return entries
+    return backend.list_ledger_entries(registry_entry_id) if changed else entries
 
 
 def prepare_deletion_history(

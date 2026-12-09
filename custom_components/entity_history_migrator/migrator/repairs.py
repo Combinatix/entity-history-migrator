@@ -18,7 +18,6 @@ from ..const import (
     DOMAIN,
     STATUS_APPROVED_CUSTOM_TARGET,
     STATUS_APPROVED_DELETE,
-    STATUS_APPROVED_MERGE,
     STATUS_IGNORED,
 )
 from .journal import JournalEntry, ProcessingJournal
@@ -207,12 +206,12 @@ def _physical_quantity_label(entry: JournalEntry) -> str:
     return ", ".join(labels) if labels else "Not identified"
 
 
-def _units_compatible_label(entry: JournalEntry) -> str:
+def _units_compatible_label() -> str:
     """Return the already analyzed merge unit-safety result for the UI."""
     return "Not evaluated (Merge disabled)"
 
 
-def _merge_note(entry: JournalEntry) -> str:
+def _merge_note() -> str:
     """Explain the temporary development restriction."""
     return ("**Merge is temporarily unavailable in this development build.** "
             "Choose Delete, Rename historical data, or Ignore instead.")
@@ -427,7 +426,7 @@ class HistoryConflictRepairFlow(RepairsFlow):
             "source_units": _historical_units(current, "source_units"),
             "target_units": _historical_units(current, "target_units"),
             "physical_quantity": _physical_quantity_label(current),
-            "units_compatible": _units_compatible_label(current),
+            "units_compatible": _units_compatible_label(),
             "source_measurements": _format_count(
                 int(current.get("source_measurements", 0))
             ),
@@ -438,7 +437,7 @@ class HistoryConflictRepairFlow(RepairsFlow):
             "unknown_target_records": _format_count(
                 int(current.get("unknown_target_records", 0))
             ),
-            "merge_note": _merge_note(current),
+            "merge_note": _merge_note(),
         }
         placeholders["source_history"] = await _async_history_details(
             self.hass, backend, source_ids, _history_cache(self)
@@ -512,18 +511,20 @@ class HistoryConflictRepairFlow(RepairsFlow):
     ) -> RepairsFlowResult:
         return await self.async_step_init()
 
-    async def async_step_delete(
-        self, user_input: dict[str, Any] | None = None
-    ) -> RepairsFlowResult:
+    async def _async_conflict_confirmation(self, step: str) -> RepairsFlowResult:
         current = self._current_entry()
         if current is None:
             return self.async_abort(reason="already_resolved")
-        placeholders = await self._async_placeholders(current)
         return self.async_show_menu(
-            step_id="delete",
-            menu_options=["confirm_delete", "back_to_conflict"],
-            description_placeholders=placeholders,
+            step_id=step,
+            menu_options=[f"confirm_{step}", "back_to_conflict"],
+            description_placeholders=await self._async_placeholders(current),
         )
+
+    async def async_step_delete(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        return await self._async_conflict_confirmation("delete")
 
     async def async_step_confirm_delete(
         self, user_input: dict[str, Any] | None = None
@@ -535,15 +536,7 @@ class HistoryConflictRepairFlow(RepairsFlow):
     async def async_step_ignore(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        current = self._current_entry()
-        if current is None:
-            return self.async_abort(reason="already_resolved")
-        placeholders = await self._async_placeholders(current)
-        return self.async_show_menu(
-            step_id="ignore",
-            menu_options=["confirm_ignore", "back_to_conflict"],
-            description_placeholders=placeholders,
-        )
+        return await self._async_conflict_confirmation("ignore")
 
     async def async_step_confirm_ignore(
         self, user_input: dict[str, Any] | None = None
@@ -799,8 +792,8 @@ class EntityDeletionRepairFlow(RepairsFlow):
     ) -> RepairsFlowResult:
         return await self.async_step_init()
 
-    async def async_step_delete_history(
-        self, user_input: dict[str, Any] | None = None
+    async def _async_review_history_decision(
+        self, decision: Literal["delete", "keep"],
     ) -> RepairsFlowResult:
         loaded = self._loaded_data()
         if loaded is None:
@@ -808,42 +801,10 @@ class EntityDeletionRepairFlow(RepairsFlow):
         _, journal, timeline, backend, event = loaded
         if backend.storage_identity != self._storage_identity:
             return self.async_abort(reason="deletion_target_changed")
-        if not backend.write_enabled or not backend.capabilities.supports_delete:
+        if decision == "delete" and (
+            not backend.write_enabled or not backend.capabilities.supports_delete
+        ):
             return self.async_abort(reason="deletion_write_disabled")
-        try:
-            decision_state, self._approved = await self._plan(journal, timeline, backend, event)
-            if decision_state in {"keep_complete", "delete_complete"}:
-                async_remove_deletion_issue(self.hass, event)
-                return self.async_abort(reason="already_resolved")
-        except Exception:  # noqa: BLE001
-            _LOGGER.exception("Could not inspect deleted entity history")
-            return self.async_abort(reason="history_backend_unavailable")
-        placeholders = await self._async_placeholders(
-            summarize_deletion_segments(self._approved),
-            str(event["entity_id"]),
-            backend,
-            [str(event["entity_id"])] + [
-                str(segment["physical_entity_id"])
-                for segment in self._approved
-                if int(segment["record_count"]) > 0
-            ],
-        )
-        return self.async_show_menu(
-            step_id="delete_history",
-            menu_options=["confirm_delete_history", "back_to_deletion"],
-            description_placeholders=placeholders,
-        )
-
-    async def async_step_keep_history(
-        self, user_input: dict[str, Any] | None = None
-    ) -> RepairsFlowResult:
-        """Show an explicit confirmation before keeping deleted entity history."""
-        loaded = self._loaded_data()
-        if loaded is None:
-            return self.async_abort(reason="integration_not_loaded")
-        _, journal, timeline, backend, event = loaded
-        if backend.storage_identity != self._storage_identity:
-            return self.async_abort(reason="deletion_target_changed")
         try:
             decision_state, plan = await self._plan(journal, timeline, backend, event)
             if decision_state in {"keep_complete", "delete_complete"}:
@@ -852,6 +813,8 @@ class EntityDeletionRepairFlow(RepairsFlow):
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Could not inspect deleted entity history")
             return self.async_abort(reason="history_backend_unavailable")
+        if decision == "delete":
+            self._approved = plan
         placeholders = await self._async_placeholders(
             summarize_deletion_segments(plan),
             str(event["entity_id"]),
@@ -862,11 +825,22 @@ class EntityDeletionRepairFlow(RepairsFlow):
                 if int(segment["record_count"]) > 0
             ],
         )
+        step = f"{decision}_history"
         return self.async_show_menu(
-            step_id="keep_history",
-            menu_options=["confirm_keep_history", "back_to_deletion"],
+            step_id=step,
+            menu_options=[f"confirm_{step}", "back_to_deletion"],
             description_placeholders=placeholders,
         )
+
+    async def async_step_delete_history(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        return await self._async_review_history_decision("delete")
+
+    async def async_step_keep_history(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        return await self._async_review_history_decision("keep")
 
     async def _async_queue_decision(
         self, decision: Literal["delete", "keep"],
