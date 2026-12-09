@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.4-dev.4 (refactoring and recovery-safety candidate, not released)  
+**Current source:** 0.9.4 (feature-branch milestone build, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-09
 
@@ -37,7 +37,9 @@ Owner-approved build (2026-12-06). Add entity/time Known/Unknown/Foreign scope s
 
 Compatible units belong to one history scope; no measurement-scoped migration or Ledger partitioning. Preserve all original measurements and use Flux's default tag inference rather than a restricted tag list. A separate disposable-bucket COPY/DELETE test is provided; complete content verification remains pending. Selected runtime tests passed: clean start, marker verification on reload, 15/15 diagnostics, Rename, Delete, and preservation of 12 counter values in an unmonitored gap with three persisted unchecked scopes. Both static and native CI passed after the test-only fix. See [TESTS](TESTS.md#093--ownership-infrastructure-runtime-evidence-2026-12-06). New conflict rules, gap evaluation, ownership transfer, and aggregated Repairs are not activated.
 
-### 0.9.4 — Segment-based Ledger (development candidate)
+### 0.9.4 — Segment-based Ledger (milestone build)
+
+Owner approved the non-dev milestone build on 2026-12-09 after selected dev.4 runtime regressions passed. See [TESTS](TESTS.md#094-dev4--runtime-evidence-2026-12-09). The exact milestone package still requires CI and installation verification. The previously approved 1-second inter-job delay and clarified Clear Scan log are included; schemas remain unchanged. No main merge or public release. The owner also agreed to clean monitoring stop on HA shutdown (retain 60-second heartbeat) and event-driven diagnostic state publication instead of polling. Both remain planned for subsequent refactoring, not included in 0.9.4.
 
 **Implementation checkpoint:** 0.9.4-dev.1 introduced the segment model and whole-segment Worker paths; all three CI jobs passed. The owner confirmed rejection of the old Journal on 2026-12-09. 0.9.4-dev.2 adds independently versioned metadata admission and confirmed Reset Repair with backup and coordinated dependencies. Merge stays disabled. CI passed for dev.2; selected HA runtime regressions passed, but opening the target conflict Repair failed. The approved dev.3 hotfix corrects the dialog and adds a regression test without schema or ownership changes. Corrected CI passed and the owner confirmed the existing Repair opens, with Merge disabled. Runtime Archive of a tracked foreign target was then rejected before physical writes by the Ledger overlap guard (EH-072). The old analysis labels target records as Unknown even when they have another proven owner. Preserve this guard and defer the functional resolution to the agreed 0.9.5 ownership workflow, rather than adding a bypass to 0.9.4. Conflict Delete and untracked-target Archive/Delete remain unverified in live HA; full acceptance is not claimed. See [TESTS](TESTS.md) for evidence and pending acceptance.
 

@@ -1,6 +1,6 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.4-dev.4 · **Updated:** 2026-12-09
+**Source candidate:** 0.9.4 · **Updated:** 2026-12-09
 
 Technical reference for the current source, component boundaries and history operations. The final design section preserves both the segment-model specification and the deferred ownership policy. CI and runtime acceptance are recorded separately. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
 
@@ -410,7 +410,7 @@ Use explicit new-format schema validation, not silent fallback, after the delibe
 
 ### 0.9.5 — Ownership analysis and decision rules
 
-Agreed with the owner on 2026-12-08; planned, not implemented. These rules supersede the earlier 2026-12-06 conflict and Merge eligibility design. The complete agreed rules below are retained and deferred to 0.9.5, after the segment-based Ledger is validated. Do not activate them in 0.9.4-dev.1. The repository source candidate is 0.9.4-dev.4, a refactoring and recovery-safety candidate with unchanged schemas and ownership rules. The deferred rules are not activated.
+Agreed with the owner on 2026-12-08; planned, not implemented. These rules supersede the earlier 2026-12-06 conflict and Merge eligibility design. The complete agreed rules below are retained and deferred to 0.9.5, after the segment-based Ledger is validated. Do not activate them in 0.9.4-dev.1. The repository source is 0.9.4, consolidating the dev.1–dev.4 work with unchanged dev.4 schemas and ownership rules. The deferred rules are not activated.
 
 #### Terminology and authority
 
@@ -597,3 +597,6 @@ Earlier proposals (per-entity continuation, stop on systemic failure, no automat
 ### 0.9.4-dev.4 — Review implementation boundary
 
 The owner-approved [source review](REVIEW_0.9.4-dev.3_2026-12-09.md) led to the dev.4 cleanup described in CHANGELOG and TESTS. One Worker and one existing Journal remain; no schema bump. Do not equate this with completion of every review finding: obsolete partial-write recovery UI, full exact-content verification, full-history versus reviewed-range display, automatic archive Ignore registration, and the new ownership/target decision policy remain pending. A safe rejection of EH-072 is intentional. Other Store writers retain their existing implementation; HA Store's possible suppressed save failure should be reviewed separately for Timeline, Monitoring and Orphanic. No source release until CI and owner runtime acceptance.
+
+
+The 0.9.4 milestone retains the tested dev.4 engine, with the approved 1-second inter-job delay and clarified Clear Scan trace. Future refactoring shall connect the existing clean monitoring-stop routine to HA shutdown, with idempotent serialized teardown and verified durable persistence; keep the 60-second heartbeat. Replace diagnostic sensor and binary sensor polling with state-change notifications and immediate state publication, preserving Worker idle polling and configurable settling delay. These changes are not implemented in 0.9.4. See ROADMAP and TESTS for acceptance and limitations.

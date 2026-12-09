@@ -1,8 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-09 (0.9.4-dev.4 candidate)  
+**Last updated:** 2026-12-09 (0.9.4 milestone build)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.4-dev.4` (CI and runtime confirmation pending at source commit)  
+**Feature-branch candidate:** `0.9.4` (exact build CI and installation confirmation pending at source commit)  
+**Previous candidate:** `0.9.4-dev.4` (selected runtime regressions passed; limitations below)  
 **Previous candidate:** `0.9.4-dev.3` (CI passed; Repair opens; tracked foreign target Archive blocked by Ledger protection)  
 **Previous candidate:** `0.9.4-dev.2` (selected runtime regressions passed; conflict Repair initialization failed)  
 **Previous build:** `0.9.3` (selected runtime regressions PASS; corrected CI PASS; complete database safety pending)  
@@ -504,3 +505,32 @@ Owner-approved 2026-12-09. No schema reset is required when upgrading valid dev.
 | Obsolete interrupted migration | NOT TESTED | Deterministic missing/unfinished Ledger evidence now fails closed rather than retrying. Full recovery/re-review of obsolete partial migrations is still not implemented. |
 
 Full per-operation content equality, safe recovery across lifecycle changes, malformed metadata scenarios beyond the new tests, and exact target ownership resolution remain open. No schema changes and no release approval.
+
+
+### 0.9.4-dev.4 — Runtime evidence, 2026-12-09
+
+Installed source `1e62c94baa26a645ecb1399dd4b75f717deb0c89`; [CI 48321089044](https://github.com/Combinatix/entity-history-migrator/actions/runs/48321089044) passed all three jobs. Runtime results below refer to that artifact, not subsequent timing/logging changes. Private identifiers omitted. The earlier acceptance matrix records the original pre-test plan.
+
+| ID | Scenario | Version | Status | Result / evidence |
+|---|---|---|---|---|
+| ST-022 | Static, native HA and disposable InfluxDB regression/package | 0.9.4-dev.4 | **PASS** | Installed source CI above; includes staged Journal, native envelope/contract, deletion review, reset marker and batch lookup regressions. |
+| EH-074 | Upgrade existing metadata | 0.9.4-dev.4 | **PASS** | 19:23 UTC: Ledger verified, monitoring recovered, Worker started without schema reset. |
+| EH-075 | Initial and repeated Rename | 0.9.4-dev.4 | **PASS** | 19:40–19:42 UTC: first 20 records, then 60 across two segments; same UUID revisions advance, COPY/DELETE verified. |
+| EH-076 | Delete + Keep + Restore with pending Rename | 0.9.4-dev.4 | **PASS** | 19:46–19:47 UTC: pending rename did not write before deletion, Keep completed, same Registry identity restored. Independent Grafana check found 90 records under the former alias and 30 under the restored alias. |
+| EH-077 | Reunify known history, then rename back | 0.9.4-dev.4 | **PASS** | Five segments / 140 records, then six / 165; revisions advanced and COPY/DELETE verified in trace. No independent post-migration content comparison. |
+| EH-078 | Explicit deletion of known history | 0.9.4-dev.4 | **PASS** | 55 records, terminal deleted revision with zero remaining count, intent and completion evidence; trace verification only. |
+| EH-079 | Rapid repeated Rename and reload gaps | 0.9.4-dev.4 | **PASS** | Only latest revision analyzed and written; ten segments, 350 records. Unknown intervals deferred. |
+| EH-080 | HA restart and integration reload monitoring | 0.9.4-dev.4 | **PASS (conservative recovery); limitation** | Restart recovered last heartbeat, conservative gap 74.812 s, later migration 390 records across 12 segments. Reload recorded clean stop/start with 32.235 ms gap. HA shutdown does not call clean monitoring stop; future refactor agreed. |
+| EH-081 | Orphanic blocked after failed migration | 0.9.4-dev.4 | **FAIL (recovery UX)** | Failed migration without Repair blocks scan, Issue #9. A new rename to unused alias completed two owned segments / 10 records and cleared blocker; this is not recovery of a partially executed write. |
+| EH-082 | Non-overlapping target history | 0.9.4-dev.4 | **FAIL (known limitation)** | 20:46 UTC: target had 115 older records outside analyzed window, no conflict Repair, 30 owned records migrated automatically. Full-history detection deferred to 0.9.5, Issue #2. |
+| EH-083 | Separate owned and unrelated history on rename back | 0.9.4-dev.4 | **PASS** | 20:49 UTC: migrated 60 owned records (30+5+25) in three segments, 31 ms monitoring gap deferred. Owner confirmed Orphanic still found exactly the original 115 unrelated records. |
+| EH-084 | Ignore List add/remove | 0.9.4-dev.4 | **PASS — user confirmed** | 20:53 UTC: remove-ignore triggers scan, 542 physical IDs, 129 orphans, 117 ignored; scan took 11.761 s. |
+| EH-085 | Clear Scan and rescan | 0.9.4-dev.4 | **PASS** | 20:57–21:01 UTC: clear cache of 129 items; rescan again finds 129 orphans, 117 ignored. |
+| EH-086 | Clear selected and rescan | 0.9.4-dev.4 | **PASS** | 21:02 UTC: clear 11 active items, one with 115 records remains; owner confirms all 12 active items return on rescan. |
+| EH-087 | Reload, Ignore List persistence and scan | 0.9.4-dev.4 | **PASS — user confirmed** | 117 ignored entries retained, cache empty and status not_scanned; after scan 12 active items in Repairs. |
+| EH-088 | Registry Rename invalidates Orphanic cache | 0.9.4-dev.4 | **PASS** | EH-082 trace includes CLEAR SCAN source=Migrator count=129 before the Registry lifecycle change. |
+| EH-089 | Untracked overlapping target Archive/Delete and interrupted-write recovery | 0.9.4-dev.4 | **NOT TESTED** | No safe runtime fixture exercised these paths. Do not equate unrelated non-overlapping history preservation with conflict resolution. |
+| ST-023 | Timing and trace wording follow-up | 0.9.4-dev.4 | **PASS (CI)** | Source `87c3ef8bccb2035942d857a37fceedf5fada71ae`, [CI 48404014118](https://github.com/Combinatix/entity-history-migrator/actions/runs/48404014118) successful. 1-second inter-job delay and cleared_records wording not installed during above runtime tests. |
+| ST-024 | Exact milestone package | 0.9.4 | **NOT TESTED** | Exact new source CI/package and subsequent HA installation verification required. |
+
+The milestone does not claim general production safety. Count-based runtime checks are not exact-content comparisons. Merge remains disabled; full target resolution, actionable failed-migration recovery, interrupted-write recovery across lifecycle changes and archive Ignore List registration remain open.

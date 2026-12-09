@@ -2,6 +2,14 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.4 — 2026-12-09 — Segment-based Ledger milestone
+
+- Consolidate the four development builds into the owner-approved 0.9.4 milestone package on the feature branch. Retain the segment-based Ledger, explicit metadata Reset Repair, conflict Repair hotfix and recovery-safety refactoring.
+- Include the previously approved 1-second Worker inter-job delay and clarify the Orphanic CLEAR SCAN trace field as `cleared_records`. No additional engine or schema changes.
+- Selected dev.4 runtime regressions passed, including repeated Rename, Keep/Restore, Delete, monitoring gaps, separation of owned and unrelated history, and Orphanic cache/Ignore List behavior. See TESTS for exact evidence and limitations.
+- Merge stays disabled. Full target-history detection, foreign-target resolution, obsolete partial-write recovery and exact runtime content verification remain open. Clean HA shutdown monitoring and event-driven diagnostic updates are deferred to a subsequent refactoring.
+- Journal 4, Ledger 2, Timeline/Monitoring/Orphanic 1 are unchanged from dev.2–dev.4. No reset for valid dev.4 metadata. Exact 0.9.4 CI and runtime installation checks are pending. This is a development milestone, not a public release or main merge.
+
 ## 0.9.4-dev.4 — 2026-12-09 — Refactoring and recovery safety
 
 - Reduce the Worker inter-job delay from 10 seconds to 1 second, as approved during dev.4 runtime testing. The configurable migration settling delay and 5-second idle polling interval remain unchanged. This source revision requires separate CI/runtime confirmation from the earlier dev.4 artifact.
