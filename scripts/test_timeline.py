@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from copy import deepcopy
 import asyncio
 import json
 import hashlib
@@ -15,7 +16,7 @@ from uuid import uuid4
 
 def run_tests(component):
     scope = {
-        "asyncio": asyncio, "json": json, "hashlib": hashlib, "uuid4": uuid4, "Any": Any, "datetime": datetime,
+        "deepcopy": deepcopy, "asyncio": asyncio, "json": json, "hashlib": hashlib, "uuid4": uuid4, "Any": Any, "datetime": datetime,
         "Literal": Literal, "NotRequired": NotRequired, "TypedDict": TypedDict,
         "HomeAssistant": object, "TIMELINE_STORAGE_VERSION": 1, "UTC": UTC, "timedelta": timedelta,
         "TIMELINE_STORAGE_KEY": "isolated.timeline",
@@ -44,7 +45,8 @@ def run_tests(component):
             isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and
             (t.id.startswith("STATUS_") or t.id == "JOURNAL_SCHEMA") for t in n.targets))
     execute(component / "migrator" / "journal.py", lambda n:
-            isinstance(n, ast.ClassDef) and n.name == "ProcessingJournal")
+            (isinstance(n, ast.ClassDef) and n.name == "ProcessingJournal")
+            or (isinstance(n, ast.Assign) and any(isinstance(x, ast.Name) and x.id in {"_ACTIVE_STATUSES", "_MERGE_DISABLED"} for x in n.targets)))
 
     # Exercise the production Ledger audit filtering and write-plan admission
     # without any database or Home Assistant runtime.

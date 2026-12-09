@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+import json
 import logging
+from pathlib import Path
 from uuid import uuid4
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
@@ -38,8 +41,34 @@ from .ownership import GapCheck
 
 if TYPE_CHECKING:
     from .ledger import DeletionSegment
+    from ..worker import AnalysisResult
 
 _LOGGER = logging.getLogger(__name__.replace('.migrator.', '.engine.'))
+
+_ACTIVE_STATUSES = frozenset({
+    STATUS_PENDING, STATUS_ANALYZING, STATUS_READY, STATUS_MIGRATING,
+    STATUS_APPROVED_CUSTOM_TARGET, STATUS_APPROVED_DELETE, STATUS_APPROVED_MERGE,
+    STATUS_RETRY, STATUS_CONFLICT,
+})
+_MERGE_DISABLED = "Merge is disabled in this development build"
+
+
+class VerifiedJournalStore(Store[dict[str, Any]]):
+    """Use HA Store with atomic replacement and verify the actual saved envelope."""
+
+    async def async_save(self, data: dict[str, Any]) -> None:
+        await super().async_save(data)
+        # HA Store can log a WriteError without raising, or defer a shutdown
+        # save. Neither is sufficient evidence to admit a physical write.
+        await self.hass.async_add_executor_job(self._verify_saved, data)
+
+    def _verify_saved(self, data: dict[str, Any]) -> None:
+        envelope = json.loads(Path(self.path).read_bytes())
+        if envelope != {
+            "version": self.version, "minor_version": self.minor_version,
+            "key": self.key, "data": data,
+        }:
+            raise OSError("Journal save could not be verified on disk")
 
 
 class JournalEntry(TypedDict):
@@ -83,7 +112,6 @@ class JournalEntry(TypedDict):
     write_expected_target_records: NotRequired[int]
     analysis_windows: NotRequired[list[dict[str, Any]]]
     unknown_intervals: NotRequired[list[dict[str, str]]]
-    merge_adoption_plan: NotRequired[list[dict[str, Any]]]
 
 
 class DeletionRequest(TypedDict):
@@ -102,11 +130,19 @@ class DeletionRequest(TypedDict):
 class ProcessingJournal:
     """Mutable processing state linked to immutable timeline event IDs."""
 
+    _storage_failed = False
+
+    @property
+    def healthy(self) -> bool:
+        return not self._storage_failed
+
     def __init__(self, hass: HomeAssistant) -> None:
-        self._store = Store[dict[str, Any]](
+        self._store = VerifiedJournalStore(
             hass,
             JOURNAL_STORAGE_VERSION,
             JOURNAL_STORAGE_KEY,
+            atomic_writes=True,
+            serialize_in_event_loop=False,
         )
         self._entries: list[JournalEntry] = []
         self._deletion_requests: list[DeletionRequest] = []
@@ -151,17 +187,18 @@ class ProcessingJournal:
     async def async_reconcile(self, timeline: EntityTimeline) -> None:
         """Reconcile processing state with the immutable timeline after startup."""
         async with self._lock:
+            entries = [dict(item) for item in self._entries]
             changed = False
-            existing_ids = {entry["timeline_event_id"] for entry in self._entries}
+            existing_ids = {entry["timeline_event_id"] for entry in entries}
             grouped = timeline.rename_grouped()
             known_revisions = {event["id"] for events in grouped.values() for event in events}
             deletion_ids = {event["id"] for event in timeline.deletion_events()}
-            if (len(existing_ids) != len(self._entries)
+            if (len(existing_ids) != len(entries)
                     or not existing_ids <= known_revisions
                     or any(req["event_id"] not in deletion_ids for req in self._deletion_requests)):
                 raise ValueError("Journal does not match Timeline; restore matching metadata")
             by_registry: dict[str, list[JournalEntry]] = {}
-            for entry in self._entries:
+            for entry in entries:
                 by_registry.setdefault(entry["registry_entry_id"], []).append(entry)
 
             # Add missing audit rows. Old revisions with no persisted processing
@@ -176,7 +213,7 @@ class ProcessingJournal:
                         STATUS_PENDING if event["id"] == latest_id else STATUS_SUPERSEDED
                     )
                     new_entry = self._new_entry(event, status=status)
-                    self._entries.append(new_entry)
+                    entries.append(new_entry)
                     by_registry.setdefault(registry_entry_id, []).append(new_entry)
                     existing_ids.add(event["id"])
                     changed = True
@@ -188,16 +225,7 @@ class ProcessingJournal:
                 for entry in by_registry.get(registry_entry_id, ()):
 
                     if entry["timeline_event_id"] != latest_id:
-                        if entry["status"] in {
-                            STATUS_PENDING,
-                            STATUS_ANALYZING,
-                            STATUS_MIGRATING,
-                            STATUS_APPROVED_CUSTOM_TARGET,
-                            STATUS_APPROVED_DELETE,
-                            STATUS_APPROVED_MERGE,
-                            STATUS_RETRY,
-                            STATUS_CONFLICT,
-                        }:
+                        if entry["status"] in _ACTIVE_STATUSES:
                             entry["status"] = STATUS_SUPERSEDED
                             entry["next_retry_at"] = None
                             changed = True
@@ -231,34 +259,26 @@ class ProcessingJournal:
                         changed = True
 
             if changed:
-                await self._async_save_locked()
+                await self._async_save_locked(entries=entries)
 
     async def async_register_rename_revision(self, event: TimelineEvent) -> JournalEntry:
         """Create pending state for a new revision and supersede older active work."""
         async with self._lock:
-            for entry in self._entries:
+            entries = [dict(item) for item in self._entries]
+            for entry in entries:
                 if (
                     entry["registry_entry_id"] == event["registry_entry_id"]
                     and entry["timeline_event_id"] != event["id"]
                     and entry["status"]
-                    in {
-                        STATUS_PENDING,
-                        STATUS_ANALYZING,
-                        STATUS_MIGRATING,
-                        STATUS_APPROVED_CUSTOM_TARGET,
-                        STATUS_APPROVED_DELETE,
-                        STATUS_APPROVED_MERGE,
-                        STATUS_RETRY,
-                        STATUS_CONFLICT,
-                    }
+                    in _ACTIVE_STATUSES
                 ):
                     entry["status"] = STATUS_SUPERSEDED
                     entry["next_retry_at"] = None
 
             new_entry = self._new_entry(event, status=STATUS_PENDING)
-            self._entries.append(new_entry)
-            await self._async_save_locked()
-            return dict(new_entry)
+            entries.append(new_entry)
+            await self._async_save_locked(entries=entries)
+            return deepcopy(new_entry)
 
     async def async_claim_next(
         self,
@@ -295,13 +315,15 @@ class ProcessingJournal:
             if not candidates:
                 return None
 
-            entry = min(candidates, key=lambda item: item["rename_timestamp"])
+            selected = min(candidates, key=lambda item: item["rename_timestamp"])
+            entries = [dict(item) for item in self._entries]
+            entry = self._find(selected["timeline_event_id"], entries)
             entry["status"] = STATUS_ANALYZING
             entry["attempts"] += 1
             entry["last_error"] = None
             entry["next_retry_at"] = None
-            await self._async_save_locked()
-            return dict(entry)
+            await self._async_save_locked(entries=entries)
+            return deepcopy(entry)
 
     async def _async_claim_write(
         self, timeline: EntityTimeline, status: str, operation: str,
@@ -315,13 +337,14 @@ class ProcessingJournal:
                 entry for entry in self._entries
                 if entry["status"] == status
                 and int(entry.get("unknown_target_records" if conflict else "source_records", 0)) > 0
-                and (operation != "merge" or bool(entry.get("merge_allowed", False)))
                 and (operation != "custom_target" or bool(entry.get("custom_target_entity_id")))
                 and timeline.latest_rename_revision(entry["registry_entry_id"]) == entry["timeline_event_id"]
             ]
             if not candidates:
                 return None
-            entry = min(candidates, key=lambda item: item["rename_timestamp"])
+            selected = min(candidates, key=lambda item: item["rename_timestamp"])
+            entries = [dict(item) for item in self._entries]
+            entry = self._find(selected["timeline_event_id"], entries)
             entry["status"] = STATUS_MIGRATING
             entry["write_operation"] = operation
             entry.setdefault("operation_id", str(uuid4()))
@@ -331,14 +354,15 @@ class ProcessingJournal:
             if conflict:
                 entry.setdefault("write_expected_target_records", int(entry.get("unknown_target_records", 0)))
             entry.setdefault("write_started_at", datetime.now(UTC).isoformat())
-            if operation in {"custom_target", "delete"}:
-                for window in entry.get("analysis_windows", []):
+            if conflict:
+                entry["analysis_windows"] = deepcopy(entry.get("analysis_windows", []))
+                for window in entry["analysis_windows"]:
                     if window["unknown_target_records"]:
                         window.setdefault("target_segment_id", str(uuid4()))
             entry["last_error"] = None
             entry["next_retry_at"] = None
-            await self._async_save_locked()
-            return dict(entry)
+            await self._async_save_locked(entries=entries)
+            return deepcopy(entry)
 
     async def async_claim_ready_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
         return await self._async_claim_write(timeline, STATUS_READY, "ready")
@@ -359,7 +383,8 @@ class ProcessingJournal:
     ) -> bool:
         """Persist successful completion only if the revision is still current."""
         async with self._lock:
-            entry = self._find(timeline_event_id)
+            entries = [dict(item) for item in self._entries]
+            entry = self._find(timeline_event_id, entries)
             if (
                 timeline.latest_rename_revision(entry["registry_entry_id"])
                 != timeline_event_id
@@ -368,14 +393,14 @@ class ProcessingJournal:
                 entry["last_error"] = (
                     "Write completed after a newer rename revision appeared"
                 )
-                await self._async_save_locked()
+                await self._async_save_locked(entries=entries)
                 return False
 
             entry["status"] = STATUS_COMPLETED
             entry["last_error"] = None
             entry["next_retry_at"] = None
             entry["write_completed_at"] = datetime.now(UTC).isoformat()
-            await self._async_save_locked()
+            await self._async_save_locked(entries=entries)
             return True
 
     async def async_mark_write_failed(
@@ -385,13 +410,14 @@ class ProcessingJournal:
     ) -> None:
         """Persist a write failure without automatic retry."""
         async with self._lock:
-            entry = self._find(timeline_event_id)
+            entries = [dict(item) for item in self._entries]
+            entry = self._find(timeline_event_id, entries)
             if entry["status"] == STATUS_SUPERSEDED:
                 return
             entry["status"] = STATUS_FAILED
             entry["last_error"] = f"Write failed: {error}"
             entry["next_retry_at"] = None
-            await self._async_save_locked()
+            await self._async_save_locked(entries=entries)
 
     async def async_finish(
         self,
@@ -399,28 +425,12 @@ class ProcessingJournal:
         *,
         status: str,
         analyzed_at: str,
-        duration_seconds: float,
-        window_count: int,
-        ready_windows: int,
-        no_source_windows: int,
-        conflict_windows: int,
-        source_records: int,
-        unknown_target_records: int,
-        source_measurements: int,
-        unknown_target_measurements: int,
-        source_units: list[str],
-        target_units: list[str],
-        current_unit: str | None,
-        current_unit_known: bool,
-        merge_allowed: bool,
-        merge_block_reason: str | None,
-        windows: list[dict[str, Any]],
-        unknown_intervals: list[dict[str, str]] | None = None,
-        gap_checks: list[GapCheck] | None = None,
+        result: AnalysisResult,
     ) -> bool:
         """Persist analysis unless the revision became obsolete meanwhile."""
         async with self._lock:
-            entry = self._find(timeline_event_id)
+            entries = [dict(item) for item in self._entries]
+            entry = self._find(timeline_event_id, entries)
 
             if entry["status"] == STATUS_SUPERSEDED:
                 return False
@@ -429,26 +439,22 @@ class ProcessingJournal:
             entry["last_error"] = None
             entry["next_retry_at"] = None
             entry["analyzed_at"] = analyzed_at
-            entry["duration_seconds"] = round(duration_seconds, 3)
-            entry["window_count"] = window_count
-            entry["ready_windows"] = ready_windows
-            entry["no_source_windows"] = no_source_windows
-            entry["conflict_windows"] = conflict_windows
-            entry["source_records"] = source_records
-            entry["unknown_target_records"] = unknown_target_records
-            entry["source_measurements"] = source_measurements
-            entry["unknown_target_measurements"] = unknown_target_measurements
-            entry["source_units"] = sorted(set(source_units))
-            entry["target_units"] = sorted(set(target_units))
-            entry["current_unit"] = current_unit
-            entry["current_unit_known"] = current_unit_known
+            entry["duration_seconds"] = round(result["duration_seconds"], 3)
+            entry["window_count"] = len(result["windows"])
+            for key in ("ready_windows", "no_source_windows", "conflict_windows",
+                        "source_records", "unknown_target_records", "source_measurements",
+                        "unknown_target_measurements", "current_unit", "current_unit_known"):
+                entry[key] = result[key]
+            entry["source_units"] = sorted(set(result["source_units"]))
+            entry["target_units"] = sorted(set(result["target_units"]))
             entry["merge_allowed"] = False
-            entry["merge_block_reason"] = "Merge is disabled in 0.9.4-dev.1"
-            entry["unknown_intervals"] = [dict(item) for item in (unknown_intervals or [])]
-            for check in gap_checks or ():
+            entry["merge_block_reason"] = _MERGE_DISABLED
+            entry["unknown_intervals"] = deepcopy(result["unknown_intervals"])
+            checks = dict(self._gap_checks)
+            for check in result["gap_checks"]:
                 if check["registry_entry_id"] != entry["registry_entry_id"] or check["status"] != "unchecked":
                     raise ValueError("Invalid unevaluated monitoring gap scope")
-                self._gap_checks.setdefault(check["scope_id"], check)
+                checks.setdefault(check["scope_id"], deepcopy(check))
             entry["analysis_windows"] = [
                 {
                     "entity_id": str(window["entity_id"]),
@@ -468,45 +474,36 @@ class ProcessingJournal:
                         window.get("unknown_target_measurements", 0)
                     ),
                 }
-                for window in windows
+                for window in result["windows"]
             ]
             entry.pop("custom_target_entity_id", None)
-            await self._async_save_locked()
+            await self._async_save_locked(entries=entries, gap_checks=checks)
             return True
 
     async def async_mark_superseded(self, timeline_event_id: str) -> None:
         """Mark an obsolete revision as superseded."""
         async with self._lock:
-            entry = self._find(timeline_event_id)
+            entries = [dict(item) for item in self._entries]
+            entry = self._find(timeline_event_id, entries)
             entry["status"] = STATUS_SUPERSEDED
             entry["next_retry_at"] = None
-            await self._async_save_locked()
+            await self._async_save_locked(entries=entries)
 
     async def async_close_registry_entry(self, registry_entry_id: str) -> None:
         """Supersede unfinished rename work after the registry entry is deleted."""
-        active = {
-            STATUS_PENDING,
-            STATUS_ANALYZING,
-            STATUS_MIGRATING,
-            STATUS_APPROVED_CUSTOM_TARGET,
-            STATUS_APPROVED_DELETE,
-            STATUS_APPROVED_MERGE,
-            STATUS_RETRY,
-            STATUS_CONFLICT,
-            STATUS_READY,
-        }
         async with self._lock:
+            entries = [dict(item) for item in self._entries]
             changed = False
-            for entry in self._entries:
+            for entry in entries:
                 if (
                     entry["registry_entry_id"] == registry_entry_id
-                    and entry["status"] in active
+                    and entry["status"] in _ACTIVE_STATUSES
                 ):
                     entry["status"] = STATUS_SUPERSEDED
                     entry["next_retry_at"] = None
                     changed = True
             if changed:
-                await self._async_save_locked()
+                await self._async_save_locked(entries=entries)
 
     async def async_mark_retry(
         self,
@@ -515,7 +512,8 @@ class ProcessingJournal:
     ) -> tuple[int, str]:
         """Schedule a transient failure using bounded exponential backoff."""
         async with self._lock:
-            entry = self._find(timeline_event_id)
+            entries = [dict(item) for item in self._entries]
+            entry = self._find(timeline_event_id, entries)
 
             if entry["status"] == STATUS_SUPERSEDED:
                 return 0, datetime.now(UTC).isoformat()
@@ -528,17 +526,20 @@ class ProcessingJournal:
             entry["status"] = STATUS_RETRY
             entry["last_error"] = error
             entry["next_retry_at"] = retry_at.isoformat()
-            await self._async_save_locked()
+            await self._async_save_locked(entries=entries)
             return delay, retry_at.isoformat()
 
     async def async_mark_failed(self, timeline_event_id: str, error: str) -> None:
         """Persist a permanent processing failure."""
         async with self._lock:
-            entry = self._find(timeline_event_id)
+            entries = [dict(item) for item in self._entries]
+            entry = self._find(timeline_event_id, entries)
+            if entry["status"] == STATUS_SUPERSEDED:
+                return
             entry["status"] = STATUS_FAILED
             entry["last_error"] = error
             entry["next_retry_at"] = None
-            await self._async_save_locked()
+            await self._async_save_locked(entries=entries)
 
 
     async def async_set_resolutions(
@@ -566,8 +567,9 @@ class ProcessingJournal:
         changed = 0
 
         async with self._lock:
+            entries = [dict(item) for item in self._entries]
             for timeline_event_id in timeline_event_ids:
-                entry = self._find(timeline_event_id)
+                entry = self._find(timeline_event_id, entries)
 
                 # A Repairs flow can remain open while another rename happens.
                 # Never approve a stale historical revision.
@@ -589,18 +591,18 @@ class ProcessingJournal:
                 changed += 1
 
             if changed:
-                await self._async_save_locked()
+                await self._async_save_locked(entries=entries)
 
         return changed
 
     def entries(self) -> tuple[JournalEntry, ...]:
         """Return detached audit history."""
-        return tuple(dict(entry) for entry in self._entries)
+        return tuple(deepcopy(entry) for entry in self._entries)
 
     def current_entries(self, timeline: EntityTimeline) -> tuple[JournalEntry, ...]:
         """Return only latest revision entries for each registry entity."""
         return tuple(
-            dict(entry)
+            deepcopy(entry)
             for entry in self._entries
             if timeline.latest_rename_revision(entry["registry_entry_id"])
             == entry["timeline_event_id"]
@@ -743,22 +745,46 @@ class ProcessingJournal:
             "next_retry_at": None,
         }
 
-    def _find(self, timeline_event_id: str) -> JournalEntry:
-        for entry in self._entries:
+    @staticmethod
+    def _find(timeline_event_id: str, entries: list[JournalEntry]) -> JournalEntry:
+        for entry in entries:
             if entry["timeline_event_id"] == timeline_event_id:
                 return entry
         raise KeyError(timeline_event_id)
 
     async def _async_save_locked(
-        self, *, deletion_requests: list[DeletionRequest] | None = None,
+        self, *, entries: list[JournalEntry] | None = None,
+        gap_checks: dict[str, GapCheck] | None = None,
+        deletion_requests: list[DeletionRequest] | None = None,
     ) -> None:
-        await self._store.async_save(
-            {
-                "schema": JOURNAL_SCHEMA,
-                "entries": self._entries,
-                "gap_checks": self._gap_checks,
-                "deletion_requests": (
-                    self._deletion_requests if deletion_requests is None else deletion_requests
-                ),
-            }
-        )
+        """Publish a staged snapshot only after its save is verified.
+
+        A cancellation may arrive while HA is writing the file. Drain the save
+        under the Journal lock; publish a successful save before propagating
+        cancellation. A failed or ambiguous save requires reload.
+        """
+        if self._storage_failed:
+            raise RuntimeError("Journal storage failed; reload EHM before further work")
+        state = {
+            "schema": JOURNAL_SCHEMA,
+            "entries": self._entries if entries is None else entries,
+            "gap_checks": self._gap_checks if gap_checks is None else gap_checks,
+            "deletion_requests": self._deletion_requests if deletion_requests is None else deletion_requests,
+        }
+        work = asyncio.ensure_future(self._store.async_save(state))
+        cancelled = False
+        try:
+            while not work.done():
+                try:
+                    await asyncio.shield(work)
+                except asyncio.CancelledError:
+                    cancelled = True
+            work.result()
+        except BaseException:
+            self._storage_failed = True
+            raise
+        self._entries = state["entries"]
+        self._gap_checks = state["gap_checks"]
+        self._deletion_requests = state["deletion_requests"]
+        if cancelled:
+            raise asyncio.CancelledError

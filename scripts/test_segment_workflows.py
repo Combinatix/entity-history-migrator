@@ -110,6 +110,7 @@ def run_tests(component: Path):
                 raise Interrupted()
 
     class Journal:
+        healthy = True
         def __init__(self):
             self.completed = False
             self.error = None

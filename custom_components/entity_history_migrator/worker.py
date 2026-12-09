@@ -310,7 +310,7 @@ async def _async_process_segment_write(hass, timeline, journal, trace, backend, 
     expected_conflict = int(job.get("write_expected_target_records", 0))
 
     def require_current():
-        if (timeline.latest_rename_revision(owner) != revision
+        if (not journal.healthy or timeline.latest_rename_revision(owner) != revision
                 or not _registry_target_is_current(hass, owner, target)
                 or not timeline.monitoring_healthy):
             raise WriteVerificationError("Registry revision or monitoring changed")
@@ -741,7 +741,7 @@ async def _async_process_deletion_request(
         await trace.async_write(f"DELETION DECISION DONE {label}")
         return
 
-    if decision == "delete" and event is not None and entry.options.get(
+    if event is not None and entry.options.get(
         CONF_CREATE_DELETION_REPAIR, DEFAULT_CREATE_DELETION_REPAIR
     ):
         async_create_deletion_issue(hass, entry, event)
@@ -931,24 +931,7 @@ async def _async_process_analysis(
         revision,
         status=status,
         analyzed_at=datetime.now(UTC).isoformat(),
-        duration_seconds=result["duration_seconds"],
-        window_count=len(result["windows"]),
-        ready_windows=result["ready_windows"],
-        no_source_windows=result["no_source_windows"],
-        conflict_windows=result["conflict_windows"],
-        source_records=result["source_records"],
-        unknown_target_records=result["unknown_target_records"],
-        source_measurements=result["source_measurements"],
-        unknown_target_measurements=result["unknown_target_measurements"],
-        source_units=result["source_units"],
-        target_units=result["target_units"],
-        current_unit=result["current_unit"],
-        current_unit_known=result["current_unit_known"],
-        merge_allowed=result["merge_allowed"],
-        merge_block_reason=result["merge_block_reason"],
-        windows=result["windows"],
-        unknown_intervals=result["unknown_intervals"],
-        gap_checks=result["gap_checks"],
+        result=result,
     )
 
     if not saved:
@@ -1031,6 +1014,8 @@ async def _async_worker(
 
     try:
         while True:
+            if not journal.healthy:
+                raise RuntimeError("Journal storage failed; reload EHM before further work")
             if not timeline.monitoring_healthy or timeline.monitoring_closing:
                 await asyncio.sleep(WORKER_POLL_INTERVAL)
                 continue
@@ -1112,6 +1097,10 @@ async def _async_worker(
             ):
                 await _async_process_analysis(hass, entry, timeline, journal, trace, backend, job)
             await asyncio.sleep(INTER_JOB_DELAY)
+    except Exception:
+        _LOGGER.exception("Worker stopped after an unhandled processing error; reload EHM")
+        timeline.monitoring_healthy = False
+        raise
     finally:
         await trace.async_write(
             "*** WORKER STOP *** "
