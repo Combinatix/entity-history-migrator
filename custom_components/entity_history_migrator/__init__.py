@@ -40,6 +40,7 @@ from .migrator.ledger import (
 from .migrator.timeline import EntityTimeline
 from .migrator.monitoring import MonitoringCoverage
 from .trace import TraceLog
+from .storage_reset import async_storage_preflight
 from .worker import async_worker
 from .orphanic.manager import OrphanicManager
 from .migrator.status import blocking_reason
@@ -102,6 +103,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config_entries.async_update_entry(
             entry, data={**entry.data, CONF_BACKEND_CONFIG: inherited_config}
         )
+
+    # Validate raw schema versions before HA Store can try loading/migrating them.
+    if not await async_storage_preflight(hass, entry, backend):
+        return False
 
     timeline = EntityTimeline(hass)
     await timeline.async_load()

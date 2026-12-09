@@ -260,6 +260,31 @@
           }
         }
       }
+    },
+    "storage_schema": {
+      "title": "EHM: Incompatible metadata schema",
+      "description": "EHM is stopped. The following metadata stores require a coordinated reset: **{scope}**.\n\n{versions}\n\nOpen this Repair to review and explicitly confirm a backup and reset. Entity history is not deleted.",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "EHM — Reset incompatible metadata",
+            "description": "**Reset scope:** {scope}\n\n{versions}\n\n**Database:** `{target}`\n\n**Active Ledger:** `{ledger}`\n\nAll affected metadata will be backed up in `/config/{backup}/` before removal. Entity history, the HA instance ID and unaffected stores are preserved. Ownership and lifecycle evidence in reset stores will no longer be active; older unproven history becomes Unknown.\n\nConfirm only after verifying your database backup and that no incomplete work remains.",
+            "menu_options": {
+              "confirm_reset": "Confirm backup and reset"
+            }
+          }
+        },
+        "abort": {
+          "storage_reset_not_stopped": "EHM is not in the expected stopped setup-error state. No reset was performed.",
+          "storage_reset_stale": "The schema incompatibility is no longer present. Reload EHM.",
+          "storage_reset_failed": "The reset could not be completed safely. Review the system log and metadata backups before retrying.",
+          "storage_reset_reload_failed": "The metadata reset finished, but EHM could not reload. Review the system log and backup before proceeding."
+        }
+      }
+    },
+    "storage_schema_blocked": {
+      "title": "EHM: Metadata recovery required",
+      "description": "EHM is stopped to protect history. Automatic reset is not available.\n\n{reason}\n\nRestore matching metadata or use the appropriate EHM version. Do not delete history."
     }
   }
 }
