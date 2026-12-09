@@ -244,7 +244,7 @@ Current actions:
 
 | Action | Behavior |
 |---|---|
-| Merge | Disabled in 0.9.4-dev.1 |
+| Merge | Disabled in 0.9.4 development builds |
 | Delete | Remove conflicting target history and migrate source history |
 | Rename historical data | Archive conflicting history and migrate source history |
 | Ignore | Leave both histories unchanged and close the current conflict |
@@ -252,6 +252,8 @@ Current actions:
 Merge is disabled at UI, Journal and Worker boundaries. Unit-compatibility and the future non-overlap rules remain in the deferred ownership design. The old Delete/Archive policy is limited to untracked conflicting history and refuses intersections with other tracked segments.
 
 **Limitation ([Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2)):** analysis checks closed windows for the current identity, not all history under the target alias. Foreign or unknown records outside those windows can go undetected. The new ownership decision workflow is not enabled, although the writer rejects overlaps with protected Ledger segments.
+
+**Confirmed runtime limitation (0.9.4-dev.3, EH-072):** the legacy analysis counts target records as `unknown_target_records` without resolving effective foreign Ledger ownership. The approved plan includes the source UUID and a new conflict UUID, not the existing foreign segment UUID. `worker.py::_async_build_write_plan` calls `migrator/ledger.py::assert_exclusive_scope` before operation-start evidence or physical writes, so Archive (and by the shared guard, Delete) cannot clear tracked foreign history. The owner reproduced the Archive rejection after Delete + Keep and reuse of the alias by another entity. The Repair opened correctly; actual Archive was blocked with `Write intersects a protected Ledger segment`. Do not weaken the protection. The agreed 0.9.5 design must resolve target ownership and use explicitly approved whole-segment operations, retain known provenance, and reanalyze between target resolution and source migration. Handle failed old-policy plans without treating them as approval for a changed scope. See [TESTS](../TESTS.md#094-dev3--conflict-repair-hotfix-acceptance) for runtime evidence and remaining tests.
 
 Archive rechecks the proposed ID against Registry and State Machine before archive writes and target deletion. External changes during database calls are not atomically blocked.
 
