@@ -1,8 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-09 (0.9.4-dev.3 candidate)  
+**Last updated:** 2026-12-09 (0.9.4-dev.4 candidate)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.4-dev.3` (CI passed; Repair opens; tracked foreign target Archive blocked by Ledger protection)
+**Feature-branch candidate:** `0.9.4-dev.4` (CI and runtime confirmation pending at source commit)  
+**Previous candidate:** `0.9.4-dev.3` (CI passed; Repair opens; tracked foreign target Archive blocked by Ledger protection)  
 **Previous candidate:** `0.9.4-dev.2` (selected runtime regressions passed; conflict Repair initialization failed)  
 **Previous build:** `0.9.3` (selected runtime regressions PASS; corrected CI PASS; complete database safety pending)  
 **Previous clean-start build:** `0.9.2` (selected runtime regressions PASS)  
@@ -485,3 +486,21 @@ Defer support to the already agreed 0.9.5 Ownership Analysis and conflict workfl
 ### 0.9.4-dev.3 — Source review (2026-12-09)
 
 [Review and simplification proposals](docs/REVIEW_0.9.4-dev.3_2026-12-09.md) records static findings, including stale state transitions, failed-decision recovery, incomplete reset evidence pairing, unused parameters and duplication. This is source inspection and lexical call screening, not a new CI or runtime result. The proposed regressions remain NOT TESTED. Existing EH-072 and all previous runtime evidence remain unchanged.
+
+
+### 0.9.4-dev.4 — Refactoring and recovery safety acceptance
+
+Owner-approved 2026-12-09. No schema reset is required when upgrading valid dev.3 metadata. Preserve the existing failed foreign-target conflict and previous runtime evidence. No general production-history acceptance.
+
+| Scenario | Status at source commit | Evidence / expected result |
+|---|---|---|
+| Exact source static/native/InfluxDB CI | NOT TESTED | All three jobs, exact content fixture and package must pass. |
+| Journal staged publication, stale Ready, repeated cancellation, failed save and invalid analysis gap | NOT TESTED | New isolated tests in scripts/test_timeline.py. A save is drained under the lock; failed save blocks subsequent changes, invalid plan does not publish. |
+| Journal actual-envelope readback and native signatures | NOT TESTED | scripts/test_refactoring.py verifies stale envelope rejection, backend method parameters and analysis binding; not a full HA Store fault-injection test. |
+| Stale unstarted Delete review and failed Keep | NOT TESTED | Isolated native Worker tests verify unstarted review only after absent operation/decision evidence, interrupted approval retained and failed Keep issue recreated. |
+| Reset marker identity | NOT TESTED | Native-dependency tests reject mismatched owner/operation, duplicate and orphan intent markers and conflicting deletion decisions. |
+| Batched Ledger lookup | NOT TESTED | Native query assertions, fake backend and disposable InfluxDB complete-revision lookup. No production query benchmark yet. |
+| HA upgrade and repeated runtime regressions | NOT TESTED | Restart without metadata reset; repeat Rename/back, Keep/Delete/Restore, gap, Orphanic and untracked target Archive/Delete. Verify data, segment revisions, current Repair behavior and protection of tracked foreign segments. |
+| Obsolete interrupted migration | NOT TESTED | Deterministic missing/unfinished Ledger evidence now fails closed rather than retrying. Full recovery/re-review of obsolete partial migrations is still not implemented. |
+
+Full per-operation content equality, safe recovery across lifecycle changes, malformed metadata scenarios beyond the new tests, and exact target ownership resolution remain open. No schema changes and no release approval.

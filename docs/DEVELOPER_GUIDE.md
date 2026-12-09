@@ -1,6 +1,6 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.4-dev.3 · **Updated:** 2026-12-09
+**Source candidate:** 0.9.4-dev.4 · **Updated:** 2026-12-09
 
 Technical reference for the current source, component boundaries and history operations. The final design section preserves both the segment-model specification and the deferred ownership policy. CI and runtime acceptance are recorded separately. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
 
@@ -179,7 +179,7 @@ Persistent requests, analysis, decisions, write plans and processing state for r
 | `retry` | Awaiting another analysis attempt |
 | `failed` | Processing failed |
 
-Journal primarily controls Worker processing and restart recovery. Schema `timeline-processing-v4` adds a module and operation UUID to admitted requests, and stores the approved whole-segment IDs and revisions. The same operation UUID is used by database evidence. Failed writes are not automatically retried; interrupted active writes can resume only verified steps. Deletion requests remain keyed by storage identity/event ID; resubmissions preserve admitted approvals. A lost Journal cannot authorize a different operation over an existing pending deletion marker.
+Journal primarily controls Worker processing and restart recovery. Schema `timeline-processing-v4` adds a module and operation UUID to admitted requests, and stores the approved whole-segment IDs and revisions. The same operation UUID is used by database evidence. Failed writes are not automatically retried; interrupted active writes can resume only verified steps. Deletion requests remain keyed by storage identity/event ID; resubmissions preserve admitted approvals. A lost Journal cannot authorize a different operation over an existing pending deletion marker. In dev.4, the Journal stages mutations, uses HA Store atomic replacement with actual on-disk envelope readback, drains save cancellation under its lock, then publishes the new snapshot. A failed or unverified save blocks further changes and Worker/Orphanic admission until reload. This verifies the saved file, not power-loss durability. Stale deletion approval can be discarded for a fresh review only if no operation evidence and no decision marker exist; interrupted approvals remain unchanged. Deterministic Ledger recovery blockers are permanent failures rather than transient retries. Recovery across a changed lifecycle after a partial migration still requires manual intervention.
 
 Monitoring gap candidates remain unchecked, and Unknown adoption is not enabled. Setup verifies the instance Ledger; its name is not a unique bucket-generation binding. Full storage mismatch handling remains open.
 
@@ -192,7 +192,7 @@ Each segment has an immutable UUID, origin and half-open time bounds. Each appen
 
 Initialization uses `record_type=initialization`, integer field `initialized=2`. Segment snapshots use `record_type=segment`; operation and deletion markers use `record_type=marker` and a separate marker tag. Old markers are rejected. No automatic reset. Observed segment UUIDs and their system-evidence IDs are deterministic, so repeated materialization cannot allocate a new identity for the same proven interval. Actual queued operations use persisted UUIDs. Unknown history left untouched is not registered. Explicit old-policy Archive/Delete of untracked conflicts records an archived/deleted segment with owner `unknown`, not a fabricated owner. No splitting or joining.
 
-A migration appends a new physical-location revision under the same segment UUID; Keep leaves the snapshot unchanged; verified Delete appends a terminal revision. Resolve current claims and reject protected overlapping segments before physical writes. A previous migrated or removed claim must not be reconstructed from Timeline. Ledger is passive and has no background task.
+A migration appends a new physical-location revision under the same segment UUID; Keep leaves the snapshot unchanged; verified Delete appends a terminal revision. Resolve current claims and reject protected overlapping segments before physical writes. A previous migrated or removed claim must not be reconstructed from Timeline. Ledger is passive and has no background task. Dev.4 batches full segment-revision lookups in groups of up to 50 exact UUID predicates; effective state is still resolved before filtering. The observed-segment path reloads owner rows once after new observations rather than after each one. Reset evidence checks match current-format owner, event, action and operation identity, reject duplicates, contradictory deletion decisions and orphan step markers. Legacy marker inspection remains restricted to reset admission.
 
 ### Ownership and entity identity
 
@@ -410,7 +410,7 @@ Use explicit new-format schema validation, not silent fallback, after the delibe
 
 ### 0.9.5 — Ownership analysis and decision rules
 
-Agreed with the owner on 2026-12-08; planned, not implemented. These rules supersede the earlier 2026-12-06 conflict and Merge eligibility design. The complete agreed rules below are retained and deferred to 0.9.5, after the segment-based Ledger is validated. Do not activate them in 0.9.4-dev.1. The repository source candidate is 0.9.4-dev.3, a Conflict Repair UI hotfix with unchanged schemas and ownership rules. The deferred rules are not activated.
+Agreed with the owner on 2026-12-08; planned, not implemented. These rules supersede the earlier 2026-12-06 conflict and Merge eligibility design. The complete agreed rules below are retained and deferred to 0.9.5, after the segment-based Ledger is validated. Do not activate them in 0.9.4-dev.1. The repository source candidate is 0.9.4-dev.4, a refactoring and recovery-safety candidate with unchanged schemas and ownership rules. The deferred rules are not activated.
 
 #### Terminology and authority
 
@@ -593,3 +593,7 @@ Earlier proposals (per-entity continuation, stop on systemic failure, no automat
 - [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2) — ownership conflicts on Entity ID reuse.
 
 **Document maintenance:** Follow [CONTRIBUTING](../CONTRIBUTING.md); milestone scope is maintained in [ROADMAP](../ROADMAP.md).
+
+### 0.9.4-dev.4 — Review implementation boundary
+
+The owner-approved [source review](REVIEW_0.9.4-dev.3_2026-12-09.md) led to the dev.4 cleanup described in CHANGELOG and TESTS. One Worker and one existing Journal remain; no schema bump. Do not equate this with completion of every review finding: obsolete partial-write recovery UI, full exact-content verification, full-history versus reviewed-range display, automatic archive Ignore registration, and the new ownership/target decision policy remain pending. A safe rejection of EH-072 is intentional. Other Store writers retain their existing implementation; HA Store's possible suppressed save failure should be reviewed separately for Timeline, Monitoring and Orphanic. No source release until CI and owner runtime acceptance.

@@ -2,6 +2,15 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.4-dev.4 — 2026-12-09 — Refactoring and recovery safety
+
+- Use one prioritized Worker dispatch for Archive, conflict Delete and Ready migration. Remove unused window/merge helpers and redundant operation wrappers; keep Merge explicitly rejected.
+- Pass a single analysis result to Journal; consolidate active-state transitions including Ready supersession. Stage snapshots, publish only after verified HA Store save, drain cancellation, and block further work after an ambiguous save. Journal uses atomic Store writes with actual envelope readback, because HA Store may log write failures without raising.
+- Recreate failed Keep Repairs; permit a fresh review after a stale deletion plan only when no prior operation or decision evidence exists. Preserve admitted interrupted plans. Deterministic Ledger recovery blockers fail closed instead of retrying indefinitely. Obsolete partially executed migrations still require manual recovery; do not replay them automatically.
+- Share Delete/Keep review UI, conflict confirmation paths, marker construction and connection validation. Batch complete segment-revision queries, reduce repeated owner-ledger reads and strengthen metadata reset pairing by operation identity, rejecting duplicate, contradictory and orphan intent evidence.
+- Extend isolated and pinned-native regressions for save failure/cancellation, supersession, argument contracts, failed Keep, stale deletion approval, reset markers and batched lookups. CI and live HA verification pending at source commit.
+- No new storage format, ownership policy, Worker or release. Tracked foreign target Archive/Delete remain deliberately blocked until 0.9.5. Exact runtime content verification and full recovery of an obsolete partially executed migration remain open.
+
 ## 0.9.4-dev.3 — 2026-12-09 — Conflict Repair hotfix
 
 - Fix local name shadowing of the shared `unit_classes()` function when building the physical quantity label in the history conflict Repair. This resolves the reported HTTP 500 on opening a conflict involving unitless counter history.
