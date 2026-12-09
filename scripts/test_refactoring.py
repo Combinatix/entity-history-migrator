@@ -72,8 +72,9 @@ async def test_conflict_repair():
     assert label({}) == "Not identified"
     assert label({"source_units": ["state"], "target_units": ["state"]}) == "Not identified"
     assert label({"source_units": ["count"], "target_units": ["counts"]}) == "Count"
-    assert label({"source_units": ["°C"], "target_units": ["°F"]}) == "Temperature"
-    assert label({"source_units": ["°C"], "target_units": ["state"]}) == "Temperature, Not identified"
+    # HA 2026.11 recognizes the same units for absolute temperatures and deltas.
+    assert label({"source_units": ["°C"], "target_units": ["°F"]}) == "Temperature, Temperature delta"
+    assert label({"source_units": ["°C"], "target_units": ["state"]}) == "Temperature, Temperature delta, Not identified"
     assert label({"source_units": ["unitless"], "target_units": ["no unit"]}) == "Not identified"
 
     current = {

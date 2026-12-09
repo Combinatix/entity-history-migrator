@@ -470,3 +470,5 @@ Owner-reported test-counter activity in the private HA/InfluxDB environment. Raw
 | EH-072 | Conflict Archive and Delete runtime verification | 0.9.4-dev.3 | **NOT TESTED** | Review exact scopes, verify destination and source data, protected data and Ledger revisions; complete on separate suitable conflicts. |
 
 Runtime recovery from an interrupted write and full per-operation content equality remain unverified. No new ownership policy is activated.
+
+- Initial dev.3 [CI 48298239656](https://github.com/Combinatix/entity-history-migrator/actions/runs/48298239656): static validation passed; native suite failed in ST-021 at the temperature-label assertion; packaging skipped. The fallback-state and count assertions preceding it passed. HA 2026.11.0 registers both TemperatureConverter and TemperatureDeltaConverter for °C/°F/K. Correct the test expectations to retain both classes; no integration source changes. The full corrected CI and runtime Repair test remain pending.
