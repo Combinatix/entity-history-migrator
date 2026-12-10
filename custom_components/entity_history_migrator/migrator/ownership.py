@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import re
-from datetime import UTC, datetime, timedelta
+from bisect import bisect_right
 from typing import Any, Literal, TYPE_CHECKING, TypedDict
 
-from .segment_model import HistorySegment, classify_ownership, new_history_segment
+from .segment_model import (
+    HistorySegment, classify_ownership, new_history_segment,
+    _history_timestamp_ns, _history_timestamp_text,
+)
 
 if TYPE_CHECKING:
     from ..backends.base import HistoryBackend, LedgerEntry
@@ -291,27 +293,6 @@ def closed_ownership_intervals(
     return [item for item in intervals if item["stop"] is not None]
 
 
-def _history_timestamp_ns(value: str) -> int:
-    """Compare UTC lifecycle and physical bounds without float/microsecond loss."""
-    match = re.fullmatch(
-        r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})",
-        value,
-    )
-    if match is None:
-        raise ValueError(f"Invalid history timestamp: {value!r}")
-    whole = datetime.fromisoformat(match[1] + match[3]).astimezone(UTC)
-    delta = whole - datetime(1970, 1, 1, tzinfo=UTC)
-    return (delta.days * 86400 + delta.seconds) * 1_000_000_000 + int(
-        (match[2] or "").ljust(9, "0")
-    )
-
-
-def _history_timestamp_text(value: int) -> str:
-    seconds, fraction = divmod(value, 1_000_000_000)
-    whole = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=seconds)
-    return f"{whole:%Y-%m-%dT%H:%M:%S}.{fraction:09d}Z"
-
-
 def _timeline_claims(
     entity_id: str,
     lifecycle_groups: dict[str, tuple[dict[str, Any], ...]],
@@ -436,17 +417,32 @@ def analyze_ownership(
             blocks.append((left, right, [row]))
 
     claims = _timeline_claims(entity_id, lifecycle_groups, monitoring_windows, upper)
+    # A missing-data interval is not automatically a monitoring gap. Only
+    # closed gaps in observed coverage may bridge untracked Known history.
+    gaps = [(_history_timestamp_ns(previous[1]), _history_timestamp_ns(following[0]))
+            for previous, following in zip(monitoring_windows, monitoring_windows[1:])
+            if _history_timestamp_ns(previous[1]) < _history_timestamp_ns(following[0])]
+    gap_starts = [start for start, _ in gaps]
+    lifecycle_boundaries = sorted({
+        _history_timestamp_ns(event["event_timestamp"])
+        for facts in lifecycle_groups.values() for event in facts
+        if entity_id in (event.get("entity_id"), event.get("previous_entity_id"))
+    })
+
+    def in_monitoring_gap(start: int, stop: int) -> bool:
+        index = bisect_right(gap_starts, start) - 1
+        return index >= 0 and stop <= gaps[index][1]
 
     def append_scope(left: int, right: int, owner: str | None,
-                     row: HistorySegment | None = None) -> None:
+                     row: HistorySegment | None = None) -> HistorySegment | None:
         if left >= right:
-            return
+            return None
         start, stop = _history_timestamp_text(left), _history_timestamp_text(right)
         count, units = backend.count_records_and_units(entity_id, start=start, stop=stop)
         if type(count) is not int or count < 0:
             raise ValueError("Invalid physical history count")
         if not count:
-            return
+            return None
         segment = (
             dict(row) if row is not None else new_history_segment(
                 entity_id, start, stop,
@@ -461,6 +457,7 @@ def analyze_ownership(
             record_count=count, units=sorted(units),
         )
         result["segments"].append(segment)
+        return segment
 
     def append_untracked(left: int, right: int) -> None:
         if left >= right:
@@ -470,11 +467,42 @@ def analyze_ownership(
             if start < right and left < stop:
                 edges.update((max(left, start), min(right, stop)))
         ordered = sorted(edges)
+        previous: HistorySegment | None = None
+        bridge_safe = True
+        empty_gap = False
         for start, stop in zip(ordered, ordered[1:]):
             excluded = any(a < stop and start < z for a, z in blocked)
             owners = {owner for a, z, owner in claims if a <= start and stop <= z}
             owner = next(iter(owners)) if not excluded and len(owners) == 1 else None
-            append_scope(start, stop, owner)
+            segment = append_scope(start, stop, owner)
+            if segment is None:
+                # A zero-count query is required for every intervening span.
+                # Historical Ledger exclusions and competing owners are hard
+                # boundaries even when they currently contain no records.
+                gap = not owners and in_monitoring_gap(start, stop)
+                bridge_safe = bridge_safe and not excluded and (
+                    owners == {registry_entry_id} or gap
+                )
+                empty_gap = empty_gap or gap
+                continue
+            if (previous is not None and previous["classification"] == "known"
+                    and segment["classification"] == "known"
+                    and bridge_safe and empty_gap):
+                previous_start = _history_timestamp_ns(previous["start"])
+                boundary = bisect_right(lifecycle_boundaries, previous_start)
+                if (boundary == len(lifecycle_boundaries)
+                        or lifecycle_boundaries[boundary] >= stop):
+                    # Only virtual, untracked scopes are considered here.
+                    # The count/units of every intervening span are known;
+                    # no second database pass is needed.
+                    previous["stop"] = segment["stop"]
+                    previous["record_count"] += segment["record_count"]
+                    previous["units"] = sorted(set(previous["units"]) | set(segment["units"]))
+                    result["segments"].pop()
+                    segment = previous
+            previous = segment
+            bridge_safe = True
+            empty_gap = False
 
     cursor = lower
     for left, right, members in blocks:

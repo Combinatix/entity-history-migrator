@@ -54,6 +54,10 @@ def run_tests(component: Path) -> None:
     rejects([initial, moved, {**moved, "ledger_record_count": 15}])
     rejects([initial, revision(2, stop="2026-12-03T00:00:00+00:00")])
     rejects([initial, revision(2, logical_entity_id="sensor.other")])
+    tiny = {**initial, "start": "2026-12-01T00:00:00.000000001Z",
+            "stop": "2026-12-01T00:00:00.000000002Z"}
+    assert latest([tiny])[sid] == tiny
+    rejects([{**tiny, "stop": "2026-12-01T01:00:00.000000001+01:00"}])
     rejects([{**initial, "registry_entry_id": None}])
     rejects([{**initial, "ledger_record_count": -1}])
     rejects([{**initial, "record_count": 14}])

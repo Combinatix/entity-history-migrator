@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.5.1 (shared HistorySegment model, not released)  
+**Current source:** 0.9.5.2 (ownership analysis consolidation groundwork, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-10
 
@@ -86,6 +86,10 @@ Owner approved the first 0.9.5 build on 2026-12-10: standalone read-only ownersh
 ### 0.9.5.1 — Shared HistorySegment model
 
 Owner-approved consolidation of Ledger and standalone Ownership Analysis into one in-memory HistorySegment object. Preserve the existing serialized Ledger and Journal schemas, operation markers and decision behavior. Distinguish the recorded Ledger count from the actual queried count; preserve origin and operation provenance. Normalize the stored Unknown sentinel at the domain boundary. Validate the refactor in CI and real HA before integrating the new decision rules.
+
+### 0.9.5.2 — Ownership analysis consolidation groundwork
+
+Consolidate only untracked Known scopes across verified empty monitoring gaps, without crossing lifecycle boundaries or historical Ledger evidence. Share nanosecond timestamp validation between analysis and Ledger snapshots. Extract legacy migration recovery checks and provide metadata-only registration of a freshly analyzed Known HistorySegment, without enabling it in automatic processing. Remove the obsolete Ledger-only candidate classifier. Preserve existing automatic migration, deletion and Repairs behavior, and all metadata schemas. Batch count queries remain a measured optimization for a later build; the current consolidation adds no queries. Worker/Journal/decision integration requires its own approved build.
 
 ### 0.9.6 — Aggregated Migrator Repairs (provisional)
 

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from custom_components.entity_history_migrator.migrator.ledger import make_ledger_entry, latest_segment_states
+from custom_components.entity_history_migrator.migrator.ledger import (
+    LedgerRecoveryRequired, make_ledger_entry, latest_segment_states,
+    register_observed_segment, verify_migration_recovery,
+)
 from custom_components.entity_history_migrator.migrator.segment_model import HistorySegment
 from custom_components.entity_history_migrator.migrator.ownership import (
     _history_timestamp_ns, _history_timestamp_text, analyze_ownership,
@@ -26,6 +29,7 @@ class ReadBackend:
     def __init__(self, points, rows=()):
         self.points = points
         self.rows = list(rows)
+        self.count_queries = 0
 
     def history_time_bounds_exact(self, entity_id):
         assert entity_id == ALIAS
@@ -44,6 +48,7 @@ class ReadBackend:
 
     def count_records_and_units(self, entity_id, *, start, stop):
         assert entity_id == ALIAS
+        self.count_queries += 1
         a, z = _history_timestamp_ns(start), _history_timestamp_ns(stop)
         assert a < z
         return sum(a <= p < z for p in self.points), {"V"} if any(
@@ -96,6 +101,94 @@ def run_tests():
     assert all(i["logical_entity_id"] == (None if i["classification"] == "unknown" else ALIAS)
                for i in s)
     assert [i["registry_entry_id"] for i in s] == [None, "foreign", None, "own", None, "own"]
+
+    # A genuinely empty monitoring gap may bridge untracked Known history.
+    live = {"own": (event("create", 0),)}
+    s = analyze([1, 2, 7, 8], groups=live, windows=[(0, 3), (6, 10)])
+    assert len(s) == 1 and s[0]["record_count"] == 4 and s[0]["segment_id"] is None
+    assert s[0]["start"] == t(1) and s[0]["stop"] == _history_timestamp_text(base + 8_000_000_001)
+    s = analyze([1, 4, 7], groups=live, windows=[(0, 3), (6, 10)])
+    assert [i["classification"] for i in s] == ["known", "unknown", "known"]
+    s = analyze([1, 9], groups=live, windows=[(0, 3), (4, 5), (8, 10)])
+    assert len(s) == 1 and s[0]["record_count"] == 2
+    # Do not bridge explicit Delete/Restore, foreign lifecycle evidence,
+    # historical Ledger exclusions, or a separately registered segment.
+    restored = {"own": (event("create", 0), event("delete", 3), event("restore", 6))}
+    assert len(analyze([1, 7], groups=restored, windows=[(0, 3), (6, 10)])) == 2
+    competing = {**live, "other": (event("create", 4), event("delete", 5))}
+    assert len(analyze([1, 7], groups=competing, windows=[(0, 3), (6, 10)])) == 2
+    moved_gap = row(4, 5, "own", alias="sensor.moved", original=ALIAS)
+    assert len(analyze([1, 7], groups=live, rows=[moved_gap],
+                       windows=[(0, 3), (6, 10)])) == 2
+    tracked = row(0, 3, "own")
+    s = analyze([1, 7], groups=live, rows=[tracked], windows=[(0, 3), (6, 10)])
+    assert len(s) == 2 and s[0]["segment_id"] == tracked["segment_id"]
+    assert s[0]["start"] == t(0) and s[0]["stop"] == t(3)
+
+    # Count the physical partitions once; consolidation adds no DB queries.
+    class RegistrationBackend(ReadBackend):
+        def list_ledger_entries_by_segment(self, sid):
+            return self.list_ledger_entries_by_segments({sid})
+
+        def list_ledger_entries_by_operation(self, op):
+            return [r for r in self.rows if r["operation_id"] == op]
+
+        def append_ledger_entry(self, entry):
+            self.rows.append(dict(entry))
+
+    backend = RegistrationBackend([base + n * 1_000_000_000 for n in (1, 7)])
+    args = {"backend": backend, "lifecycle_groups": live,
+            "monitoring_windows": [(t(0), t(3)), (t(6), t(10))]}
+    observed = analyze_ownership(ALIAS, "own", **args)["segments"][0]
+    assert backend.count_queries == 3 and not backend.rows
+    def register(segment):
+        return register_observed_segment(backend, segment, registry_entry_id="own",
+                                         timeline_event_id="fixture")
+
+    def rejects_registration(segment):
+        before = list(backend.rows)
+        try:
+            register(segment)
+        except (ValueError, LedgerRecoveryRequired):
+            pass
+        else:
+            raise AssertionError("Unsafe observed registration accepted")
+        assert backend.rows == before
+
+    rejects_registration({**observed, "classification": "unknown", "registry_entry_id": None})
+    rejects_registration({**observed, "classification": "foreign", "registry_entry_id": "other"})
+    backend.points.append(base + 4_000_000_000)
+    rejects_registration(observed)
+    backend.points.pop()
+    backend.rows.append(moved_gap)
+    rejects_registration(observed)
+    backend.rows.clear()
+    saved = register(observed)
+    assert saved["segment_revision"] == 1 and saved["ledger_record_count"] == 2
+    assert saved["record_count"] is None and saved["classification"] is None
+    assert register(observed) == saved and len(backend.rows) == 1
+    assert observed["segment_id"] is None
+    rejects_registration({**observed, "record_count": 3})
+    rejects_registration({**observed, "start": t(0)})
+    # A new read sees the exact persisted whole segment.
+    found = analyze_ownership(ALIAS, "own", **args)["segments"]
+    assert len(found) == 1 and found[0]["segment_id"] == saved["segment_id"]
+
+    # Extracted recovery check still blocks incomplete prior writes.
+    op = str(uuid4())
+    events = ({"id": "fixture"},)
+    jobs = ({"registry_entry_id": "own", "timeline_event_id": "fixture",
+             "write_attempts": 1, "operation_id": op, "status": "completed",
+             "analysis_windows": [{"source_records": 2, "unknown_target_records": 0,
+                                    "segment_id": saved["segment_id"], "segment_revision": 1}],
+             "new_entity_id": "sensor.b"},)
+    try:
+        verify_migration_recovery(backend, "own", events, jobs)
+    except LedgerRecoveryRequired:
+        pass
+    else:
+        raise AssertionError("Missing prior migration evidence accepted")
+    assert len(backend.rows) == 1
 
     # Ledger authority survives ownership transfer and contradicting Timeline.
     initial = row(1, 4, "foreign", original="sensor.old")

@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.2 — 2026-12-10 — Ownership analysis consolidation groundwork
+
+- Bridge untracked Known scopes of the same identity across verified empty monitoring gaps. Keep lifecycle boundaries, competing ownership evidence, historical Ledger exclusions and all persisted segment identities/bounds intact. No additional queries for consolidation.
+- Share exact nanosecond timestamp parsing/formatting between Ownership Analysis and Ledger snapshot validation. Use numeric nanosecond comparisons for Ledger overlap protection.
+- Extract legacy migration recovery checks and add an isolated, metadata-only registration helper for fresh Known HistorySegments. Keep the existing automatic processing path until the separately approved write-plan redesign. Remove the unused Ledger-only candidate classifier.
+- Extend isolated/native regressions for nanosecond intervals, empty/nonempty gaps, lifecycle and Ledger boundaries, query counts, registration retries, stale observations and missing recovery evidence. No schema changes; no new automatic write policy. CI and runtime acceptance pending. Batch aggregation is deferred until representative query measurements justify it.
+
 ## 0.9.5.1 — 2026-12-10 — Shared history segment model
 
 - Replace the separate in-memory Ledger snapshot and standalone analysis scope with the same `HistorySegment` structure. Ledger resolution returns the common object directly; analysis enriches a detached copy with actual counts, units and reference-relative classification.

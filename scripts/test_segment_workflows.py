@@ -29,7 +29,7 @@ def run_tests(component: Path):
         "_LOGGER": logging.getLogger(__name__),
         **{name: model[name] for name in (
             "latest_segment_snapshots", "segment_record_id", "snapshot_from_entry", "validate_snapshot",
-            "new_history_segment", "classify_ownership",
+            "new_history_segment", "classify_ownership", "_history_timestamp_ns",
         )},
     }
 

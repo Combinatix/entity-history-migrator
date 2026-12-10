@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+import re
 from typing import Iterable, Literal, TypedDict
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -58,11 +59,25 @@ def classify_ownership(
     return "unknown" if owner is None else "known" if owner == reference else "foreign"
 
 
-def _timestamp(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value)
-    if parsed.utcoffset() is None:
-        raise ValueError("Segment timestamps must include an offset")
-    return parsed
+def _history_timestamp_ns(value: str) -> int:
+    """Compare UTC lifecycle and physical bounds without float/microsecond loss."""
+    match = re.fullmatch(
+        r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})",
+        value,
+    )
+    if match is None:
+        raise ValueError(f"Invalid history timestamp: {value!r}")
+    whole = datetime.fromisoformat(match[1] + match[3]).astimezone(UTC)
+    delta = whole - datetime(1970, 1, 1, tzinfo=UTC)
+    return (delta.days * 86400 + delta.seconds) * 1_000_000_000 + int(
+        (match[2] or "").ljust(9, "0")
+    )
+
+
+def _history_timestamp_text(value: int) -> str:
+    seconds, fraction = divmod(value, 1_000_000_000)
+    whole = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=seconds)
+    return f"{whole:%Y-%m-%dT%H:%M:%S}.{fraction:09d}Z"
 
 
 def segment_record_id(segment_id: str, revision: int) -> str:
@@ -81,11 +96,11 @@ def validate_snapshot(row: HistorySegment) -> None:
         raise ValueError("Invalid Ledger row identity")
     if row["operation_id"] is None or str(UUID(row["operation_id"])) != row["operation_id"]:
         raise ValueError("Noncanonical operation UUID")
-    if _timestamp(row["start"]) >= _timestamp(row["stop"]):
+    if _history_timestamp_ns(row["start"]) >= _history_timestamp_ns(row["stop"]):
         raise ValueError("Invalid half-open segment interval")
     if row["created_at"] is None:
         raise ValueError("Missing Ledger write timestamp")
-    _timestamp(row["created_at"])
+    _history_timestamp_ns(row["created_at"])
     if not row["logical_entity_id"] or not row["physical_entity_id"]:
         raise ValueError("Missing segment alias")
     if row["registry_entry_id"] is not None and not row["registry_entry_id"]:

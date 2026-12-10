@@ -51,9 +51,9 @@ def run_tests(component):
     # Exercise the production Ledger audit filtering and write-plan admission
     # without any database or Home Assistant runtime.
     model = runpy.run_path(str(component / "migrator" / "segment_model.py"))
-    scope.update({name: model[name] for name in ("latest_segment_snapshots", "snapshot_from_entry", "segment_record_id", "new_history_segment", "classify_ownership")})
+    scope.update({name: model[name] for name in ("latest_segment_snapshots", "snapshot_from_entry", "segment_record_id", "new_history_segment", "classify_ownership", "_history_timestamp_ns", "_history_timestamp_text")})
     execute(component / "migrator" / "ledger.py", lambda n:
-            isinstance(n, ast.FunctionDef) and n.name in {"latest_segment_states", "physical_segment_states", "physical_ledger_scopes"})
+            isinstance(n, ast.FunctionDef) and n.name in {"latest_segment_states", "physical_segment_states", "assert_exclusive_scope"})
     execute(component / "worker.py", lambda n:
             isinstance(n, ast.ClassDef) and n.name == "WriteVerificationError"
             or isinstance(n, ast.AsyncFunctionDef) and n.name == "_async_build_write_plan")
@@ -269,14 +269,17 @@ def run_tests(component):
             list_ledger_entries_by_segment=lambda sid: histories[sid],
             list_ledger_entries_by_segments=lambda ids: [row for sid in ids for row in histories[sid]],
         )
-        lookup = scope["physical_ledger_scopes"]
-        found = lookup(backend, alias, "a")
-        assert [(item["classification"], item["registry_entry_id"]) for item in found] == [
-            ("known", "a"), ("foreign", "b")]
-        assert all(item["record_count"] is None for item in found)
+        lookup = scope["physical_segment_states"]
+        found = lookup(backend, alias)
+        assert {item["registry_entry_id"] for item in found} == {"a", "b"}
+        assert all(item["record_count"] is None and item["classification"] is None for item in found)
+        scope["assert_exclusive_scope"](backend, alias, t0, t1, {a["segment_id"]})
         histories[b["segment_id"]] = [evidence("b", t0, t2, alias, t2, b["segment_id"])]
-        found = lookup(backend, alias, "a")
-        assert all(item["classification"] == "unknown" and item["registry_entry_id"] is None
-                   for item in found)
+        try:
+            scope["assert_exclusive_scope"](backend, alias, t0, t1, {a["segment_id"]})
+        except ValueError as err:
+            assert "protected Ledger segment" in str(err)
+        else:
+            raise AssertionError("Overlapping protected Ledger segment accepted")
 
     asyncio.run(run())

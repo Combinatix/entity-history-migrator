@@ -1,6 +1,6 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.5.1 · **Updated:** 2026-12-10
+**Source candidate:** 0.9.5.2 · **Updated:** 2026-12-10
 
 Technical reference for the current source, component boundaries and history operations. The final design section preserves both the segment-model specification and the deferred ownership policy. CI and runtime acceptance are recorded separately. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
 
@@ -197,6 +197,10 @@ A migration appends a new physical-location revision under the same segment UUID
 ### Ownership and entity identity
 
 `migrator/ownership.py` derives alias intervals from lifecycle events and monitoring coverage. It is computational logic, not a store or task. The shared in-memory `HistorySegment` in `migrator/segment_model.py` describes history for both Ledger resolution and Ownership Analysis. The old `HistoryScope` is retained only for unchanged serialized Journal gap checks. Standalone cross-identity evaluation is implemented; automatic admission and decision integration remain planned.
+
+In 0.9.5.2, Ownership Analysis joins only virtual untracked Known scopes of the reference identity across closed monitoring gaps whose intervening physical counts are all zero. No lifecycle boundary, competing identity or historical/current Ledger segment may be crossed. The resulting wider scope is a statement about records found during analysis, not invented monitoring coverage. Reanalyze before using it as a write scope; external writers can still change history. Stored segment bounds remain immutable. Consolidation runs over already queried partitions and adds no database calls. Current per-partition count queries remain; batching should be measured before introducing a more complex Flux query.
+
+Exact UTC nanosecond parsing and formatting are shared by analysis and snapshot validation in the segment model; Ledger overlap checks compare numeric instants. Legacy migration windows and their stored string identities are deliberately unchanged until the Worker/Journal redesign. `verify_migration_recovery()` separates the old recovery checks from `ensure_ledger()`. `register_observed_segment()` prepares revision 1 from a fresh untracked Known HistorySegment, validates shape/owner, historical overlap, counts and units, and preserves deterministic observation identity on retry. Its caller must hold the shared history lock, verify recovery and revalidate current lifecycle/analysis evidence. It is not yet called by automatic processing. A count/units check cannot prove identical point content. Legacy registration, migration, deletion, Repairs and serialized metadata remain unchanged apart from exact Ledger overlap validation.
 
 `registry_entry_id` identifies an entity; Entity ID is a time-dependent alias. Rename changes the alias, not the identity.
 

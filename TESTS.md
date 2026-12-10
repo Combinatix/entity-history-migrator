@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-10 (0.9.5.1 shared history segment model)  
+**Last updated:** 2026-12-10 (0.9.5.2 ownership analysis consolidation groundwork)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.1` (shared history segment model; CI and runtime acceptance pending)
+**Feature-branch candidate:** `0.9.5.2` (ownership analysis consolidation groundwork; CI and runtime acceptance pending)
 **Previous analysis build:** `0.9.5` (CI PASS; selected real-instance analysis response observed; broader runtime acceptance pending)
 **Previous candidate:** `0.9.4.3` (CI PASS; live HA E2E 14/14 PASS; scope and limitations below)  
 **Previous diagnostic runtime baseline:** `0.9.4.1` (CI, runtime upgrade and 23/23 diagnostic Action passed)    
@@ -609,3 +609,10 @@ ST-029 follow-up (2026-12-10): exact-source CI #169 passed, including packaging,
 ### 0.9.5.1 — Shared history segment model
 
 ST-030: **NOT TESTED at source commit.** Extend CI checks for a common HistorySegment key set across Ledger resolution and Ownership Analysis, preserved origin/owner/provenance, unchanged serialized evidence, explicit nulls for unavailable observations and independent recorded versus actual counts (including mismatched counts). Keep revision validation, overlap protection, interrupted operations and all prior regressions. Confirm actual CI before installation. Repeat the same real-instance Action and compare physical scope/counts, classification and Ledger identities with 0.9.5. Verify an untracked entity and an archived/deleted or foreign case; repeat the 14 live E2E tests before accepting the refactor. No reset of valid metadata and no new write policy.
+
+
+ST-030 follow-up (2026-12-10): exact-source CI #170 completed successfully, including native HA, disposable InfluxDB and package ([run](https://github.com/Combinatix/entity-history-migrator/actions/runs/48656766992), commit `8a6442a`). The owner supplied a real-instance response with 16 scopes and 410 field records: 12 Ledger-backed Known segments / 390 records, two untracked Known scopes / 10 records, two Unknown scopes / 10 records. The 12 prior Ledger identities/revisions, bounds and counts were preserved in the compared responses. The cause of the extra Unknown data was not independently verified; broader acceptance remains pending.
+
+### 0.9.5.2 — Ownership analysis consolidation groundwork
+
+ST-031: **NOT TESTED at source commit.** Extend native tests for empty monitoring gaps, nonempty gaps, repeated empty sessions, Delete/Restore, competing lifecycle facts, historical Ledger exclusions, persisted segment boundaries, unchanged total count/units and no additional count query for consolidation. Verify metadata-only registration of a fresh Known segment, retry identity, rejection of Unknown/Foreign, stale counts and conflicting prior Ledger evidence. Exercise extracted recovery checks and exact nanosecond snapshot validation. Keep all existing static/native/disposable-backend regression suites. Confirm CI and package before installation; compare live analysis output and rerun the 14 E2E checks. No schema reset, no new automatic write path, and no new destructive live diagnostic. Batch count queries remain deferred.
