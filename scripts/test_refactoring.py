@@ -544,6 +544,7 @@ async def test_live_e2e_admission():
     assert len(e2e.E2E_TEST_NAMES) == 14
     assert e2e.E2E_SCHEMA({"test": "all", "confirm_test_writes": True})["confirm_test_writes"] is True
     for invalid in ({"test": "all"}, {"test": "all", "confirm_test_writes": False},
+                    {"test": "all", "confirm_test_writes": 1},
                     {"test": "unknown", "confirm_test_writes": True},
                     {"test": "all", "confirm_test_writes": True, "entity_id": "counter.real"}):
         try:
@@ -561,6 +562,16 @@ async def test_live_e2e_admission():
     assert not e2e.snapshot_covers(snapshot, plan * 2)
     assert not e2e.snapshot_covers(snapshot, [{**plan[0], "record_count": 2}])
     assert e2e.snapshot_covers(Counter(), [])
+    assert e2e.same_history_prefix(snapshot, snapshot)
+    extra = ("state", e2e.timestamp_ns(t2), (), "value", "float", 102.0)
+    assert e2e.same_history_prefix(snapshot, snapshot + Counter({extra: 1}))
+    assert not e2e.same_history_prefix(snapshot, Counter({record: 2}))
+    assert not e2e.same_history_prefix(snapshot, Counter())
+    suite = e2e.LiveSuite.__new__(e2e.LiveSuite)
+    suite.manager = SimpleNamespace(record_counts={"counter.a": 1, "counter.b": 2},
+                                    ignored_ids=["counter.b"])
+    assert suite.active_ids() == {"counter.a"}
+
     handlers = {}
     def capture(hass, domain, name, handler, **kwargs):
         handlers[name] = handler

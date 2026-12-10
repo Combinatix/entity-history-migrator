@@ -45,9 +45,15 @@ E2E_TEST_NAMES = (
     "orphanic_restore",
     "orphanic_invalidation",
 )
+def _confirm_writes(value):
+    if value is not True:
+        raise vol.Invalid("Explicit boolean true is required")
+    return value
+
+
 E2E_SCHEMA = vol.Schema({
     vol.Required("test"): vol.In(("all", *E2E_TEST_NAMES)),
-    vol.Required("confirm_test_writes"): vol.In((True,)),
+    vol.Required("confirm_test_writes"): _confirm_writes,
 })
 
 
@@ -72,6 +78,15 @@ def timestamp_ns(value: str) -> int:
     epoch = datetime.fromisoformat("1970-01-01T00:00:00+00:00")
     delta = stamp - epoch
     return ((delta.days * 86400 + delta.seconds) * 1_000_000 + delta.microseconds) * 1000
+
+
+def same_history_prefix(expected, actual):
+    """No changed, lost or additional records within the captured time prefix."""
+    if not expected:
+        return True
+    cutoff = max(row[1] for row in expected)
+    return expected == Multiset({row: count for row, count in actual.items()
+                                 if row[1] <= cutoff})
 
 
 def snapshot_covers(snapshot, plan):
@@ -183,7 +198,7 @@ class LiveSuite:
         aliases = tuple(f"counter.{unique}_{suffix}" for suffix in ("a", "b", "c"))
         fixture = Fixture(unique, aliases, aliases[0])
         for alias in aliases:
-            require(alias not in self.aliases, "Duplicate generated alias")
+            require(alias not in self.aliases and alias not in self.manager.ignored_ids, "Generated alias already allocated or ignored")
             require(self.registry.async_get(alias) is None and self.hass.states.get(alias) is None,
                     f"Generated alias is occupied: {alias}")
             require(not await self.read(self.backend.diagnostic_history_snapshot, alias),
@@ -244,7 +259,7 @@ class LiveSuite:
         while True:
             snapshot = await self.snapshot(fixture.current)
             seen = {row[5] for row in snapshot if row[3] == "value"}
-            if values <= seen and fixture.expected <= snapshot:
+            if values <= seen and same_history_prefix(fixture.expected, snapshot):
                 fixture.expected = snapshot
                 await self.log(f"DATA entity={fixture.current} generated={len(values)} records={sum(snapshot.values())}")
                 return
@@ -260,6 +275,14 @@ class LiveSuite:
         self.assert_owner(fixture)
         self.assert_absent(target)
         old = fixture.current
+        # For a normal rename, capture the complete source immediately before
+        # the lifecycle change. Rapid Rename still retains its original prefix.
+        if wait or self.timeline.latest_event(fixture.owner)["event_type"] != "rename":
+            source = await self.snapshot(old)
+            require(same_history_prefix(fixture.expected, source), "Source history changed before rename")
+            fixture.expected = source
+        self.assert_owner(fixture)
+        self.assert_absent(target)
         self.registry.async_update_entity(old, new_entity_id=target)
         fixture.current = target
         await self.wait("Renamed Counter state", lambda: self.hass.states.get(target) is not None
@@ -287,7 +310,7 @@ class LiveSuite:
         await self.idle()
         self.assert_owner(fixture)
         snapshot = await self.snapshot(fixture.current)
-        require(fixture.expected <= snapshot, "Migrated field records differ (value/type/tags/timestamp/multiplicity)")
+        require(same_history_prefix(fixture.expected, snapshot), "Migrated field records differ (value/type/tags/timestamp/multiplicity)")
         for alias in fixture.aliases:
             if alias != fixture.current:
                 require(not await self.snapshot(alias), f"Residual history under {alias}")
@@ -306,7 +329,7 @@ class LiveSuite:
     async def remove(self, fixture):
         self.assert_owner(fixture)
         snapshot = await self.snapshot(fixture.current)
-        require(fixture.expected <= snapshot and bool(snapshot), "History changed before deletion")
+        require(same_history_prefix(fixture.expected, snapshot) and bool(snapshot), "History changed before deletion")
         fixture.expected = snapshot
         self.assert_owner(fixture)
         self.registry.async_remove(fixture.current)
@@ -349,7 +372,7 @@ class LiveSuite:
                         f"Deletion plan does not exactly cover test history: {alias}")
             require(all(item["physical_entity_id"] in fixture.aliases for item in plan),
                     "Deletion plan references a non-test alias")
-            require(fixture.expected <= snapshots[fixture.current],
+            require(same_history_prefix(fixture.expected, snapshots[fixture.current]),
                     "Expected history missing from approved deletion plan")
             for item in plan:
                 await self.read(assert_exclusive_scope, self.backend, item["physical_entity_id"],
@@ -392,7 +415,7 @@ class LiveSuite:
 
     async def restore(self, fixture):
         await self.create(fixture, restore=True)
-        require(fixture.expected <= await self.snapshot(fixture.current),
+        require(same_history_prefix(fixture.expected, await self.snapshot(fixture.current)),
                 "Restoration lost retained history")
 
     async def cleanup(self, fixture):
@@ -406,7 +429,7 @@ class LiveSuite:
         await self.log(f"CLEANUP VERIFIED registry={fixture.owner}")
 
     def active_ids(self):
-        return set(self.manager.record_counts()) - set(self.manager.ignored_ids())
+        return set(self.manager.record_counts) - set(self.manager.ignored_ids)
 
     async def scan(self, *, already_requested=False):
         if not already_requested:
@@ -418,7 +441,7 @@ class LiveSuite:
     async def verify_orphan(self, fixture):
         await self.scan()
         require(fixture.current in self.active_ids(), "Orphanic did not detect test entity")
-        count = self.manager.record_counts()[fixture.current]
+        count = self.manager.record_counts[fixture.current]
         require(count == sum((await self.snapshot(fixture.current)).values()), "Orphanic record count differs")
 
     async def scenario(self, name):
@@ -437,6 +460,14 @@ class LiveSuite:
                     await self.rename(fixture, fixture.aliases[0])
             elif name == "migration_rapid_rename":
                 first = await self.rename(fixture, fixture.aliases[1], wait=False)
+                first_job = next((row for row in self.journal.entries()
+                                  if row["timeline_event_id"] == first["id"]), None)
+                require(first_job is not None and first_job["status"] in {"pending", "retry", "analyzing", "ready"},
+                        "Intermediate rename already executed; rapid test requires a longer settling delay")
+                intermediate = await self.snapshot(fixture.current)
+                # A partially recorded intermediate alias is not silently
+                # ignored: preserve all visible records for final verification.
+                fixture.expected += intermediate
                 final = await self.rename(fixture, fixture.aliases[2], wait=False)
                 await self.verify_migration(fixture, final)
                 prior = next(row for row in self.journal.entries() if row["timeline_event_id"] == first["id"])
@@ -462,15 +493,15 @@ class LiveSuite:
             await self.verify_orphan(fixture)
             if name == "orphanic_ignore":
                 require(await self.manager.async_ignore([fixture.current]), "Ignore rejected")
-                require(fixture.current in self.manager.ignored_ids() and fixture.current not in self.active_ids(),
+                require(fixture.current in self.manager.ignored_ids and fixture.current not in self.active_ids(),
                         "Ignore state incorrect")
                 require(await self.manager.async_unignore([fixture.current]), "Unignore rejected")
                 await self.scan(already_requested=True)
-                require(fixture.current in self.active_ids() and fixture.current not in self.manager.ignored_ids(),
+                require(fixture.current in self.active_ids() and fixture.current not in self.manager.ignored_ids,
                         "Unignore did not restore active record")
             elif name == "orphanic_clear":
                 await self.manager.async_clear_scan(source="E2E")
-                require(not self.manager.record_counts() and self.manager.scan_status == "not_scanned",
+                require(not self.manager.record_counts and self.manager.scan_status == "not_scanned",
                         "Clear Scan did not clear cache")
                 await self.verify_orphan(fixture)
             elif name == "orphanic_clear_selected":
@@ -482,23 +513,23 @@ class LiveSuite:
             elif name == "orphanic_restore":
                 await self.restore(fixture)
                 await self.scan()
-                require(fixture.current not in self.manager.record_counts(), "Restored entity remains orphaned")
+                require(fixture.current not in self.manager.record_counts, "Restored entity remains orphaned")
                 await self.generate(fixture, 200)
             elif name == "orphanic_invalidation":
                 second = await self.allocate()
                 await self.create(second)
                 await self.generate(second, 400)
-                require(not self.manager.record_counts() and self.manager.scan_status == "not_scanned",
+                require(not self.manager.record_counts and self.manager.scan_status == "not_scanned",
                         "Registry creation did not invalidate scan")
                 await self.verify_orphan(fixture)
-                require(second.current not in self.manager.record_counts(), "Live entity reported as orphaned")
+                require(second.current not in self.manager.record_counts, "Live entity reported as orphaned")
             elif name != "orphanic_scan":
                 raise E2EFailure("Unknown Orphanic scenario")
             await self.cleanup(fixture)
             if second is not None:
                 await self.cleanup(second)
             await self.scan()
-            require(not (self.aliases & set(self.manager.record_counts())),
+            require(not (self.aliases & set(self.manager.record_counts)),
                     "Cleaned test IDs remain in Orphanic scan")
         return {"fixtures": len(self.fixtures), "cleanup_verified": True,
                 "aliases": sorted(self.aliases)}
