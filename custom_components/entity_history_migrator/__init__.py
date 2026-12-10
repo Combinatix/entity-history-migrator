@@ -623,7 +623,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if entry.options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED):
         hass.data[DOMAIN][entry.entry_id]["unregister_diagnostics"] = (
-            async_register_diagnostics(hass, trace)
+            async_register_diagnostics(hass, trace, entry=entry)
         )
 
     entry.async_create_background_task(

@@ -34,3 +34,50 @@ run_test:
           max: 5
           step: 1
           mode: box
+
+run_e2e:
+  name: Run end-to-end test
+  description: Creates temporary Counter entities and real history in the linked InfluxDB. Deletes only verified test history on success. Failed fixtures are retained. Run while idle after a database backup. Administrator only.
+  fields:
+    test:
+      name: Scenario
+      required: true
+      selector:
+        select:
+          options:
+            - label: All end-to-end tests
+              value: all
+            - label: "Migrator - Rename"
+              value: migration_rename
+            - label: "Migrator - Repeated Rename"
+              value: migration_repeated_rename
+            - label: "Migrator - Rename back"
+              value: migration_rename_back
+            - label: "Migrator - Rapid Rename"
+              value: migration_rapid_rename
+            - label: "Migrator - Delete history"
+              value: migration_delete
+            - label: "Migrator - Keep history"
+              value: migration_keep
+            - label: "Migrator - Restore"
+              value: migration_restore
+            - label: "Migrator - Restore and Rename"
+              value: migration_restore_rename
+            - label: "Orphanic - Scan"
+              value: orphanic_scan
+            - label: "Orphanic - Ignore and Unignore"
+              value: orphanic_ignore
+            - label: "Orphanic - Clear Scan"
+              value: orphanic_clear
+            - label: "Orphanic - Clear selected"
+              value: orphanic_clear_selected
+            - label: "Orphanic - Restore orphan"
+              value: orphanic_restore
+            - label: "Orphanic - Registry invalidation"
+              value: orphanic_invalidation
+    confirm_test_writes:
+      name: Confirm test writes and deletion
+      description: Authorize creation, migration and deletion of generated test history in the linked database.
+      required: true
+      selector:
+        boolean:

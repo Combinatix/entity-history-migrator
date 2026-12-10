@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.4.2 (diagnostic architecture refactoring, not released)  
+**Current source:** 0.9.4.3 (automated end-to-end diagnostics, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-10
 
@@ -63,9 +63,13 @@ Owner-approved service build: extend the existing diagnostic Action with eight i
 
 ### 0.9.4.2 — Diagnostic architecture refactoring
 
-Owner-approved 2026-12-10: keep algorithmic and synthetic tests in CI, not installed Action code. Retain the live-instance shared history lock contention probe; relocate the remaining 22 routines without weakening their assertions. Native CI exercises all 23 former routines; static Timeline/Monitoring coverage remains. No change to production migration, ownership, scheduling or schemas. Exact-source CI and HA runtime verification pending.
+Owner-approved 2026-12-10: keep algorithmic and synthetic tests in CI, not installed Action code. Retain the live-instance shared history lock contention probe; relocate the remaining 22 routines without weakening their assertions. Native CI exercises all 23 former routines; static Timeline/Monitoring coverage remains. No change to production migration, ownership, scheduling or schemas. Exact-source CI passed; HA runtime verification pending.
 
-### 0.9.4.3 — Journal & Ledger tests (planned)
+### 0.9.4.3 — Automated end-to-end diagnostics
+
+Owner approved 2026-12-10: fourteen real-installation scenarios exercising temporary Counter creation, HA InfluxDB ingestion, Rename and repeat/return/rapid Rename, deletion decisions, identity restoration and Orphanic scan/Ignore/Clear/invalidation. Explicit administrator run_e2e Action and write confirmation; unique generated aliases, collision checks, exact field-record comparison, actual Worker and verified cleanup through normal deletion decisions. No automatic cleanup after failure or cancellation. Keep audit metadata. No schema or migration-engine changes. Native CI and actual runtime acceptance pending.
+
+### Journal & Ledger CI extensions (planned)
 
 Extend CI coverage of durable publication, cancellation, failure isolation, detached snapshots, segment revisions, immutable bounds, ownership and exclusive scopes. Do not expose synthetic tests as runtime Actions. Runtime probes must address actual installation-specific state or resources; new probes and exact build scope require owner approval. Worker decision tests await the revised ownership design.
 

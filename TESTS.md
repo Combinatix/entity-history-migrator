@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-10 (0.9.4.2 diagnostic architecture refactoring)  
+**Last updated:** 2026-12-10 (0.9.4.3 automated end-to-end diagnostics)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.4.2` (CI and runtime confirmation pending)
+**Feature-branch candidate:** `0.9.4.3` (CI and runtime confirmation pending)
 **Previous tested build:** `0.9.4.1` (CI, runtime upgrade and 23/23 diagnostic Action passed)    
 **Previous candidate:** `0.9.4-dev.4` (selected runtime regressions passed; limitations below)  
 **Previous candidate:** `0.9.4-dev.3` (CI passed; Repair opens; tracked foreign target Archive blocked by Ledger protection)  
@@ -548,4 +548,23 @@ ST-026: PASS. Exact source `e29f600d426d3486c6e6b40bd32a1643c5bb3209`, [CI 48411
 
 ### 0.9.4.2 — Diagnostic architecture refactoring
 
-ST-027: NOT TESTED at source commit. Verify all 23 former routines in CI (1 retained runtime contention probe and 22 CI-only routines), static Timeline/Monitoring extraction, selector/schema parity, rejection of former runtime routine names, failure reporting, busy-lock skip, admin registration/unload and exact package. No simulated test fixtures in the install ZIP. Runtime acceptance: upgrade without reset; execute test: all and expect 1/1 PASS with the actual shared lock, five tasks, peak active 1, and no history/metadata writes. Check ordinary integration operation and Orphanic availability afterwards. This is diagnostic refactoring, not full migration safety acceptance.
+ST-027: CI PASS on exact source `63a38d1bf427f3491c14e5789742b35cf348595e`, [CI 48634476492](https://github.com/Combinatix/entity-history-migrator/actions/runs/48634476492); live installation not confirmed. Verify all 23 former routines in CI (1 retained runtime contention probe and 22 CI-only routines), static Timeline/Monitoring extraction, selector/schema parity, rejection of former runtime routine names, failure reporting, busy-lock skip, admin registration/unload and exact package. No simulated test fixtures in the install ZIP. Runtime acceptance: upgrade without reset; execute test: all and expect 1/1 PASS with the actual shared lock, five tasks, peak active 1, and no history/metadata writes. Check ordinary integration operation and Orphanic availability afterwards. This is diagnostic refactoring, not full migration safety acceptance.
+
+### 0.9.4.3 — Automated end-to-end diagnostics
+
+ST-028: CI and HA runtime pending. CI checks selector/schema parity, explicit write confirmation, scope coverage, shared diagnostic admission/unload and existing regressions. Real-installation test plan: independent database backup, idle Migrator, loaded Counter integration and configured InfluxDB recording generated counter.ehm_test_* aliases. Enable Trace logging. Run entity_history_migrator.run_e2e with test: migration_rename and confirm_test_writes: true first. Verify exact field-record preservation (timestamps, tags, field types/values, multiplicity), Ledger revisions, old alias empty and cleanup through verified deletion. Then run individual remaining scenarios or all. Each test reports PASS/FAIL/SKIP/ERROR; all stops after the first non-PASS. No arbitrary entity IDs accepted. Failed fixtures and audit evidence remain; do not blindly delete them. The real live scenarios are not executed in CI.
+
+- migration_rename
+- migration_repeated_rename
+- migration_rename_back
+- migration_rapid_rename
+- migration_delete
+- migration_keep
+- migration_restore
+- migration_restore_rename
+- orphanic_scan
+- orphanic_ignore
+- orphanic_clear
+- orphanic_clear_selected
+- orphanic_restore
+- orphanic_invalidation

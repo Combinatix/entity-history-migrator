@@ -503,6 +503,37 @@ class InfluxDBFluxBackend(HistoryBackend):
             )
         return buckets[0].id, buckets[0].org_id
 
+    def diagnostic_history_snapshot(self, entity_id: str) -> Counter:
+        """Read exact field-record multiset for one generated E2E alias.
+
+        Normalize only its physical entity_id, retain domain and every other
+        tag, field type/value, measurement and exact nanosecond timestamp.
+        This read-only helper is used by the live E2E diagnostics, not Worker.
+        """
+        domain, object_id = split_entity_id(entity_id)
+        query = (
+            f'from(bucket: {_flux_string(self.settings["bucket"])})\n'
+            + _LEDGER_RANGE
+            + f'  |> filter(fn: (r) => r.domain == {_flux_string(domain)} and '
+            f'r.entity_id == {_flux_string(object_id)})\n'
+            '  |> map(fn: (r) => ({r with _ehm_diagnostic_ns: int(v: r._time)}))'
+        )
+        reserved = {"result", "table", "_start", "_stop", "_time", "_measurement",
+                    "_field", "_value", "_ehm_diagnostic_ns", "entity_id"}
+        snapshot = Counter()
+        client = self._new_client()
+        try:
+            for record in client.query_api().query_stream(query, org=self.settings["organization"]):
+                values = record.values
+                tags = tuple(sorted((key, value) for key, value in values.items()
+                                    if key not in reserved and value is not None))
+                value = values["_value"]
+                snapshot[(values["_measurement"], int(values["_ehm_diagnostic_ns"]), tags,
+                          values["_field"], type(value).__name__, value)] += 1
+        finally:
+            client.close()
+        return snapshot
+
     def copy_records(
         self,
         source_entity_id: str,

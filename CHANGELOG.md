@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.4.3 — 2026-12-10 — Automated end-to-end diagnostics
+
+- Add separate administrator run_e2e Action with explicit write confirmation, fourteen live scenarios and fail-stop all mode. Retain the non-destructive run_test Action.
+- Generate temporary Counter entities via HA's existing entity component, normal set_value services and Entity Registry lifecycle; use actual Timeline, Journal, Worker, Ledger and Orphanic manager. No persistent Counter Helper collection entry or token required. Counter integration must already be loaded and InfluxDB must record the generated IDs.
+- Compare exact field-record multisets including nanosecond timestamps and tags after alias normalization; validate current Ledger state and exact approved deletion scope. Use standard durable deletion decisions for cleanup, retain Timeline/Journal/Ledger audit evidence, preserve failed/cancelled fixtures. Clear Scan scenarios affect the global Orphanic cache, not unrelated data or Ignore entries.
+- No migration engine or storage schema changes. CI and live E2E acceptance pending.
+
 ## 0.9.4.2 — 2026-12-10 — Diagnostic architecture refactoring
 
 - Move 22 synthetic synchronization, Timeline, Monitoring and Orphanic routines out of the installed component into scripts/diagnostic_routines.py. Preserve their assertions and execute them in pinned-native CI; retain static Timeline/Monitoring coverage.

@@ -530,6 +530,63 @@ async def test_deletion_review():
     print("PASS  Unstarted Delete re-review, interrupted approval protection and failed Keep Repair")
 
 
+async def test_live_e2e_admission():
+    from collections import Counter
+    from unittest.mock import patch, AsyncMock
+    import voluptuous as vol
+    import yaml
+    from custom_components.entity_history_migrator import diagnostics_e2e as e2e
+    from custom_components.entity_history_migrator import diagnostics_tests as diagnostic
+
+    services = yaml.safe_load((ROOT / "custom_components/entity_history_migrator/services.yaml").read_text())
+    options = services["run_e2e"]["fields"]["test"]["selector"]["select"]["options"]
+    assert [option["value"] for option in options] == ["all", *e2e.E2E_TEST_NAMES]
+    assert len(e2e.E2E_TEST_NAMES) == 14
+    assert e2e.E2E_SCHEMA({"test": "all", "confirm_test_writes": True})["confirm_test_writes"] is True
+    for invalid in ({"test": "all"}, {"test": "all", "confirm_test_writes": False},
+                    {"test": "unknown", "confirm_test_writes": True},
+                    {"test": "all", "confirm_test_writes": True, "entity_id": "counter.real"}):
+        try:
+            e2e.E2E_SCHEMA(invalid)
+        except vol.Invalid:
+            pass
+        else:
+            raise AssertionError("Invalid E2E request admitted")
+    t0, t1, t2 = "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:01+00:00", "2026-01-01T00:00:02+00:00"
+    record = ("state", e2e.timestamp_ns(t1), (), "value", "float", 101.0)
+    snapshot = Counter({record: 1})
+    plan = [{"start": t1, "stop": t2, "record_count": 1}]
+    assert e2e.snapshot_covers(snapshot, plan)
+    assert not e2e.snapshot_covers(snapshot, [{"start": t0, "stop": t1, "record_count": 1}])
+    assert not e2e.snapshot_covers(snapshot, plan * 2)
+    assert not e2e.snapshot_covers(snapshot, [{**plan[0], "record_count": 2}])
+    assert e2e.snapshot_covers(Counter(), [])
+    handlers = {}
+    def capture(hass, domain, name, handler, **kwargs):
+        handlers[name] = handler
+    hass = SimpleNamespace(data={}, services=SimpleNamespace(async_remove=lambda _, name: handlers.pop(name)))
+    entered = asyncio.Event()
+    async def fake_run(*args):
+        entered.set()
+        await asyncio.Event().wait()
+    with patch.object(diagnostic, "async_register_admin_service", capture), patch.object(e2e, "async_run_e2e", fake_run):
+        unregister = diagnostic.async_register_diagnostics(hass, None, entry=SimpleNamespace(entry_id="fixture"))
+        assert set(handlers) == {"run_test", "run_e2e"}
+        running = asyncio.create_task(handlers["run_e2e"](SimpleNamespace(data={"test":"all", "confirm_test_writes":True})))
+        await entered.wait()
+        try:
+            await handlers["run_test"](SimpleNamespace(data={"test":"all", "hold_seconds":1, "concurrent_tasks":2}))
+        except Exception as err:
+            from homeassistant.exceptions import HomeAssistantError
+            assert isinstance(err, HomeAssistantError)
+        else:
+            raise AssertionError("Concurrent live diagnostic admitted")
+        await unregister()
+        outcome = await asyncio.gather(running, return_exceptions=True)
+        assert isinstance(outcome[0], asyncio.CancelledError) and not handlers
+    print("PASS  Live E2E schema, exact half-open coverage and shared diagnostic admission/unload")
+
+
 if __name__ == "__main__":
     test_instance_ledger()
     test_verified_journal_store()
@@ -554,3 +611,5 @@ if __name__ == "__main__":
     asyncio.run(test_imports_and_identity())
 
     asyncio.run(test_diagnostics_service())
+
+    asyncio.run(test_live_e2e_admission())

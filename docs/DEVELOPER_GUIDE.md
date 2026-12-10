@@ -1,6 +1,6 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.4.2 · **Updated:** 2026-12-10
+**Source candidate:** 0.9.4.3 · **Updated:** 2026-12-10
 
 Technical reference for the current source, component boundaries and history operations. The final design section preserves both the segment-model specification and the deferred ownership policy. CI and runtime acceptance are recorded separately. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
 
@@ -355,6 +355,12 @@ Since 0.9.4.2, installed diagnostic Actions are reserved for checks meaningful o
 CI-only `scripts/diagnostic_routines.py` retains all 22 relocated routines: five synchronization (waiter/holder cancellation, exception, 200-operation stress and executor cancellation), five Timeline, four Monitoring and eight Orphanic. Native CI runs them with the actual production functions, isolated JSON stores and synthetic HA interfaces; static CI also executes the Timeline/Monitoring routines. Orphanic tests preserve the real manager, optional Store injection, event-controlled response delivery and fixture-local registries. No live HA or database access. A simulated query failure intentionally emits an expected error log in CI. All former routine names are rejected by the installed Action. The live contention probe is also exercised in CI; the test implementation is shared, not copied.
 
 These tests do not prove physical disk durability, actual database availability, native Repair UI behavior or physical database-write safety. Use native Reload config entry for callback timing. See [TESTS](../TESTS.md) for exact evidence and remaining gaps.
+
+### Live end-to-end diagnostics
+
+`diagnostics_e2e.py`: administrator-only `entity_history_migrator.run_e2e` is available with Trace logging. Set `confirm_test_writes: true` explicitly. Run after an independent database backup, with EHM idle, Counter already loaded and the linked InfluxDB recording Counters. Choose one scenario or all (fourteen; see TESTS). Start with migration_rename before running the full suite. Real registry events and normal Counter state changes drive actual Worker and Orphanic behavior; no artificial Timeline or Ledger mutations.
+
+Each scenario allocates random unique IDs and verifies the absence of existing Registry, State Machine, Timeline, Ledger and physical history before using them. Temporary native Counter instances are added to the existing entity component without creating entries in the persistent Helper collection. Restoration uses the same deleted Registry identity. Database verification compares exact field records (measurement, nanosecond time, non-alias tags, field, type, value and multiplicity); target may additionally receive legitimate new live records. Cleanup uses the ordinary durable deletion approval API and Worker with a reviewed plan covering only allocated aliases, exact half-open record coverage and the existing protection guard. No raw deletion fallback. Keep decisions and subsequent restore/delete retain audit evidence. The test drives the normal approval API, not the native Repair UI. Failed/cancelled scenarios retain fixtures for diagnosis; no cleanup on ambiguous ownership. Global Orphanic Scan/Clear cache and normal Repair projections may change; only fixture IDs are used for Ignore/Unignore and selected Clear. The full suite can be lengthy because configured migration settling and normal Worker scheduling are preserved. No automatic startup test.
 
 ## Planned architecture changes
 

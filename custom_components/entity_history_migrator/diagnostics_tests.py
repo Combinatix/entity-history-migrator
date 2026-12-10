@@ -191,9 +191,9 @@ async def async_run_diagnostics(hass, trace, test: str, hold_seconds: int, concu
 
 
 def async_register_diagnostics(
-    hass: HomeAssistant, trace: TraceLog
+    hass: HomeAssistant, trace: TraceLog, *, entry=None
 ) -> Callable[[], Awaitable[None]]:
-    """Register one administrator-only action; return its unload cleanup."""
+    """Register administrator diagnostics; serialize live probes and E2E runs."""
     active: asyncio.Task | None = None
     closing = False
 
@@ -220,10 +220,35 @@ def async_register_diagnostics(
         schema=RUN_TEST_SCHEMA, supports_response=SupportsResponse.OPTIONAL,
     )
 
+    if entry is not None:
+        from .diagnostics_e2e import E2E_SERVICE, E2E_SCHEMA, async_run_e2e
+
+        async def handle_e2e(call: ServiceCall) -> ServiceResponse:
+            nonlocal active
+            if closing or active is not None:
+                raise HomeAssistantError("Diagnostics busy or unloading")
+            if call.data["confirm_test_writes"] is not True:
+                raise HomeAssistantError("Explicit confirmation of test writes is required")
+            lock = hass.data.get(f"{DOMAIN}.history_lock")
+            if lock is not None and lock.locked():
+                raise HomeAssistantError("History operation active; run E2E while idle")
+            active = asyncio.create_task(async_run_e2e(hass, entry, trace, call.data["test"]))
+            try:
+                return await active
+            finally:
+                active = None
+
+        async_register_admin_service(
+            hass, DOMAIN, E2E_SERVICE, handle_e2e,
+            schema=E2E_SCHEMA, supports_response=SupportsResponse.OPTIONAL,
+        )
+
     async def unregister() -> None:
         nonlocal closing
         closing = True
         hass.services.async_remove(DOMAIN, SERVICE_RUN_TEST)
+        if entry is not None:
+            hass.services.async_remove(DOMAIN, E2E_SERVICE)
         task = active
         if task is not None and not task.done():
             task.cancel()
