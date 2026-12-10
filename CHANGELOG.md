@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5 — 2026-12-10 — Standalone ownership analysis
+
+- Add a read-only analysis of all physical history under one exact Entity ID relative to a stable Registry Entry ID. Return one structured result with non-overlapping Known, Foreign and Unknown scopes, actual field counts, units, and nullable whole-segment UUID, revision and state.
+- Resolve complete effective Ledger revisions first; historical physical/original alias evidence prevents stale Timeline fallback. Derive remaining claims across relevant identities using observed monitoring coverage, including open intervals. Overlapping effective Ledger claims remain an ambiguous block; competing Timeline claims remain Unknown. Do not write or materialize segments.
+- Add backend exact first/last nanosecond bounds over the supported physical time range; leave existing migration queries unchanged. Add administrator-only `analyze_ownership` Action under Trace logging, with detached lifecycle evidence, shared history lock, settled lifecycle checks and no time filters.
+- Extend native CI and disposable InfluxDB regression coverage. No automatic decision logic, migration Worker, Repairs, Orphanic or persistent schema changes. Merge remains disabled; CI and runtime acceptance pending.
+
 ## 0.9.4.3 — 2026-12-10 — Automated end-to-end diagnostics
 
 - Add separate administrator run_e2e Action with explicit write confirmation, fourteen live scenarios and fail-stop all mode. Retain the non-destructive run_test Action.

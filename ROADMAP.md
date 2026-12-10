@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.4.3 (automated end-to-end diagnostics, not released)  
+**Current source:** 0.9.5 (standalone read-only ownership analysis, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-10
 
@@ -67,15 +67,15 @@ Owner-approved 2026-12-10: keep algorithmic and synthetic tests in CI, not insta
 
 ### 0.9.4.3 — Automated end-to-end diagnostics
 
-Owner approved 2026-12-10: fourteen real-installation scenarios exercising temporary Counter creation, HA InfluxDB ingestion, Rename and repeat/return/rapid Rename, deletion decisions, identity restoration and Orphanic scan/Ignore/Clear/invalidation. Explicit administrator run_e2e Action and write confirmation; unique generated aliases, collision checks, exact field-record comparison, actual Worker and verified cleanup through normal deletion decisions. No automatic cleanup after failure or cancellation. Keep audit metadata. No schema or migration-engine changes. Native CI and actual runtime acceptance pending.
+Owner approved 2026-12-10: fourteen real-installation scenarios exercising temporary Counter creation, HA InfluxDB ingestion, Rename and repeat/return/rapid Rename, deletion decisions, identity restoration and Orphanic scan/Ignore/Clear/invalidation. Explicit administrator run_e2e Action and write confirmation; unique generated aliases, collision checks, exact field-record comparison, actual Worker and verified cleanup through normal deletion decisions. No automatic cleanup after failure or cancellation. Keep audit metadata. No schema or migration-engine changes. Native CI passed and the owner confirmed live E2E 14/14 PASS (see TESTS).
 
 ### Journal & Ledger CI extensions (planned)
 
 Extend CI coverage of durable publication, cancellation, failure isolation, detached snapshots, segment revisions, immutable bounds, ownership and exclusive scopes. Do not expose synthetic tests as runtime Actions. Runtime probes must address actual installation-specific state or resources; new probes and exact build scope require owner approval. Worker decision tests await the revised ownership design.
 
-### 0.9.5 — Ownership & Conflict Resolution (deferred, agreed design)
+### 0.9.5 — Ownership & Conflict Resolution (staged implementation)
 
-The following owner-agreed decision rules from 2026-12-08 are retained, not canceled. Activate them only after the segment-based Ledger has been validated and the next build is explicitly approved. See [Developer Guide](docs/DEVELOPER_GUIDE.md#095--ownership-analysis-and-decision-rules).
+Owner approved the first 0.9.5 build on 2026-12-10: standalone read-only ownership analysis of the complete history of one physical Entity ID, with a standard structured response, CI regressions and an administrator diagnostic Action. No time-filter parameters, no schema changes, no Worker admission or decision changes. Verify this analysis independently before activating the remaining ownership rules in separately approved service builds. The following owner-agreed decision rules from 2026-12-08 remain deferred. See [Developer Guide](docs/DEVELOPER_GUIDE.md#095--ownership-analysis-and-decision-rules).
 
 - Activate read-only Ownership Analysis on Create, Rename and Restore using physical records, effective Ledger claims and monitored Timeline evidence; evaluate relevant gaps, including zero-source and non-overlapping target history.
 - At most one active migration Repair per Registry Entry ID. Resolve **Target history exists** before **Unknown source history exists**; other entities continue independently. Reanalyze after each resolution.

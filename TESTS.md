@@ -1,8 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-10 (0.9.4.3 automated end-to-end diagnostics)  
+**Last updated:** 2026-12-10 (0.9.5 standalone ownership analysis)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.4.3` (CI PASS; live HA E2E 14/14 PASS; scope and limitations below)  
+**Feature-branch candidate:** `0.9.5` (standalone read-only analysis; CI and runtime acceptance pending)
+**Previous candidate:** `0.9.4.3` (CI PASS; live HA E2E 14/14 PASS; scope and limitations below)  
 **Previous diagnostic runtime baseline:** `0.9.4.1` (CI, runtime upgrade and 23/23 diagnostic Action passed)    
 **Previous candidate:** `0.9.4-dev.4` (selected runtime regressions passed; limitations below)  
 **Previous candidate:** `0.9.4-dev.3` (CI passed; Repair opens; tracked foreign target Archive blocked by Ledger protection)  
@@ -595,3 +596,9 @@ ST-028: **PASS — CI** ([Validate #166](https://github.com/Combinatix/entity-hi
 | **Total** | **14/14 PASS** | **16** | **verified** | **484.030** |
 
 **Acceptance scope:** the current automated live E2E regression suite passed on the owner's HA/InfluxDB environment. It exercises real Counter lifecycle events, ordinary Worker/approval paths, exact field-record comparisons (not only counts), Ledger segment state, cleanup and read-only Orphanic behavior. These are test-harness assertions and Trace evidence, not an independent full database export comparison. They do not prove the native Repairs UI, arbitrary production histories, all conflict/foreign-target operations, Merge (disabled), Orphanic history deletion (not implemented), restart/crash recovery, or complete database safety. Existing open issues and limitations remain unchanged. No public release or main merge is implied.
+
+### 0.9.5 — Standalone ownership analysis
+
+ST-029: **NOT TESTED at source commit.** Native CI exercises the actual analysis with a read-only backend, including empty history, exact nanoseconds, pre-baseline, monitoring gaps, open intervals, alias reuse, multiple identities, Ledger ownership transfer, historical physical/original claims, archive/deleted state, competing claims, Restore and error propagation. Check standardized fields, non-overlap, complete counts, preserved whole-segment bounds, Action schema and diagnostic admission. The disposable InfluxDB fixture checks exact bounds, field counts, units, current Ledger revision and unchanged full database content before/after analysis. Verify actual CI result before installation.
+
+Runtime acceptance: upgrade from 0.9.4.3 without resetting compatible metadata; enable Trace logging and run the administrator Action `entity_history_migrator.analyze_ownership` from Developer Tools → Actions. Use an existing registered Entity ID (reference inferred), then an old physical alias with an explicit reference Registry Entry ID. Check Known/Foreign/Unknown, no-history response, exact time boundaries, counts and whole Ledger segment IDs/revisions against actual data and lifecycle evidence. Verify no history, Ledger, Journal or Repair mutations and repeat the existing E2E regression suite. No writes are authorized by the analysis. It is not connected to automatic migration, Create/Restore admission, decision policy or conflict resolution yet.

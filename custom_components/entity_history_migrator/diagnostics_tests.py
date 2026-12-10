@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from functools import partial
 from time import monotonic
 from uuid import uuid4
 
@@ -12,12 +14,19 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 
 from .const import DOMAIN
 from .helpers import async_history_operation
+from .migrator.ownership import analyze_ownership
 from .trace import TraceLog
 
 SERVICE_RUN_TEST = "run_test"
+SERVICE_ANALYZE_OWNERSHIP = "analyze_ownership"
+OWNERSHIP_SCHEMA = vol.Schema({
+    vol.Required("entity_id"): cv.entity_id,
+    vol.Optional("registry_entry_id"): vol.All(str, vol.Length(min=1)),
+})
 TEST_NAMES = ("lock_contention",)
 
 
@@ -190,6 +199,37 @@ async def async_run_diagnostics(hass, trace, test: str, hold_seconds: int, concu
     return summary
 
 
+async def async_analyze_history(hass, entry, trace, data) -> ServiceResponse:
+    """Inspect actual linked history with a detached, observed lifecycle snapshot."""
+    async with async_history_operation(hass, trace, "ownership_analysis"):
+        state = hass.data[DOMAIN][entry.entry_id]
+        timeline = state["timeline"]
+        pending = state["lifecycle_pending"]
+        if not timeline.monitoring_healthy or pending():
+            raise HomeAssistantError("Lifecycle evidence is not settled; retry when idle")
+        entity_id = data["entity_id"]
+        registry_entry_id = data.get("registry_entry_id")
+        if registry_entry_id is None:
+            current = er.async_get(hass).async_get(entity_id)
+            if current is None:
+                raise HomeAssistantError("Supply registry_entry_id when the alias is not registered")
+            registry_entry_id = current.id
+
+        snapshot = (timeline.entries(), timeline.monitoring_events())
+        groups = timeline.grouped()
+        observed_through = datetime.now(UTC).isoformat()
+        windows = [(start, stop if stop is not None else observed_through)
+                   for start, stop in timeline.monitoring_windows()]
+        result = await hass.async_add_executor_job(partial(
+            analyze_ownership, entity_id, registry_entry_id,
+            backend=state["backend"], lifecycle_groups=groups, monitoring_windows=windows,
+        ))
+        if (not timeline.monitoring_healthy or pending()
+                or snapshot != (timeline.entries(), timeline.monitoring_events())):
+            raise HomeAssistantError("Lifecycle evidence changed during analysis; run again")
+        return result
+
+
 def async_register_diagnostics(
     hass: HomeAssistant, trace: TraceLog, *, entry=None
 ) -> Callable[[], Awaitable[None]]:
@@ -221,6 +261,24 @@ def async_register_diagnostics(
     )
 
     if entry is not None:
+        async def handle_ownership(call: ServiceCall) -> ServiceResponse:
+            nonlocal active
+            if closing or active is not None:
+                raise HomeAssistantError("Diagnostics busy or unloading")
+            lock = hass.data.get(f"{DOMAIN}.history_lock")
+            if lock is not None and lock.locked():
+                raise HomeAssistantError("History operation active; run analysis while idle")
+            active = asyncio.create_task(async_analyze_history(hass, entry, trace, call.data))
+            try:
+                return await active
+            finally:
+                active = None
+
+        async_register_admin_service(
+            hass, DOMAIN, SERVICE_ANALYZE_OWNERSHIP, handle_ownership,
+            schema=OWNERSHIP_SCHEMA, supports_response=SupportsResponse.ONLY,
+        )
+
         from .diagnostics_e2e import E2E_SERVICE, E2E_SCHEMA, async_run_e2e
 
         async def handle_e2e(call: ServiceCall) -> ServiceResponse:
@@ -249,6 +307,7 @@ def async_register_diagnostics(
         hass.services.async_remove(DOMAIN, SERVICE_RUN_TEST)
         if entry is not None:
             hass.services.async_remove(DOMAIN, E2E_SERVICE)
+            hass.services.async_remove(DOMAIN, SERVICE_ANALYZE_OWNERSHIP)
         task = active
         if task is not None and not task.done():
             task.cancel()

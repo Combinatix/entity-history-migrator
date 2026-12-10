@@ -2,7 +2,7 @@
 
 A [Home Assistant](https://www.home-assistant.io/) integration that automatically renames historical data in InfluxDB when an Entity ID changes, keeping its history under the new ID.
 
-**Current source version: 0.9.4.3 (automated end-to-end diagnostics, not a public release).**
+**Current source version: 0.9.5 (standalone read-only ownership analysis, not a public release).**
 
 ## Features
 
@@ -12,6 +12,8 @@ A [Home Assistant](https://www.home-assistant.io/) integration that automaticall
 - Records Create, Rename, Delete, Restore and initial observations of existing entities. Monitoring sessions and a persistent heartbeat delimit unobserved gaps; only Known intervals enter automatic migration plans. Unknown intervals are retained for later conflict resolution, not automatically migrated or deleted. Pre-baseline history is not automatically owned; broader conflicts remain under development.
 - Uses native Home Assistant Repairs to resolve history conflicts: Delete, Rename historical data (archive), or Ignore. Merge is disabled in this development build; the new ownership decision policy remains deferred.
 - Offers a Keep/Delete decision for historical data when an entity is deleted, if enabled.
+
+The new administrator-only `entity_history_migrator.analyze_ownership` diagnostic Action is available when Trace logging is enabled. It inspects all stored history of an exact physical Entity ID relative to a Registry Entry ID (inferred from the current Registry if omitted). It does not change data, ownership, or Repairs. The new analysis is not yet used by automatic migrations.
 
 Current conflict detection is limited to the analyzed migration windows. Foreign or unknown target history outside these windows can escape detection. See [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2).
 

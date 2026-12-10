@@ -214,6 +214,23 @@ def _history_time_bounds_query(bucket: str, entity_id: str) -> str:
     )
 
 
+def _exact_history_time_bounds_query(bucket: str, entity_id: str) -> str:
+    """Use signed nanoseconds rather than the client's truncated datetime."""
+    domain, object_id = split_entity_id(entity_id)
+    return (
+        f'data = from(bucket: {_flux_string(bucket)})\n'
+        + _LEDGER_RANGE
+        + f'  |> filter(fn: (r) => r.domain == {_flux_string(domain)} and '
+          f'r.entity_id == {_flux_string(object_id)})\n'
+          '  |> keep(columns: ["_time"])\n'
+          '  |> group(columns: [])\n'
+          '  |> map(fn: (r) => ({_value: int(v: r._time)}))\n'
+          'first = data |> min() |> set(key: "bound", value: "first")\n'
+          'last = data |> max() |> set(key: "bound", value: "last")\n'
+          'union(tables: [first, last])'
+    )
+
+
 def _physical_history_inventory_query(bucket: str) -> str:
     """One read-only physical-ID inventory, independent of the migration ledger.
 
@@ -426,6 +443,31 @@ class InfluxDBFluxBackend(HistoryBackend):
                     elif bound == "last":
                         last = value
             return first, last
+        finally:
+            client.close()
+
+    def history_time_bounds_exact(self, entity_id: str) -> tuple[str | None, str | None]:
+        """Read exact bounds over the backend's full supported time range."""
+        client = self._new_client()
+        try:
+            tables = client.query_api().query(
+                _exact_history_time_bounds_query(self.settings["bucket"], entity_id),
+                org=self.settings["organization"],
+            )
+            bounds: dict[str, str] = {}
+            for table in tables:
+                for record in table.records:
+                    bound = record.values.get("bound")
+                    value = record.get_value()
+                    if bound not in {"first", "last"} or type(value) is not int or bound in bounds:
+                        raise ValueError("Invalid exact history bounds result")
+                    seconds, fraction = divmod(value, 1_000_000_000)
+                    bounds[bound] = _format_nanoseconds(
+                        datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=seconds), fraction,
+                    )
+            if bounds and set(bounds) != {"first", "last"}:
+                raise ValueError("Incomplete exact history bounds result")
+            return bounds.get("first"), bounds.get("last")
         finally:
             client.close()
 

@@ -132,6 +132,10 @@ class HistoryBackend(ABC):
         exists.
         """
 
+    def history_time_bounds_exact(self, entity_id: str) -> tuple[str | None, str | None]:
+        """Return full physical first/last timestamps without precision loss."""
+        raise NotImplementedError("Backend cannot query exact history bounds")
+
     @abstractmethod
     def copy_records(
         self,

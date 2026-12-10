@@ -587,6 +587,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "unsubscribe_registry": unsubscribe_registry,
         "stop_monitoring": _async_stop_monitoring,
         "monitoring": monitoring,
+        "lifecycle_pending": lambda: bool(registry_changes_in_progress),
         "unsubscribe_update": unsubscribe_update,
         "migration_delay": migration_delay,
         "registry_identity": registry_identity,

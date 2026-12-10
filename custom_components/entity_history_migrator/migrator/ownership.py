@@ -1,9 +1,14 @@
-"""Pure helpers for deriving proven Entity Registry ownership intervals."""
+"""Lifecycle interval helpers and read-only physical history ownership analysis."""
 
 from __future__ import annotations
 
 import hashlib
-from typing import Any, Literal, TypedDict
+import re
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal, NotRequired, TYPE_CHECKING, TypedDict
+
+if TYPE_CHECKING:
+    from ..backends.base import HistoryBackend, LedgerEntry
 
 
 class HistoryScope(TypedDict):
@@ -19,6 +24,18 @@ class HistoryScope(TypedDict):
     owner_registry_entry_id: str | None
     record_count: int | None
     units: list[str]
+    # The new analysis always supplies these fields; legacy Journal scopes do not.
+    segment_id: NotRequired[str | None]
+    segment_revision: NotRequired[int | None]
+    segment_state: NotRequired[str | None]
+
+
+class HistoryAnalysis(TypedDict):
+    """Complete read-only inventory for one physical alias and reference identity."""
+
+    entity_id: str
+    registry_entry_id: str
+    segments: list[HistoryScope]
 
 
 class GapCheck(TypedDict):
@@ -274,3 +291,201 @@ def closed_ownership_intervals(
     """Return only closed ownership intervals for database operations."""
     _, intervals = derive_ownership_intervals(events)
     return [item for item in intervals if item["stop"] is not None]
+
+
+def _history_timestamp_ns(value: str) -> int:
+    """Compare UTC lifecycle and physical bounds without float/microsecond loss."""
+    match = re.fullmatch(
+        r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})",
+        value,
+    )
+    if match is None:
+        raise ValueError(f"Invalid history timestamp: {value!r}")
+    whole = datetime.fromisoformat(match[1] + match[3]).astimezone(UTC)
+    delta = whole - datetime(1970, 1, 1, tzinfo=UTC)
+    return (delta.days * 86400 + delta.seconds) * 1_000_000_000 + int(
+        (match[2] or "").ljust(9, "0")
+    )
+
+
+def _history_timestamp_text(value: int) -> str:
+    seconds, fraction = divmod(value, 1_000_000_000)
+    whole = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=seconds)
+    return f"{whole:%Y-%m-%dT%H:%M:%S}.{fraction:09d}Z"
+
+
+def _timeline_claims(
+    entity_id: str,
+    lifecycle_groups: dict[str, tuple[dict[str, Any], ...]],
+    monitoring_windows: list[tuple[str, str]],
+    history_stop: int,
+) -> list[tuple[int, int, str]]:
+    """Read proven claims for this alias across identities, including open intervals.
+
+    The caller supplies detached events and a bounded observed monitoring snapshot.
+    Normalize timestamps only in this analysis; legacy migration behavior is unchanged.
+    """
+    coverage = [
+        (_history_timestamp_text(_history_timestamp_ns(start)),
+         _history_timestamp_text(_history_timestamp_ns(stop)))
+        for start, stop in monitoring_windows
+    ]
+    previous_stop = None
+    for start, stop in coverage:
+        if start > stop or (previous_stop is not None and start < previous_stop):
+            raise ValueError("Invalid observed monitoring coverage")
+        previous_stop = stop
+    claims: list[tuple[int, int, str]] = []
+    end = _history_timestamp_text(history_stop)
+    for owner, facts in lifecycle_groups.items():
+        if not any(entity_id in (event.get("entity_id"), event.get("previous_entity_id"))
+                   for event in facts):
+            continue
+        events = sorted(
+            ({**event, "event_timestamp": _history_timestamp_text(
+                _history_timestamp_ns(event["event_timestamp"]))} for event in facts),
+            key=lambda event: event["event_timestamp"],
+        )
+        events[-1]["monitoring_windows"] = coverage
+        _, intervals, _ = derive_interval_coverage(events)
+        for interval in intervals:
+            if interval["entity_id"] != entity_id:
+                continue
+            if interval["stop"] is None:
+                # The legacy helper returns an unpartitioned open interval.
+                # This analysis must also exclude gaps in current live history.
+                known, _ = _partition_closed_interval(
+                    entity_id, interval["start"], end, interval["baseline"],
+                    coverage, False,
+                )
+            else:
+                known = [interval]
+            for item in known:
+                claims.append((_history_timestamp_ns(item["start"]),
+                               _history_timestamp_ns(item["stop"]), owner))
+    return claims
+
+
+def analyze_ownership(
+    entity_id: str,
+    registry_entry_id: str,
+    *,
+    backend: HistoryBackend,
+    lifecycle_groups: dict[str, tuple[dict[str, Any], ...]],
+    monitoring_windows: list[tuple[str, str]],
+) -> HistoryAnalysis:
+    """Describe all physical history of one alias, not a Source/Target decision.
+
+    Effective Ledger snapshots take precedence. Historical physical and original
+    alias evidence suppresses Timeline fallback for moved/deleted claims. Then
+    monitored Timeline intervals can establish ownership of uncovered records.
+    No metadata, history, decisions, or Repairs are changed by this function.
+    The two domain inputs have no time filter; dependencies are read-only.
+    """
+    from .ledger import latest_segment_states
+
+    if not entity_id or not registry_entry_id:
+        raise ValueError("Entity ID and reference Registry Entry ID are required")
+    result: HistoryAnalysis = {
+        "entity_id": entity_id, "registry_entry_id": registry_entry_id, "segments": [],
+    }
+    first, last = backend.history_time_bounds_exact(entity_id)
+    if first is None and last is None:
+        return result
+    if first is None or last is None:
+        raise ValueError("Incomplete physical history bounds")
+    lower = _history_timestamp_ns(first)
+    upper = _history_timestamp_ns(last) + 1  # Last physical nanosecond is included.
+    if lower >= upper:
+        raise ValueError("Invalid physical history bounds")
+
+    matching = (
+        backend.list_ledger_entries_by_physical(entity_id)
+        + backend.list_ledger_entries_by_logical(entity_id)
+    )
+    ids = {row["segment_id"] for row in matching if row["record_type"] == "segment"}
+    rows = backend.list_ledger_entries_by_segments(ids) if ids else []
+    states = latest_segment_states(rows)
+    if set(states) != ids:
+        raise ValueError("Missing complete Ledger segment history")
+
+    def bounds(row: LedgerEntry) -> tuple[int, int]:
+        left, right = _history_timestamp_ns(row["start"]), _history_timestamp_ns(row["stop"])
+        if left >= right:
+            raise ValueError("Invalid Ledger history bounds")
+        return left, right
+
+    # These are exclusion evidence, not live claims. Never resurrect a segment
+    # at its old alias simply because the Timeline still describes that alias.
+    blocked = [bounds(row) for row in rows
+               if row["record_type"] == "segment"
+               and entity_id in (row["physical_entity_id"], row["logical_entity_id"])]
+    current = sorted(
+        ((*(bounds(row)), row) for row in states.values()
+         if row["physical_entity_id"] == entity_id and row["segment_state"] != "deleted"),
+        key=lambda item: (item[0], item[1], item[2]["segment_id"]),
+    )
+
+    # Keep intact Ledger bounds even when retention removed the outer samples.
+    # Competing overlapping claims form one ambiguous block, not partial
+    # actionable Ledger segments. Adjacent segments stay separate.
+    blocks: list[tuple[int, int, list[LedgerEntry]]] = []
+    for left, right, row in current:
+        if blocks and left < blocks[-1][1]:
+            old_left, old_right, members = blocks[-1]
+            blocks[-1] = (old_left, max(old_right, right), [*members, row])
+        else:
+            blocks.append((left, right, [row]))
+
+    claims = _timeline_claims(entity_id, lifecycle_groups, monitoring_windows, upper)
+
+    def append_scope(left: int, right: int, owner: str | None,
+                     row: LedgerEntry | None = None) -> None:
+        if left >= right:
+            return
+        start, stop = _history_timestamp_text(left), _history_timestamp_text(right)
+        count, units = backend.count_records_and_units(entity_id, start=start, stop=stop)
+        if type(count) is not int or count < 0:
+            raise ValueError("Invalid physical history count")
+        if not count:
+            return
+        classification: Literal["known", "foreign", "unknown"] = (
+            "unknown" if owner is None else "known" if owner == registry_entry_id else "foreign"
+        )
+        result["segments"].append({
+            "entity_id": entity_id, "start": start, "stop": stop,
+            "classification": classification, "owner_registry_entry_id": owner,
+            "segment_id": row["segment_id"] if row is not None else None,
+            "segment_revision": row["segment_revision"] if row is not None else None,
+            "segment_state": row["segment_state"] if row is not None else None,
+            "record_count": count, "units": sorted(units),
+        })
+
+    def append_untracked(left: int, right: int) -> None:
+        if left >= right:
+            return
+        edges = {left, right}
+        for start, stop in [*blocked, *((a, z) for a, z, _ in claims)]:
+            if start < right and left < stop:
+                edges.update((max(left, start), min(right, stop)))
+        ordered = sorted(edges)
+        for start, stop in zip(ordered, ordered[1:]):
+            excluded = any(a < stop and start < z for a, z in blocked)
+            owners = {owner for a, z, owner in claims if a <= start and stop <= z}
+            owner = next(iter(owners)) if not excluded and len(owners) == 1 else None
+            append_scope(start, stop, owner)
+
+    cursor = lower
+    for left, right, members in blocks:
+        if right <= lower or left >= upper:
+            continue
+        append_untracked(cursor, min(left, upper))
+        if len(members) == 1:
+            row = members[0]
+            owner = row["registry_entry_id"]
+            append_scope(left, right, None if owner == "unknown" else owner, row)
+        else:
+            append_scope(left, right, None)
+        cursor = max(cursor, right)
+    append_untracked(cursor, upper)
+    return result

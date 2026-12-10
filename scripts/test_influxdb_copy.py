@@ -23,6 +23,10 @@ from custom_components.entity_history_migrator.backends.influxdb_flux import (
     InfluxDBFluxBackend, _delete_bounds, _flux_string,
 )
 
+from custom_components.entity_history_migrator.migrator.ownership import (
+    analyze_ownership, _history_timestamp_text,
+)
+
 from custom_components.entity_history_migrator.migrator.ledger import (
     append_segment_state, latest_segment_states, append_operation_marker,
 )
@@ -172,6 +176,26 @@ def main():
         require(len(backend.list_ledger_entries_by_segments({segment_id, str(uuid4())})) == 2,
                 "Batched segment lookup did not retain complete revisions")
         print("PASS actual Ledger initialization, revision persistence, idempotency and cross-owner lookup")
+        # Analysis is read-only and must preserve nanosecond boundaries and whole segments.
+        before_analysis = snapshot(client, settings)
+        require(backend.history_time_bounds_exact("sensor.source") ==
+                (_history_timestamp_text(ns - 1), _history_timestamp_text(ns + 10_000_000_001)),
+                "Exact physical history bounds lost nanoseconds")
+        analysis = analyze_ownership("sensor.target", "owner-b", backend=backend,
+                                     lifecycle_groups={}, monitoring_windows=[])
+        scopes = analysis["segments"]
+        require(len(scopes) == 1 and scopes[0]["classification"] == "known"
+                and scopes[0]["segment_id"] == segment_id and scopes[0]["segment_revision"] == 2
+                and scopes[0]["record_count"] == sum(target.values())
+                and set(scopes[0]["units"]) == {"V", "mV"},
+                "Physical ownership analysis failed to resolve latest Ledger revision")
+        source_analysis = analyze_ownership("sensor.source", "owner-b", backend=backend,
+                                            lifecycle_groups={}, monitoring_windows=[])
+        require(sum(scope["record_count"] for scope in source_analysis["segments"]) == 12
+                and all(scope["classification"] == "unknown" for scope in source_analysis["segments"]),
+                "Physical ownership analysis missed retained boundary records")
+        require(snapshot(client, settings) == before_analysis, "Ownership analysis modified database")
+        print("PASS exact ownership bounds, field counts, Ledger authority and read-only database verification")
         # Another instance's Ledger and all entity records must survive reset.
         other = InfluxDBFluxBackend(settings, "b" * 32)
         require(other.initialize_ledger(True), "Other Ledger fixture initialization failed")

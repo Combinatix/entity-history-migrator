@@ -542,6 +542,15 @@ async def test_live_e2e_admission():
     options = services["run_e2e"]["fields"]["test"]["selector"]["select"]["options"]
     assert [option["value"] for option in options] == ["all", *e2e.E2E_TEST_NAMES]
     assert len(e2e.E2E_TEST_NAMES) == 14
+    assert set(services["analyze_ownership"]["fields"]) == {"entity_id", "registry_entry_id"}
+    assert diagnostic.OWNERSHIP_SCHEMA({"entity_id": "sensor.a", "registry_entry_id": "owner"})["registry_entry_id"] == "owner"
+    for invalid in ({"entity_id": "invalid"}, {"entity_id": "sensor.a", "start": "2026-01-01"}, {"entity_id": "sensor.a", "registry_entry_id": ""}):
+        try:
+            diagnostic.OWNERSHIP_SCHEMA(invalid)
+        except vol.Invalid:
+            pass
+        else:
+            raise AssertionError("Invalid ownership request admitted")
     assert e2e.E2E_SCHEMA({"test": "all", "confirm_test_writes": True})["confirm_test_writes"] is True
     for invalid in ({"test": "all"}, {"test": "all", "confirm_test_writes": False},
                     {"test": "all", "confirm_test_writes": 1},
@@ -582,9 +591,16 @@ async def test_live_e2e_admission():
         await asyncio.Event().wait()
     with patch.object(diagnostic, "async_register_admin_service", capture), patch.object(e2e, "async_run_e2e", fake_run):
         unregister = diagnostic.async_register_diagnostics(hass, None, entry=SimpleNamespace(entry_id="fixture"))
-        assert set(handlers) == {"run_test", "run_e2e"}
+        assert set(handlers) == {"run_test", "run_e2e", "analyze_ownership"}
         running = asyncio.create_task(handlers["run_e2e"](SimpleNamespace(data={"test":"all", "confirm_test_writes":True})))
         await entered.wait()
+        try:
+            await handlers["analyze_ownership"](SimpleNamespace(data={"entity_id": "sensor.a", "registry_entry_id": "owner"}))
+        except Exception as err:
+            from homeassistant.exceptions import HomeAssistantError
+            assert isinstance(err, HomeAssistantError)
+        else:
+            raise AssertionError("Ownership diagnostic admitted during live E2E")
         try:
             await handlers["run_test"](SimpleNamespace(data={"test":"all", "hold_seconds":1, "concurrent_tasks":2}))
         except Exception as err:
@@ -624,3 +640,5 @@ if __name__ == "__main__":
     asyncio.run(test_diagnostics_service())
 
     asyncio.run(test_live_e2e_admission())
+    from test_ownership_analysis import run_tests as test_ownership_analysis
+    test_ownership_analysis()

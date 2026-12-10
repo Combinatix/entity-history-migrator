@@ -1,6 +1,6 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.4.3 · **Updated:** 2026-12-10
+**Source candidate:** 0.9.5 · **Updated:** 2026-12-10
 
 Technical reference for the current source, component boundaries and history operations. The final design section preserves both the segment-model specification and the deferred ownership policy. CI and runtime acceptance are recorded separately. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
 
@@ -196,7 +196,7 @@ A migration appends a new physical-location revision under the same segment UUID
 
 ### Ownership and entity identity
 
-`migrator/ownership.py` derives alias intervals from lifecycle events and monitoring coverage. It is computational logic, not a store or task. The common `HistoryScope` describes Known, Unknown and Foreign candidates by full Entity ID, half-open time interval, owner where known, count where verified, and units for compatibility. Live cross-identity evaluation is still planned.
+`migrator/ownership.py` derives alias intervals from lifecycle events and monitoring coverage. It is computational logic, not a store or task. The common `HistoryScope` describes Known, Unknown and Foreign candidates by full Entity ID, half-open time interval, owner where known, count where verified, and units for compatibility. Standalone cross-identity evaluation is implemented in 0.9.5; its automatic admission and decision integration remain planned.
 
 `registry_entry_id` identifies an entity; Entity ID is a time-dependent alias. Rename changes the alias, not the identity.
 
@@ -221,6 +221,14 @@ Registry Entry ID A
 | From 13:00 | `sensor.ccc` |
 
 Intervals are half-open `[start, stop)`; observed Delete–Restore gaps are unowned. Unknown gaps remain separate from Known intervals. For a missed Rename, query candidates in the final gap include both endpoint aliases; further intermediate aliases may be undiscoverable. A missed Delete retains its Known prefix and leaves the gap Unknown. After an unchanged alias across reload, the next closed interval is split by coverage as well. Open intervals have no stop until closed.
+
+### Standalone Ownership Analysis (0.9.5)
+
+Owner-approved first 0.9.5 build, 2026-12-10. `migrator/ownership.py::analyze_ownership(entity_id, registry_entry_id, *, backend, lifecycle_groups, monitoring_windows)` examines **all existing physical history under one exact Entity ID**. Backend and detached observed lifecycle/monitoring snapshots are technical dependencies; there are no start/stop, Source/Target or action filters. Decision Logic will choose relevant operations later. No history or metadata writes, segment materialization, decision or Repair changes.
+
+The result is a structured object with `entity_id`, reference `registry_entry_id`, and `segments` (empty if no data). Every returned HistoryScope contains entity_id, half-open start/stop, Known/Foreign/Unknown classification relative to that reference, owner_registry_entry_id (null if unproven), actual record_count, units, and segment_id, segment_revision, segment_state (null for untracked scopes). Exact UTC nanosecond bounds are derived from physical first/last records and evidence boundaries. Current Ledger segment boundaries remain intact, even when outer samples are absent. Resolve all revisions of matching physical/original aliases before evaluating current claims. Historical moved/deleted claims prevent stale Timeline fallback. Overlapping effective Ledger claims are reported as one ambiguous Unknown block with null segment metadata, not split into actionable partial segments. Uncovered intervals use monitored lifecycle claims across relevant identities, including partitioning the current open interval; competing proven owners are Unknown. Query actual counts/units and omit empty intervals. Incomplete/invalid metadata or backend errors fail analysis instead of returning a misleading result. The response is a read-only observation, not an atomic snapshot against external writers or authorization for a later write.
+
+Administrator-only Action `entity_history_migrator.analyze_ownership` is registered while Trace logging is enabled, with the shared diagnostic admission/unload path. Supply entity_id and optionally registry_entry_id; if omitted, infer the current Registry Entry ID for that alias (an unregistered alias requires the explicit reference). Snapshot lifecycle and monitoring on the HA event loop; bound open coverage at observation, reject unsettled/changed lifecycle evidence, use the existing shared history lock and execute DB reads in the executor. The new backend exact-history-bounds method reads signed nanosecond timestamps, separate from the existing second-resolution Repair display bounds. No new persistent stores, schema or automatic migration behavior. Native CI and live acceptance are separate (see TESTS).
 
 ### Automatic migration
 
@@ -364,7 +372,7 @@ Each scenario allocates random unique IDs and verifies the absence of existing R
 
 ## Planned architecture changes
 
-**Full ownership revision not yet implemented.** 0.9.0 adds lifecycle tracking; 0.9.1 adds monitoring coverage and Unknown candidate intervals as the foundation. The following sections describe agreed direction and open proposals. Detailed design and implementation require approval. Milestone scope: [ROADMAP](../ROADMAP.md).
+**Full ownership revision not yet implemented.** Standalone Ownership Analysis is introduced in 0.9.5; automatic decision logic and conflict workflows remain deferred. 0.9.0 adds lifecycle tracking; 0.9.1 adds monitoring coverage and Unknown candidate intervals as the foundation. The following sections describe agreed direction and open proposals. Detailed design and implementation require approval. Milestone scope: [ROADMAP](../ROADMAP.md).
 
 ### 0.9.x — Development clean start
 
@@ -416,7 +424,7 @@ Use explicit new-format schema validation, not silent fallback, after the delibe
 
 ### 0.9.5 — Ownership analysis and decision rules
 
-Agreed with the owner on 2026-12-08; planned, not implemented. These rules supersede the earlier 2026-12-06 conflict and Merge eligibility design. The complete agreed rules below are retained and deferred to 0.9.5, after the segment-based Ledger is validated. Do not activate them in 0.9.4-dev.1. The repository source is 0.9.4, consolidating the dev.1–dev.4 work with unchanged dev.4 schemas and ownership rules. The deferred rules are not activated.
+Agreed with the owner on 2026-12-08. These rules supersede the earlier 2026-12-06 conflict and Merge eligibility design. The first 0.9.5 build implements standalone read-only Ownership Analysis only, as approved on 2026-12-10. The lifecycle admission, decision, adoption and conflict resolution rules below remain planned and require separate owner approval. Existing automatic migration behavior and metadata schemas are unchanged.
 
 #### Terminology and authority
 
