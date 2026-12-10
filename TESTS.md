@@ -2,8 +2,8 @@
 
 **Last updated:** 2026-12-10 (0.9.4.3 automated end-to-end diagnostics)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.4.3` (CI and runtime confirmation pending)
-**Previous tested build:** `0.9.4.1` (CI, runtime upgrade and 23/23 diagnostic Action passed)    
+**Feature-branch candidate:** `0.9.4.3` (CI PASS; live HA E2E 14/14 PASS; scope and limitations below)  
+**Previous diagnostic runtime baseline:** `0.9.4.1` (CI, runtime upgrade and 23/23 diagnostic Action passed)    
 **Previous candidate:** `0.9.4-dev.4` (selected runtime regressions passed; limitations below)  
 **Previous candidate:** `0.9.4-dev.3` (CI passed; Repair opens; tracked foreign target Archive blocked by Ledger protection)  
 **Previous candidate:** `0.9.4-dev.2` (selected runtime regressions passed; conflict Repair initialization failed)  
@@ -552,7 +552,7 @@ ST-027: CI PASS on exact source `63a38d1bf427f3491c14e5789742b35cf348595e`, [CI 
 
 ### 0.9.4.3 — Automated end-to-end diagnostics
 
-ST-028: CI and HA runtime pending. CI checks selector/schema parity, explicit write confirmation, scope coverage, shared diagnostic admission/unload and existing regressions. Real-installation test plan: independent database backup, idle Migrator, loaded Counter integration and configured InfluxDB recording generated counter.ehm_test_* aliases. Enable Trace logging. Run entity_history_migrator.run_e2e with test: migration_rename and confirm_test_writes: true first. Verify exact field-record preservation (timestamps, tags, field types/values, multiplicity), Ledger revisions, old alias empty and cleanup through verified deletion. Then run individual remaining scenarios or all. Each test reports PASS/FAIL/SKIP/ERROR; all stops after the first non-PASS. No arbitrary entity IDs accepted. Failed fixtures and audit evidence remain; do not blindly delete them. The real live scenarios are not executed in CI.
+ST-028: **PASS — CI** ([Validate #166](https://github.com/Combinatix/entity-history-migrator/actions/runs/48639254828), source commit [`24324dc`](https://github.com/Combinatix/entity-history-migrator/commit/24324dcd4bfe83cfa6e8b5eb05d92a1359cde679)); **PASS — live HA E2E (14/14)** for the scenarios below. CI checks selector/schema parity, explicit write confirmation, scope coverage, shared diagnostic admission/unload and existing regressions. Real-installation test plan: independent database backup, idle Migrator, loaded Counter integration and configured InfluxDB recording generated counter.ehm_test_* aliases. Enable Trace logging. Run entity_history_migrator.run_e2e with test: migration_rename and confirm_test_writes: true first. Verify exact field-record preservation (timestamps, tags, field types/values, multiplicity), Ledger revisions, old alias empty and cleanup through verified deletion. Then run individual remaining scenarios or all. Each test reports PASS/FAIL/SKIP/ERROR; all stops after the first non-PASS. No arbitrary entity IDs accepted. Failed fixtures and audit evidence remain; do not blindly delete them. The real live scenarios are not executed in CI.
 
 - migration_rename
 - migration_repeated_rename
@@ -568,3 +568,30 @@ ST-028: CI and HA runtime pending. CI checks selector/schema parity, explicit wr
 - orphanic_clear_selected
 - orphanic_restore
 - orphanic_invalidation
+
+#### 0.9.4.3 — Runtime E2E evidence (2026-12-10)
+
+- Source revision: `24324dcd4bfe83cfa6e8b5eb05d92a1359cde679`, feature branch `feature/ownership-0.9.0`. Validate #166 completed successfully. HA Trace confirms setup of 0.9.4.3, active Ledger verification and Worker start at 20:34:59–20:35:00 UTC.
+- Smoke test: `run_e2e`, `test: migration_rename`, run ID `f3f98f20c458`, 20:38:03–20:38:24 UTC; **1/1 PASS**, 21.078 s, cleanup verified. The Worker copied and verified 36 field records, verified source deletion, and the E2E test verified 42 target records (including new live records). Cleanup verified both Ledger segments and removal of fixture history.
+- Full suite: `test: all`, run ID `c5826a8953d4`, 20:39:17–20:47:21 UTC; **14/14 PASS**, 0 failed, 0 skipped, 0 errors, 484.030 s. All 16 fixtures had verified cleanup (48 allocated alias IDs); the audit metadata is intentionally retained.
+- Evidence: owner-supplied HA Action responses and 804-line Trace log, independently checked for per-test PASS, allocation/cleanup pairing counts, and error/retry indicators. The full run contains 16 ALLOCATE and 16 CLEANUP VERIFIED events, 8 MIGRATION VERIFIED and 26 DECISION VERIFIED events. All logged Timeline attempts in the supplied trace are attempt 1; no explicit error, failure or retry entry was found. Raw private log and identifiers are not committed.
+
+| Scenario | Result | Fixtures | Cleanup | Elapsed (s) |
+|---|---|---:|---|---:|
+| migration_rename | PASS | 1 | verified | 15.806 |
+| migration_repeated_rename | PASS | 1 | verified | 36.409 |
+| migration_rename_back | PASS | 1 | verified | 54.734 |
+| migration_rapid_rename | PASS | 1 | verified | 19.170 |
+| migration_delete | PASS | 1 | verified | 6.376 |
+| migration_keep | PASS | 1 | verified | 12.736 |
+| migration_restore | PASS | 1 | verified | 12.683 |
+| migration_restore_rename | PASS | 1 | verified | 24.691 |
+| orphanic_scan | PASS | 1 | verified | 39.387 |
+| orphanic_ignore | PASS | 1 | verified | 47.428 |
+| orphanic_clear | PASS | 1 | verified | 49.968 |
+| orphanic_clear_selected | PASS | 2 | verified | 64.103 |
+| orphanic_restore | PASS | 1 | verified | 49.984 |
+| orphanic_invalidation | PASS | 2 | verified | 50.551 |
+| **Total** | **14/14 PASS** | **16** | **verified** | **484.030** |
+
+**Acceptance scope:** the current automated live E2E regression suite passed on the owner's HA/InfluxDB environment. It exercises real Counter lifecycle events, ordinary Worker/approval paths, exact field-record comparisons (not only counts), Ledger segment state, cleanup and read-only Orphanic behavior. These are test-harness assertions and Trace evidence, not an independent full database export comparison. They do not prove the native Repairs UI, arbitrary production histories, all conflict/foreign-target operations, Merge (disabled), Orphanic history deletion (not implemented), restart/crash recovery, or complete database safety. Existing open issues and limitations remain unchanged. No public release or main merge is implied.
