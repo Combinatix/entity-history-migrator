@@ -2,6 +2,12 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.5 — 2026-12-11 — Independent ownership diagnostic verification
+
+- Add two independent full-history field counts for the requested physical alias, before and after the read-only analyze_ownership Action. Use the same backend-supported full timestamp range but no OA segment bounds, Timeline or Ledger filtering. Compare the sum of OA record counts with the final database count and return verification totals, signed difference (OA minus database), status and passed.
+- A stable total with a mismatch fails; a changed total is inconclusive and cannot pass. Propagate database read failures. This verifies aggregate counts, not point identity or correctness of ownership classification, and does not provide an atomic snapshot against external writers.
+- Keep the OA model, OA timing/read metrics, automatic processing, storage schemas and roadmap unchanged. Add diagnostic comparison and disposable InfluxDB regressions.
+
 ## 0.9.5.4 — 2026-12-11 — Ownership analysis compatibility consolidation
 
 - Supersede the exploratory 0.9.5–0.9.5.3 implementation approach where it diverged from the tested 0.9.4.3 history readers. Share the original complete-revision Ledger lookup, retain the established lifecycle interval and backend count mechanisms, and keep the cross-identity physical-history analysis as the additional capability.

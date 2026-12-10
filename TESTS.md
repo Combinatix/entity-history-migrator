@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-11 (0.9.5.4 ownership analysis compatibility consolidation)  
+**Last updated:** 2026-12-11 (0.9.5.5 independent ownership diagnostic verification)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.4` (ownership analysis compatibility consolidation; CI and runtime acceptance pending)
+**Feature-branch candidate:** `0.9.5.5` (independent ownership diagnostic verification; CI and runtime acceptance pending)
 **Previous analysis build:** `0.9.5` (CI PASS; selected real-instance analysis response observed; broader runtime acceptance pending)
 **Previous candidate:** `0.9.4.3` (CI PASS; live HA E2E 14/14 PASS; scope and limitations below)  
 **Previous diagnostic runtime baseline:** `0.9.4.1` (CI, runtime upgrade and 23/23 diagnostic Action passed)    
@@ -630,3 +630,10 @@ ST-032 follow-up: exact-source CI #172 completed successfully ([run](https://git
 ### 0.9.5.4 — Ownership analysis compatibility consolidation
 
 ST-033: **NOT TESTED at source commit.** Compare OA against the actual legacy Worker analysis and Delete reader using identical fixtures: full closed interval identity, zero-count source with target data, retained empty Ledger snapshots, field vs distinct measurement counts, exact stored bounds and units. Exercise completely empty aliases, closed and open Known intervals, empty archives, terminal exclusion, count failures and read-only behavior. Run existing static/native/disposable-backend regression suites and package. Repeat installed read-only diagnostic; no automatic OA path or schema change in this build. Monitoring-gap optimization is deferred.
+
+
+ST-033 follow-up (2026-12-11): exact-source CI #173 passed all three jobs ([run](https://github.com/Combinatix/entity-history-migrator/actions/runs/48672697097), commit `40d67aa`). Owner-supplied installed Counter diagnostic: 18 scopes (12 Ledger, three untracked Known including one empty closed interval, three Unknown), 415 field records and 83 measurements, 62 logical reads, 0.417 s. All 12 Ledger counts matched actual queried counts. Temperature sensor diagnostic: 26 scopes (20 Known, six Unknown), 492,245 field records and 98,449 measurements, 69 logical reads, 3.180 s. All observed field counts were five per measurement; 471,935 pre-baseline records unchanged. Selected runtime observations pass; independent full-history verification and integrated OA migration/deletion remain pending.
+
+### 0.9.5.5 — Independent ownership diagnostic verification
+
+ST-034: **NOT TESTED at source commit.** Compare an independent full-alias count before and after OA against the sum of returned field counts. Test equal counts, empty history, undercount, overcount, database growth/shrinkage and read failure. Verify full alias counts in disposable InfluxDB against raw fixture records including multiple fields/units, exact boundary timestamps, unrelated aliases and zero-record aliases. Preserve existing OA timing/read counters separately from the two diagnostic count reads. Repeat installed read-only Action for Counter and long-lived sensor; require stable equal totals for PASS. Count agreement is not proof of correct ownership or identical point content. No automatic OA integration or metadata changes.

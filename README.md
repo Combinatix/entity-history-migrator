@@ -2,7 +2,7 @@
 
 A [Home Assistant](https://www.home-assistant.io/) integration that automatically renames historical data in InfluxDB when an Entity ID changes, keeping its history under the new ID.
 
-**Current source version: 0.9.5.4 (ownership analysis compatibility consolidation, not a public release).**
+**Current source version: 0.9.5.5 (independent ownership diagnostic verification, not a public release).**
 
 ## Features
 
@@ -13,7 +13,7 @@ A [Home Assistant](https://www.home-assistant.io/) integration that automaticall
 - Uses native Home Assistant Repairs to resolve history conflicts: Delete, Rename historical data (archive), or Ignore. Merge is disabled in this development build; the new ownership decision policy remains deferred.
 - Offers a Keep/Delete decision for historical data when an entity is deleted, if enabled.
 
-The new administrator-only `entity_history_migrator.analyze_ownership` diagnostic Action is available when Trace logging is enabled. It inspects all stored history of an exact physical Entity ID relative to a Registry Entry ID (inferred from the current Registry if omitted). It reports the original ownership boundaries, actual field and measurement counts, closed-interval status, retained empty Ledger and closed Known scopes, start/end timestamps, elapsed analysis time and logical database read calls. It does not change data, ownership, or Repairs. The new analysis is not yet used by automatic migrations.
+The new administrator-only `entity_history_migrator.analyze_ownership` diagnostic Action is available when Trace logging is enabled. It inspects all stored history of an exact physical Entity ID relative to a Registry Entry ID (inferred from the current Registry if omitted). It reports the original ownership boundaries, actual field and measurement counts, closed-interval status, retained empty Ledger and closed Known scopes, start/end timestamps, elapsed analysis time and logical database read calls. The Action independently counts the complete physical alias before and after OA and reports the total comparison in verification; a changed database total is inconclusive, never a pass. It does not change data, ownership, or Repairs. The new analysis is not yet used by automatic migrations.
 
 Current conflict detection is limited to the analyzed migration windows. Foreign or unknown target history outside these windows can escape detection. See [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2).
 

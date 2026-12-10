@@ -199,6 +199,36 @@ async def async_run_diagnostics(hass, trace, test: str, hold_seconds: int, concu
     return summary
 
 
+def _analyze_and_verify(entity_id, registry_entry_id, *, backend,
+                        lifecycle_groups, monitoring_windows) -> dict:
+    """Compare OA with two independent full-alias counts, without changing OA."""
+    before = backend.count_all_records(entity_id)
+    result = analyze_ownership(
+        entity_id, registry_entry_id, backend=backend,
+        lifecycle_groups=lifecycle_groups, monitoring_windows=monitoring_windows,
+    )
+    after = backend.count_all_records(entity_id)
+    counts = [segment["record_count"] for segment in result["segments"]]
+    if any(type(count) is not int or count < 0 for count in (before, after, *counts)):
+        raise ValueError("Invalid physical record count in ownership verification")
+    analyzed = sum(counts)
+    difference = analyzed - after
+    # The shared history lock excludes EHM writes, not external InfluxDB
+    # writers or retention. A changed total makes the comparison inconclusive.
+    status = "inconclusive" if before != after else "pass" if difference == 0 else "fail"
+    return {
+        **result,
+        "verification": {
+            "database_record_count_before": before,
+            "database_record_count": after,
+            "oa_record_count": analyzed,
+            "difference": difference,
+            "status": status,
+            "passed": status == "pass",
+        },
+    }
+
+
 async def async_analyze_history(hass, entry, trace, data) -> ServiceResponse:
     """Inspect actual linked history with a detached, observed lifecycle snapshot."""
     async with async_history_operation(hass, trace, "ownership_analysis"):
@@ -221,7 +251,7 @@ async def async_analyze_history(hass, entry, trace, data) -> ServiceResponse:
         windows = [(start, stop if stop is not None else observed_through)
                    for start, stop in timeline.monitoring_windows()]
         result = await hass.async_add_executor_job(partial(
-            analyze_ownership, entity_id, registry_entry_id,
+            _analyze_and_verify, entity_id, registry_entry_id,
             backend=state["backend"], lifecycle_groups=groups, monitoring_windows=windows,
         ))
         if (not timeline.monitoring_healthy or pending()

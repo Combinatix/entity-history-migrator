@@ -99,6 +99,10 @@ class HistoryBackend(ABC):
         )
         return records
 
+    def count_all_records(self, entity_id: str) -> int:
+        """Count all physical field records independently of ownership or time bounds."""
+        raise NotImplementedError("Backend cannot count complete physical history")
+
     @abstractmethod
     def count_measurements(
         self,

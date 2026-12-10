@@ -152,16 +152,22 @@ def _delete_bounds(start: str, stop: str) -> tuple[str, str]:
     return _format_nanoseconds(*begin), _format_nanoseconds(whole, fraction)
 
 
-def _count_query(bucket: str, entity_id: str, *, start: str, stop: str | None) -> str:
+def _count_query(bucket: str, entity_id: str, *, start: str | None, stop: str | None) -> str:
     domain, object_id = split_entity_id(entity_id)
-    stop_clause = "" if stop is None else f", stop: time(v: {_flux_string(stop)})"
+    if start is None:
+        if stop is not None:
+            raise ValueError("Full-history count cannot specify a stop")
+        range_clause = _LEDGER_RANGE
+    else:
+        stop_clause = "" if stop is None else f", stop: time(v: {_flux_string(stop)})"
+        range_clause = f'  |> range(start: time(v: {_flux_string(start)}){stop_clause})\n'
     return (
         f'from(bucket: {_flux_string(bucket)})\n'
-        f'  |> range(start: time(v: {_flux_string(start)}){stop_clause})\n'
-        f'  |> filter(fn: (r) => '
-        f'r.domain == {_flux_string(domain)} and '
-        f'r.entity_id == {_flux_string(object_id)})\n'
-        f'  |> count(column: "_value")'
+        + range_clause
+        + f'  |> filter(fn: (r) => '
+          f'r.domain == {_flux_string(domain)} and '
+          f'r.entity_id == {_flux_string(object_id)})\n'
+          f'  |> count(column: "_value")'
     )
 
 
@@ -369,6 +375,19 @@ class InfluxDBFluxBackend(HistoryBackend):
                 org=self.settings["organization"],
             )
             return _count_records_and_units(tables)
+        finally:
+            client.close()
+
+    def count_all_records(self, entity_id: str) -> int:
+        """Count one exact physical alias across the entire supported time range."""
+        client = self._new_client()
+        try:
+            tables = client.query_api().query(
+                _count_query(self.settings["bucket"], entity_id, start=None, stop=None),
+                org=self.settings["organization"],
+            )
+            records, _ = _count_records_and_units(tables)
+            return records
         finally:
             client.close()
 

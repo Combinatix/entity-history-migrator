@@ -614,6 +614,50 @@ async def test_live_e2e_admission():
     print("PASS  Live E2E schema, exact half-open coverage and shared diagnostic admission/unload")
 
 
+def test_ownership_verification():
+    """Exercise the actual diagnostic comparison without a database."""
+    from unittest.mock import patch, Mock
+    from custom_components.entity_history_migrator import diagnostics_tests as diagnostic
+
+    args = {"lifecycle_groups": {}, "monitoring_windows": []}
+    for before, after, counts, status in (
+        (10, 10, [3, 0, 7], "pass"),
+        (0, 0, [], "pass"),
+        (0, 0, [0], "pass"),
+        (10, 10, [9], "fail"),
+        (10, 10, [11], "fail"),
+        (10, 11, [10], "inconclusive"),
+        (10, 11, [11], "inconclusive"),
+        (10, 9, [9], "inconclusive"),
+    ):
+        backend = SimpleNamespace(count_all_records=Mock(side_effect=[before, after]))
+        oa = {"entity_id": "sensor.a", "registry_entry_id": "owner",
+              "segments": [{"record_count": n} for n in counts], "database_queries": 7}
+        with patch.object(diagnostic, "analyze_ownership", return_value=oa) as analyze:
+            result = diagnostic._analyze_and_verify("sensor.a", "owner", backend=backend, **args)
+        assert backend.count_all_records.call_count == 2
+        assert all(call.args == ("sensor.a",) and not call.kwargs
+                   for call in backend.count_all_records.call_args_list)
+        analyze.assert_called_once_with("sensor.a", "owner", backend=backend, **args)
+        assert result["verification"] == {
+            "database_record_count_before": before, "database_record_count": after,
+            "oa_record_count": sum(counts), "difference": sum(counts) - after,
+            "status": status, "passed": status == "pass",
+        }
+        assert {k: v for k, v in result.items() if k != "verification"} == oa
+        assert "verification" not in oa
+    for side_effect in ([10, OSError("count failed")], [OSError("count failed")]):
+        backend = SimpleNamespace(count_all_records=Mock(side_effect=side_effect))
+        with patch.object(diagnostic, "analyze_ownership", return_value={"segments": []}):
+            try:
+                diagnostic._analyze_and_verify("sensor.a", "owner", backend=backend, **args)
+            except OSError:
+                pass
+            else:
+                raise AssertionError("Independent database count failure was hidden")
+    print("PASS  Independent ownership diagnostic totals, mismatch and changing history")
+
+
 if __name__ == "__main__":
     test_instance_ledger()
     test_verified_journal_store()
@@ -642,3 +686,4 @@ if __name__ == "__main__":
     asyncio.run(test_live_e2e_admission())
     from test_ownership_analysis import run_tests as test_ownership_analysis
     test_ownership_analysis()
+    test_ownership_verification()
