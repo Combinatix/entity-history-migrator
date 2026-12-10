@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-10 (0.9.5.2 ownership analysis consolidation groundwork)  
+**Last updated:** 2026-12-10 (0.9.5.3 ownership interval compatibility)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.2` (ownership analysis consolidation groundwork; CI and runtime acceptance pending)
+**Feature-branch candidate:** `0.9.5.3` (ownership interval compatibility; CI and runtime acceptance pending)
 **Previous analysis build:** `0.9.5` (CI PASS; selected real-instance analysis response observed; broader runtime acceptance pending)
 **Previous candidate:** `0.9.4.3` (CI PASS; live HA E2E 14/14 PASS; scope and limitations below)  
 **Previous diagnostic runtime baseline:** `0.9.4.1` (CI, runtime upgrade and 23/23 diagnostic Action passed)    
@@ -616,3 +616,10 @@ ST-030 follow-up (2026-12-10): exact-source CI #170 completed successfully, incl
 ### 0.9.5.2 — Ownership analysis consolidation groundwork
 
 ST-031: **NOT TESTED at source commit.** Extend native tests for empty monitoring gaps, nonempty gaps, repeated empty sessions, Delete/Restore, competing lifecycle facts, historical Ledger exclusions, persisted segment boundaries, unchanged total count/units and no additional count query for consolidation. Verify metadata-only registration of a fresh Known segment, retry identity, rejection of Unknown/Foreign, stale counts and conflicting prior Ledger evidence. Exercise extracted recovery checks and exact nanosecond snapshot validation. Keep all existing static/native/disposable-backend regression suites. Confirm CI and package before installation; compare live analysis output and rerun the 14 E2E checks. No schema reset, no new automatic write path, and no new destructive live diagnostic. Batch count queries remain deferred.
+
+
+ST-031 follow-up (2026-12-10): exact-source CI #171 passed, including native HA, disposable InfluxDB and package ([run](https://github.com/Combinatix/entity-history-migrator/actions/runs/48661985844), commit `5cb57bc`). The owner supplied a real-instance Counter response with 16 scopes and 410 field records, and a temperature sensor response with ten untracked scopes and 491,815 records (19,835 Known, 471,935 pre-baseline Unknown and 45 Unknown in four monitoring gaps). The latter took approximately 1.5 s by owner estimate; no precise timer was available. No empty-gap join was demonstrated by these responses. The owner subsequently chose to preserve the original interval boundaries and discontinue gap consolidation for compatibility. Live full E2E and independent raw-data verification remain pending.
+
+### 0.9.5.3 — Ownership interval compatibility
+
+ST-032: **NOT TESTED at source commit.** Compare complete closed Known scopes against legacy closed ownership intervals, preserve empty gap boundaries and omit empty scopes, preserve exact Ledger timestamp strings, bound open coverage by monitoring observation, use first physical record for pre-baseline and last + 1 ns for unbounded Unknown tail, and retain counts/non-overlap/ownership exclusions. Verify diagnostic timing and logical read count on empty and populated histories. Legacy write-plan admission must accept equivalent timestamp formats but reject even a one-nanosecond scope change. Run static, native and disposable InfluxDB regressions and package. Repeat installed read-only Action on a long-lived sensor and a repeated-Rename Counter; compare boundaries/counts and record timing. No metadata reset, new automatic OA path or new destructive diagnostic. Full installed E2E remains separate.

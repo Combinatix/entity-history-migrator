@@ -228,6 +228,16 @@ def run_tests(component):
                 "segment_id": str(uuid4()), "segment_revision": 1, "target_segment_id": None}
         build = scope["_async_build_write_plan"]
         assert await build(None, None, {"analysis_windows": [plan]}, "counter.new", [known]) == [plan]
+        equivalent = {**plan, "start": "2026-01-01T01:00:00.000000000Z",
+                      "stop": "2026-01-01T03:00:00+01:00"}
+        assert await build(None, None, {"analysis_windows": [equivalent]}, "counter.new", [known]) == [equivalent]
+        try:
+            clipped = {**plan, "start": "2026-01-01T01:00:00.000000001Z"}
+            await build(None, None, {"analysis_windows": [clipped]}, "counter.new", [known])
+        except scope["WriteVerificationError"]:
+            pass
+        else:
+            raise AssertionError("A one-nanosecond changed approval was accepted")
         try:
             await build(None, None, {"analysis_windows": [plan]}, "counter.new", [])
         except scope["WriteVerificationError"]:

@@ -11,6 +11,7 @@ from custom_components.entity_history_migrator.migrator.ledger import (
 from custom_components.entity_history_migrator.migrator.segment_model import HistorySegment
 from custom_components.entity_history_migrator.migrator.ownership import (
     _history_timestamp_ns, _history_timestamp_text, analyze_ownership,
+    closed_ownership_intervals,
 )
 
 ALIAS = "sensor.a"
@@ -76,6 +77,12 @@ def run_tests():
                                    lifecycle_groups=groups or {},
                                    monitoring_windows=[(t(a), t(z)) for a, z in windows])
         assert result["entity_id"] == ALIAS and result["registry_entry_id"] == reference
+        assert _history_timestamp_ns(result["started_at"]) <= _history_timestamp_ns(result["finished_at"])
+        assert result["duration_seconds"] >= 0
+        assert type(result["database_queries"]) is int and result["database_queries"] >= 1
+        assert result["database_queries"] == (
+            1 if not data else 3 + backend.count_queries + int(bool(rows))
+        )
         scopes = result["segments"]
         assert sum(s["record_count"] for s in scopes) == len(data), result
         assert all(_history_timestamp_ns(a["stop"]) <= _history_timestamp_ns(z["start"])
@@ -102,15 +109,18 @@ def run_tests():
                for i in s)
     assert [i["registry_entry_id"] for i in s] == [None, "foreign", None, "own", None, "own"]
 
-    # A genuinely empty monitoring gap may bridge untracked Known history.
+    # Preserve complete ownership intervals on both sides of empty gaps.
     live = {"own": (event("create", 0),)}
     s = analyze([1, 2, 7, 8], groups=live, windows=[(0, 3), (6, 10)])
-    assert len(s) == 1 and s[0]["record_count"] == 4 and s[0]["segment_id"] is None
-    assert s[0]["start"] == t(1) and s[0]["stop"] == _history_timestamp_text(base + 8_000_000_001)
+    assert [(i["start"], i["stop"], i["record_count"]) for i in s] == [
+        (t(0), t(3), 2), (t(6), t(10), 2)]
+    assert all(i["segment_id"] is None for i in s)
     s = analyze([1, 4, 7], groups=live, windows=[(0, 3), (6, 10)])
     assert [i["classification"] for i in s] == ["known", "unknown", "known"]
     s = analyze([1, 9], groups=live, windows=[(0, 3), (4, 5), (8, 10)])
-    assert len(s) == 1 and s[0]["record_count"] == 2
+    assert [(i["start"], i["stop"], i["record_count"]) for i in s] == [
+        (t(0), t(3), 1), (t(8), t(10), 1)]
+    # An empty session is omitted, not allowed to merge its neighbors.
     # Do not bridge explicit Delete/Restore, foreign lifecycle evidence,
     # historical Ledger exclusions, or a separately registered segment.
     restored = {"own": (event("create", 0), event("delete", 3), event("restore", 6))}
@@ -125,7 +135,31 @@ def run_tests():
     assert len(s) == 2 and s[0]["segment_id"] == tracked["segment_id"]
     assert s[0]["start"] == t(0) and s[0]["stop"] == t(3)
 
-    # Count the physical partitions once; consolidation adds no DB queries.
+    # A closed Known interval must match the legacy full window, even
+    # when the first and last samples lie far inside it.
+    closed = (event("baseline", 0), event("rename", 10, "sensor.b", previous_entity_id=ALIAS))
+    coverage = [(t(0), t(3)), (t(6), t(12))]
+    legacy = closed_ownership_intervals((*closed[:-1], {**closed[-1], "monitoring_windows": coverage}))
+    s = analyze([1, 7], groups={"own": closed}, windows=[(0, 3), (6, 12)])
+    assert [(i["start"], i["stop"]) for i in s] == [(i["start"], i["stop"]) for i in legacy]
+    assert [i["record_count"] for i in s] == [1, 1]
+    # Pre-baseline begins with the first actual record, while a bounded
+    # monitoring gap retains both boundaries even if the last point is inside.
+    s = analyze([1, 5, 7], groups={"own": (event("baseline", 4),)}, windows=[(0, 6), (9, 12)])
+    assert [(i["start"], i["stop"], i["classification"]) for i in s] == [
+        (t(1), t(4), "unknown"), (t(4), t(6), "known"), (t(6), t(9), "unknown")]
+    # Unknown tail without a subsequent evidence boundary uses last + 1 ns.
+    s = analyze([1, 7], groups=live, windows=[(0, 3)])
+    assert s[-1]["classification"] == "unknown" and s[-1]["start"] == t(3)
+    assert s[-1]["stop"] == _history_timestamp_text(base + 7_000_000_001)
+    # A protected Ledger interval partitions the claim, not a physical
+    # first/last timestamp. Preserve the exact original serialized bounds.
+    old_text = {**row(2, 4, "own"), "start": "2026-01-01T00:00:02+00:00",
+                "stop": "2026-01-01T00:00:04+00:00"}
+    s = analyze([1, 3, 5], rows=[old_text], groups=live, windows=[(0, 10)])
+    assert len(s) == 3 and s[1]["start"] == old_text["start"] and s[1]["stop"] == old_text["stop"]
+    assert s[0]["start"] == t(0) and s[2]["stop"] == t(10)
+    # Count the physical partitions once and retain the separate gaps.
     class RegistrationBackend(ReadBackend):
         def list_ledger_entries_by_segment(self, sid):
             return self.list_ledger_entries_by_segments({sid})
@@ -139,8 +173,10 @@ def run_tests():
     backend = RegistrationBackend([base + n * 1_000_000_000 for n in (1, 7)])
     args = {"backend": backend, "lifecycle_groups": live,
             "monitoring_windows": [(t(0), t(3)), (t(6), t(10))]}
-    observed = analyze_ownership(ALIAS, "own", **args)["segments"][0]
-    assert backend.count_queries == 3 and not backend.rows
+    result = analyze_ownership(ALIAS, "own", **args)
+    observed = result["segments"][0]
+    assert len(result["segments"]) == 2
+    assert backend.count_queries == 3 and result["database_queries"] == 6 and not backend.rows
     def register(segment):
         return register_observed_segment(backend, segment, registry_entry_id="own",
                                          timeline_event_id="fixture")
@@ -157,22 +193,34 @@ def run_tests():
 
     rejects_registration({**observed, "classification": "unknown", "registry_entry_id": None})
     rejects_registration({**observed, "classification": "foreign", "registry_entry_id": "other"})
-    backend.points.append(base + 4_000_000_000)
+    backend.points.append(base + 2_000_000_000)
     rejects_registration(observed)
     backend.points.pop()
-    backend.rows.append(moved_gap)
+    backend.rows.append(row(1, 2, "own", alias="sensor.moved", original=ALIAS))
     rejects_registration(observed)
     backend.rows.clear()
     saved = register(observed)
-    assert saved["segment_revision"] == 1 and saved["ledger_record_count"] == 2
+    assert saved["segment_revision"] == 1 and saved["ledger_record_count"] == 1
     assert saved["record_count"] is None and saved["classification"] is None
     assert register(observed) == saved and len(backend.rows) == 1
     assert observed["segment_id"] is None
     rejects_registration({**observed, "record_count": 3})
-    rejects_registration({**observed, "start": t(0)})
+    rejects_registration({**observed, "start": t(1)})
     # A new read sees the exact persisted whole segment.
     found = analyze_ownership(ALIAS, "own", **args)["segments"]
-    assert len(found) == 1 and found[0]["segment_id"] == saved["segment_id"]
+    assert len(found) == 2 and found[0]["segment_id"] == saved["segment_id"]
+
+    # Original timestamp spellings keep legacy keys stable in the normal
+    # UTC ISO format used by HA lifecycle events.
+    old_start = "2026-01-01T00:00:00+00:00"
+    old_stop = "2026-01-01T00:00:03+00:00"
+    facts = ({**event("baseline", 0), "event_timestamp": old_start},
+             {**event("rename", 3, "sensor.b", previous_entity_id=ALIAS),
+              "event_timestamp": old_stop})
+    compatible = analyze_ownership(ALIAS, "own", backend=ReadBackend([base + 1_000_000_000]),
+        lifecycle_groups={"own": facts}, monitoring_windows=[(old_start, old_stop)])["segments"]
+    assert len(compatible) == 1
+    assert (compatible[0]["start"], compatible[0]["stop"]) == (old_start, old_stop)
 
     # Extracted recovery check still blocks incomplete prior writes.
     op = str(uuid4())

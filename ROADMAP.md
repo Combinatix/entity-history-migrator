@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.5.2 (ownership analysis consolidation groundwork, not released)  
+**Current source:** 0.9.5.3 (ownership interval compatibility, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-10
 
@@ -90,6 +90,10 @@ Owner-approved consolidation of Ledger and standalone Ownership Analysis into on
 ### 0.9.5.2 — Ownership analysis consolidation groundwork
 
 Consolidate only untracked Known scopes across verified empty monitoring gaps, without crossing lifecycle boundaries or historical Ledger evidence. Share nanosecond timestamp validation between analysis and Ledger snapshots. Extract legacy migration recovery checks and provide metadata-only registration of a freshly analyzed Known HistorySegment, without enabling it in automatic processing. Remove the obsolete Ledger-only candidate classifier. Preserve existing automatic migration, deletion and Repairs behavior, and all metadata schemas. Batch count queries remain a measured optimization for a later build; the current consolidation adds no queries. Worker/Journal/decision integration requires its own approved build.
+
+### 0.9.5.3 — Ownership interval compatibility
+
+Owner-approved refinement: preserve full Timeline/Monitoring Known intervals and exact stored Ledger bounds, even if samples begin later or end earlier. Do not join across empty monitoring gaps; omit empty scopes. Unknown history with no evidence boundary uses actual first/last record bounds. Bound open Known coverage at the observed snapshot. Compare legacy write-plan Timeline keys as exact nanosecond instants while retaining persisted strings and existing protections. Keep one fully verifying OA; report UTC start/end, elapsed analysis time and logical database read calls. This supersedes 0.9.5.2 gap consolidation. No new decision policy, schema changes or automatic OA admission. Integrate with the existing migration/deletion paths in separately approved work; avoid unnecessary Worker redesign.
 
 ### 0.9.6 — Aggregated Migrator Repairs (provisional)
 

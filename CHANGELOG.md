@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.3 — 2026-12-10 — Ownership interval compatibility
+
+- Preserve full proven Timeline/Monitoring boundaries instead of clipping to physical extrema. Keep open Known coverage bounded by the observation horizon. Use physical first/last timestamps only where an evidence boundary is unavailable; omit empty scopes without joining across monitoring gaps.
+- Retain exact persisted Ledger boundary strings and original lifecycle boundary text where available. Validate legacy write-plan Timeline keys and interval overlaps as nanosecond instants without relaxing complete-segment identity or recovery checks.
+- Add read-only OA diagnostics: UTC started_at/finished_at, monotonic duration_seconds and database_queries (logical backend reads; batching may issue multiple physical requests). No alternative trust-only mode.
+- Update native and disposable-backend regressions for legacy boundary compatibility, empty and populated gaps, unbounded Unknown history, exact Ledger strings and diagnostics. Existing automatic processing, decision policy and storage schemas remain unchanged. CI and installed acceptance pending.
+
 ## 0.9.5.2 — 2026-12-10 — Ownership analysis consolidation groundwork
 
 - Bridge untracked Known scopes of the same identity across verified empty monitoring gaps. Keep lifecycle boundaries, competing ownership evidence, historical Ledger exclusions and all persisted segment identities/bounds intact. No additional queries for consolidation.

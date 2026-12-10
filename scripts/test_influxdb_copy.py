@@ -199,6 +199,11 @@ def main():
                 and all(scope["classification"] == "unknown" for scope in source_analysis["segments"]),
                 "Physical ownership analysis missed retained boundary records")
         ledger_snapshot = latest_segment_states(rows)[segment_id]
+        require((scopes[0]["start"], scopes[0]["stop"]) == (ledger_snapshot["start"], ledger_snapshot["stop"]),
+                "Analysis rewrote the persisted Ledger boundary strings")
+        require(analysis["database_queries"] >= 5 and analysis["duration_seconds"] >= 0
+                and analysis["started_at"] and analysis["finished_at"],
+                "Analysis performance diagnostics missing")
         require(set(ledger_snapshot) == set(scopes[0]) and ledger_snapshot["record_count"] is None
                 and ledger_snapshot["classification"] is None and ledger_snapshot["units"] is None,
                 "Ledger and analysis must share the same segment shape without fabricating observations")

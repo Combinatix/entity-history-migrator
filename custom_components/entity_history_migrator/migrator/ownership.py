@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-from bisect import bisect_right
+from datetime import UTC, datetime
+from time import perf_counter
 from typing import Any, Literal, TYPE_CHECKING, TypedDict
 
 from .segment_model import (
@@ -36,6 +37,10 @@ class HistoryAnalysis(TypedDict):
     entity_id: str
     registry_entry_id: str
     segments: list[HistorySegment]
+    started_at: str
+    finished_at: str
+    duration_seconds: float
+    database_queries: int
 
 
 class GapCheck(TypedDict):
@@ -298,7 +303,7 @@ def _timeline_claims(
     lifecycle_groups: dict[str, tuple[dict[str, Any], ...]],
     monitoring_windows: list[tuple[str, str]],
     history_stop: int,
-) -> list[tuple[int, int, str]]:
+) -> tuple[list[tuple[int, int, str]], set[int]]:
     """Read proven claims for this alias across identities, including open intervals.
 
     The caller supplies detached events and a bounded observed monitoring snapshot.
@@ -315,7 +320,12 @@ def _timeline_claims(
             raise ValueError("Invalid observed monitoring coverage")
         previous_stop = stop
     claims: list[tuple[int, int, str]] = []
-    end = _history_timestamp_text(history_stop)
+    uncertain_edges: set[int] = set()
+    # Open claims end at the observed monitoring horizon, not the last
+    # measurement. A future/unobserved physical point remains Unknown.
+    end = _history_timestamp_text(max(
+        [history_stop, *(_history_timestamp_ns(stop) for _, stop in coverage)]
+    ))
     for owner, facts in lifecycle_groups.items():
         if not any(entity_id in (event.get("entity_id"), event.get("previous_entity_id"))
                    for event in facts):
@@ -326,23 +336,37 @@ def _timeline_claims(
             key=lambda event: event["event_timestamp"],
         )
         events[-1]["monitoring_windows"] = coverage
-        _, intervals, _ = derive_interval_coverage(events)
+        _, intervals, uncertain = derive_interval_coverage(events)
+        for event in events:
+            if entity_id in (event.get("entity_id"), event.get("previous_entity_id")):
+                uncertain_edges.add(_history_timestamp_ns(event["event_timestamp"]))
+        for item in uncertain:
+            if item["entity_id"] == entity_id:
+                uncertain_edges.update((_history_timestamp_ns(item["start"]),
+                                        _history_timestamp_ns(item["stop"])))
         for interval in intervals:
             if interval["entity_id"] != entity_id:
                 continue
             if interval["stop"] is None:
                 # The legacy helper returns an unpartitioned open interval.
                 # This analysis must also exclude gaps in current live history.
-                known, _ = _partition_closed_interval(
+                known, uncertain = _partition_closed_interval(
                     entity_id, interval["start"], end, interval["baseline"],
                     coverage, False,
                 )
+                for item in uncertain:
+                    uncertain_edges.update((_history_timestamp_ns(item["start"]),
+                                            _history_timestamp_ns(item["stop"])))
             else:
                 known = [interval]
             for item in known:
                 claims.append((_history_timestamp_ns(item["start"]),
                                _history_timestamp_ns(item["stop"]), owner))
-    return claims
+    # Uncertain boundaries may delimit Unknown history but must not split
+    # otherwise proven claims of another identity.
+    uncertain_edges = {edge for edge in uncertain_edges
+                       if not any(a < edge < z for a, z, _ in claims)}
+    return claims, uncertain_edges
 
 
 def analyze_ownership(
@@ -365,25 +389,40 @@ def analyze_ownership(
 
     if not entity_id or not registry_entry_id:
         raise ValueError("Entity ID and reference Registry Entry ID are required")
+    started = perf_counter()
     result: HistoryAnalysis = {
         "entity_id": entity_id, "registry_entry_id": registry_entry_id, "segments": [],
+        "started_at": datetime.now(UTC).isoformat(),
+        "finished_at": "", "duration_seconds": 0.0, "database_queries": 0,
     }
-    first, last = backend.history_time_bounds_exact(entity_id)
-    if first is None and last is None:
+
+    def query(method, *args, **kwargs):
+        # Count logical backend read calls. A backend may internally batch
+        # a call into more than one database request.
+        result["database_queries"] += 1
+        return method(*args, **kwargs)
+
+    def finish() -> HistoryAnalysis:
+        result["finished_at"] = datetime.now(UTC).isoformat()
+        result["duration_seconds"] = perf_counter() - started
         return result
+
+    first, last = query(backend.history_time_bounds_exact, entity_id)
+    if first is None and last is None:
+        return finish()
     if first is None or last is None:
         raise ValueError("Incomplete physical history bounds")
-    lower = _history_timestamp_ns(first)
-    upper = _history_timestamp_ns(last) + 1  # Last physical nanosecond is included.
-    if lower >= upper:
+    physical_lower = _history_timestamp_ns(first)
+    physical_upper = _history_timestamp_ns(last) + 1  # Include the last nanosecond.
+    if physical_lower >= physical_upper:
         raise ValueError("Invalid physical history bounds")
 
     matching = (
-        backend.list_ledger_entries_by_physical(entity_id)
-        + backend.list_ledger_entries_by_logical(entity_id)
+        query(backend.list_ledger_entries_by_physical, entity_id)
+        + query(backend.list_ledger_entries_by_logical, entity_id)
     )
     ids = {row["segment_id"] for row in matching if row["record_type"] == "segment"}
-    rows = backend.list_ledger_entries_by_segments(ids) if ids else []
+    rows = query(backend.list_ledger_entries_by_segments, ids) if ids else []
     states = latest_segment_states(rows)
     if set(states) != ids:
         raise ValueError("Missing complete Ledger segment history")
@@ -416,33 +455,46 @@ def analyze_ownership(
         else:
             blocks.append((left, right, [row]))
 
-    claims = _timeline_claims(entity_id, lifecycle_groups, monitoring_windows, upper)
-    # A missing-data interval is not automatically a monitoring gap. Only
-    # closed gaps in observed coverage may bridge untracked Known history.
-    gaps = [(_history_timestamp_ns(previous[1]), _history_timestamp_ns(following[0]))
-            for previous, following in zip(monitoring_windows, monitoring_windows[1:])
-            if _history_timestamp_ns(previous[1]) < _history_timestamp_ns(following[0])]
-    gap_starts = [start for start, _ in gaps]
-    lifecycle_boundaries = sorted({
-        _history_timestamp_ns(event["event_timestamp"])
-        for facts in lifecycle_groups.values() for event in facts
-        if entity_id in (event.get("entity_id"), event.get("previous_entity_id"))
-    })
+    claims, uncertain_edges = _timeline_claims(
+        entity_id, lifecycle_groups, monitoring_windows, physical_upper,
+    )
 
-    def in_monitoring_gap(start: int, stop: int) -> bool:
-        index = bisect_right(gap_starts, start) - 1
-        return index >= 0 and stop <= gaps[index][1]
+    # Use the complete evidence intervals, including empty outer margins.
+    # Physical extrema are fallbacks only when no evidence bounds that side.
+    # They also let us skip querying wholly empty intervals without changing
+    # the bounds of intervals that actually contain records.
+    evidence_edges = set(uncertain_edges)
+    for left, right in [*blocked, *((a, z) for a, z, _ in claims)]:
+        evidence_edges.update((left, right))
+    lower = min([physical_lower, *evidence_edges])
+    upper = max([physical_upper, *evidence_edges])
+
+    # Keep the original spelling of Timeline/Monitoring boundaries where
+    # possible. Existing legacy keys and deterministic observation IDs use
+    # those strings. Ledger snapshots retain their own immutable strings.
+    boundary_text = {
+        _history_timestamp_ns(value): value
+        for window in monitoring_windows for value in window
+    }
+    for facts in lifecycle_groups.values():
+        for event in facts:
+            if entity_id in (event.get("entity_id"), event.get("previous_entity_id")):
+                value = event["event_timestamp"]
+                boundary_text[_history_timestamp_ns(value)] = value
 
     def append_scope(left: int, right: int, owner: str | None,
-                     row: HistorySegment | None = None) -> HistorySegment | None:
-        if left >= right:
-            return None
-        start, stop = _history_timestamp_text(left), _history_timestamp_text(right)
-        count, units = backend.count_records_and_units(entity_id, start=start, stop=stop)
+                     row: HistorySegment | None = None) -> None:
+        if left >= right or right <= physical_lower or left >= physical_upper:
+            return
+        start = boundary_text.get(left, _history_timestamp_text(left))
+        stop = boundary_text.get(right, _history_timestamp_text(right))
+        if row is not None:
+            start, stop = row["start"], row["stop"]
+        count, units = query(backend.count_records_and_units, entity_id, start=start, stop=stop)
         if type(count) is not int or count < 0:
             raise ValueError("Invalid physical history count")
         if not count:
-            return None
+            return
         segment = (
             dict(row) if row is not None else new_history_segment(
                 entity_id, start, stop,
@@ -450,59 +502,29 @@ def analyze_ownership(
                 registry_entry_id=owner,
             )
         )
-        # Enrich a detached common segment. Do not change the Ledger snapshot.
+        # Enrich a detached common segment without rewriting Ledger bounds.
         segment.update(
-            start=start, stop=stop,
             classification=classify_ownership(owner, registry_entry_id),
             record_count=count, units=sorted(units),
         )
         result["segments"].append(segment)
-        return segment
 
     def append_untracked(left: int, right: int) -> None:
         if left >= right:
             return
         edges = {left, right}
+        edges.update(edge for edge in uncertain_edges if left < edge < right)
         for start, stop in [*blocked, *((a, z) for a, z, _ in claims)]:
             if start < right and left < stop:
                 edges.update((max(left, start), min(right, stop)))
         ordered = sorted(edges)
-        previous: HistorySegment | None = None
-        bridge_safe = True
-        empty_gap = False
         for start, stop in zip(ordered, ordered[1:]):
             excluded = any(a < stop and start < z for a, z in blocked)
             owners = {owner for a, z, owner in claims if a <= start and stop <= z}
             owner = next(iter(owners)) if not excluded and len(owners) == 1 else None
-            segment = append_scope(start, stop, owner)
-            if segment is None:
-                # A zero-count query is required for every intervening span.
-                # Historical Ledger exclusions and competing owners are hard
-                # boundaries even when they currently contain no records.
-                gap = not owners and in_monitoring_gap(start, stop)
-                bridge_safe = bridge_safe and not excluded and (
-                    owners == {registry_entry_id} or gap
-                )
-                empty_gap = empty_gap or gap
-                continue
-            if (previous is not None and previous["classification"] == "known"
-                    and segment["classification"] == "known"
-                    and bridge_safe and empty_gap):
-                previous_start = _history_timestamp_ns(previous["start"])
-                boundary = bisect_right(lifecycle_boundaries, previous_start)
-                if (boundary == len(lifecycle_boundaries)
-                        or lifecycle_boundaries[boundary] >= stop):
-                    # Only virtual, untracked scopes are considered here.
-                    # The count/units of every intervening span are known;
-                    # no second database pass is needed.
-                    previous["stop"] = segment["stop"]
-                    previous["record_count"] += segment["record_count"]
-                    previous["units"] = sorted(set(previous["units"]) | set(segment["units"]))
-                    result["segments"].pop()
-                    segment = previous
-            previous = segment
-            bridge_safe = True
-            empty_gap = False
+            # Empty monitoring gaps remain separate ownership boundaries.
+            # A zero-count scope is omitted, never joined to its neighbors.
+            append_scope(start, stop, owner)
 
     cursor = lower
     for left, right, members in blocks:
@@ -511,10 +533,9 @@ def analyze_ownership(
         append_untracked(cursor, min(left, upper))
         if len(members) == 1:
             row = members[0]
-            owner = row["registry_entry_id"]
-            append_scope(left, right, owner, row)
+            append_scope(left, right, row["registry_entry_id"], row)
         else:
             append_scope(left, right, None)
         cursor = max(cursor, right)
     append_untracked(cursor, upper)
-    return result
+    return finish()
