@@ -30,6 +30,8 @@ class HistorySegment(TypedDict):
     created_at: str | None
     ledger_record_count: int | None
     record_count: int | None
+    measurement_count: int | None
+    interval_closed: bool | None
     classification: Literal["known", "foreign", "unknown"] | None
     units: list[str] | None
 
@@ -48,7 +50,8 @@ def new_history_segment(
         "segment_id": None, "segment_revision": None, "segment_state": None,
         "record_id": None, "operation_id": None, "timeline_event_id": None,
         "created_at": None, "ledger_record_count": None,
-        "record_count": None, "classification": None, "units": None,
+        "record_count": None, "measurement_count": None, "interval_closed": None,
+        "classification": None, "units": None,
     }
 
 
@@ -109,7 +112,7 @@ def validate_snapshot(row: HistorySegment) -> None:
         raise ValueError("Invalid segment state")
     if row["segment_state"] == "normal" and row["registry_entry_id"] is None:
         raise ValueError("Untouched Unknown history is not a Ledger segment")
-    if any(row[key] is not None for key in ("record_count", "units", "classification")):
+    if any(row[key] is not None for key in ("record_count", "measurement_count", "interval_closed", "units", "classification")):
         raise ValueError("Observed analysis values are not a persistent Ledger snapshot")
     count = row["ledger_record_count"]
     if type(count) is not int or count < 0:

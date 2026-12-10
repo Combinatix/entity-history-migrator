@@ -109,14 +109,31 @@ def owner_interval_states(entries: Iterable[LedgerEntry], owner: str) -> dict[tu
     return result
 
 
-def physical_segment_states(backend: HistoryBackend, entity_id: str) -> list[HistorySegment]:
-    """Find current claims using all revisions of every historically matching UUID."""
-    ids = {row["segment_id"] for row in backend.list_ledger_entries_by_physical(entity_id)
-           if row["record_type"] == "segment"}
-    states = latest_segment_states(backend.list_ledger_entries_by_segments(ids))
+def alias_segment_history(backend: HistoryBackend, entity_id: str, *,
+                          include_logical: bool = False, read=None):
+    """Resolve complete revisions using the same Ledger lookup for OA and write guards.
+
+    Logical aliases supply historical exclusion evidence for OA. A write guard
+    needs only physical alias history. The optional read wrapper records OA I/O.
+    """
+    if read is None:
+        def read(method, *args):
+            return method(*args)
+    matching = read(backend.list_ledger_entries_by_physical, entity_id)
+    if include_logical:
+        matching = [*matching, *read(backend.list_ledger_entries_by_logical, entity_id)]
+    ids = {row["segment_id"] for row in matching if row["record_type"] == "segment"}
+    rows = read(backend.list_ledger_entries_by_segments, ids) if ids else []
+    states = latest_segment_states(rows)
     if set(states) != ids:
         raise ValueError("Missing complete Ledger segment history")
-    return [states[sid] for sid in sorted(ids)
+    return rows, states
+
+
+def physical_segment_states(backend: HistoryBackend, entity_id: str) -> list[HistorySegment]:
+    """Find current claims using all revisions of every historically matching UUID."""
+    _, states = alias_segment_history(backend, entity_id)
+    return [states[sid] for sid in sorted(states)
             if states[sid]["physical_entity_id"] == entity_id
             and states[sid]["segment_state"] != "deleted"]
 
@@ -596,6 +613,7 @@ def register_observed_segment(
             or owner != registry_entry_id
             or classify_ownership(owner, registry_entry_id) != segment["classification"]
             or segment["classification"] != "known"
+            or segment["interval_closed"] is not True
             or not alias or segment["logical_entity_id"] != alias
             or not timeline_event_id
             or type(segment["record_count"]) is not int or segment["record_count"] <= 0

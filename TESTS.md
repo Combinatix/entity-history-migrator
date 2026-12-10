@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-10 (0.9.5.3 ownership interval compatibility)  
+**Last updated:** 2026-12-11 (0.9.5.4 ownership analysis compatibility consolidation)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.3` (ownership interval compatibility; CI and runtime acceptance pending)
+**Feature-branch candidate:** `0.9.5.4` (ownership analysis compatibility consolidation; CI and runtime acceptance pending)
 **Previous analysis build:** `0.9.5` (CI PASS; selected real-instance analysis response observed; broader runtime acceptance pending)
 **Previous candidate:** `0.9.4.3` (CI PASS; live HA E2E 14/14 PASS; scope and limitations below)  
 **Previous diagnostic runtime baseline:** `0.9.4.1` (CI, runtime upgrade and 23/23 diagnostic Action passed)    
@@ -623,3 +623,10 @@ ST-031 follow-up (2026-12-10): exact-source CI #171 passed, including native HA,
 ### 0.9.5.3 — Ownership interval compatibility
 
 ST-032: **NOT TESTED at source commit.** Compare complete closed Known scopes against legacy closed ownership intervals, preserve empty gap boundaries and omit empty scopes, preserve exact Ledger timestamp strings, bound open coverage by monitoring observation, use first physical record for pre-baseline and last + 1 ns for unbounded Unknown tail, and retain counts/non-overlap/ownership exclusions. Verify diagnostic timing and logical read count on empty and populated histories. Legacy write-plan admission must accept equivalent timestamp formats but reject even a one-nanosecond scope change. Run static, native and disposable InfluxDB regressions and package. Repeat installed read-only Action on a long-lived sensor and a repeated-Rename Counter; compare boundaries/counts and record timing. No metadata reset, new automatic OA path or new destructive diagnostic. Full installed E2E remains separate.
+
+
+ST-032 follow-up: exact-source CI #172 completed successfully ([run](https://github.com/Combinatix/entity-history-migrator/actions/runs/48667670668), commit `05b25e7`). Installed read-only responses showed 16 scopes and 410 field records in the Counter (12 Ledger segments, all actual counts equal recorded counts), with 39 logical reads and 0.277 s elapsed. The long-lived sensor showed 25 scopes and 491,955 field records, including the unchanged 471,935 pre-baseline records, with 41 logical reads and 2.595 s elapsed. Full live migration through OA remains untested.
+
+### 0.9.5.4 — Ownership analysis compatibility consolidation
+
+ST-033: **NOT TESTED at source commit.** Compare OA against the actual legacy Worker analysis and Delete reader using identical fixtures: full closed interval identity, zero-count source with target data, retained empty Ledger snapshots, field vs distinct measurement counts, exact stored bounds and units. Exercise completely empty aliases, closed and open Known intervals, empty archives, terminal exclusion, count failures and read-only behavior. Run existing static/native/disposable-backend regression suites and package. Repeat installed read-only diagnostic; no automatic OA path or schema change in this build. Monitoring-gap optimization is deferred.

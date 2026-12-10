@@ -53,7 +53,7 @@ def run_tests(component):
     model = runpy.run_path(str(component / "migrator" / "segment_model.py"))
     scope.update({name: model[name] for name in ("latest_segment_snapshots", "snapshot_from_entry", "segment_record_id", "new_history_segment", "classify_ownership", "_history_timestamp_ns", "_history_timestamp_text")})
     execute(component / "migrator" / "ledger.py", lambda n:
-            isinstance(n, ast.FunctionDef) and n.name in {"latest_segment_states", "physical_segment_states", "assert_exclusive_scope"})
+            isinstance(n, ast.FunctionDef) and n.name in {"latest_segment_states", "alias_segment_history", "physical_segment_states", "assert_exclusive_scope"})
     execute(component / "worker.py", lambda n:
             isinstance(n, ast.ClassDef) and n.name == "WriteVerificationError"
             or isinstance(n, ast.AsyncFunctionDef) and n.name == "_async_build_write_plan")

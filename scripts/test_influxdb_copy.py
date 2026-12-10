@@ -191,6 +191,9 @@ def main():
                 and scopes[0]["registry_entry_id"] == "owner-b"
                 and scopes[0]["ledger_record_count"] == sum(target.values())
                 and scopes[0]["record_count"] == sum(target.values())
+                and scopes[0]["measurement_count"] == backend.count_measurements(
+                    "sensor.target", start=scopes[0]["start"], stop=scopes[0]["stop"])
+                and scopes[0]["interval_closed"] is True
                 and set(scopes[0]["units"]) == {"V", "mV"},
                 "Physical ownership analysis failed to resolve latest Ledger revision")
         source_analysis = analyze_ownership("sensor.source", "owner-b", backend=backend,

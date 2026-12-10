@@ -2,6 +2,12 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.4 — 2026-12-11 — Ownership analysis compatibility consolidation
+
+- Supersede the exploratory 0.9.5–0.9.5.3 implementation approach where it diverged from the tested 0.9.4.3 history readers. Share the original complete-revision Ledger lookup, retain the established lifecycle interval and backend count mechanisms, and keep the cross-identity physical-history analysis as the additional capability.
+- Preserve the HistoryAnalysis and HistorySegment interfaces; add observed measurement_count and interval_closed without changing serialized Ledger or Journal schemas. Retain zero-record effective Ledger snapshots and closed Known scopes, including aliases with no physical data. Empty untracked open/Unknown/Foreign scopes remain omitted; no gap consolidation.
+- Reject registration of unclosed observations. Keep existing automatic migration, deletion, recovery and Repairs paths unchanged until the OA compatibility regressions and installed observation are verified. Add comparisons against the actual legacy Worker and Delete reader, plus zero-record, measurement and revision tests.
+
 ## 0.9.5.3 — 2026-12-10 — Ownership interval compatibility
 
 - Preserve full proven Timeline/Monitoring boundaries instead of clipping to physical extrema. Keep open Known coverage bounded by the observation horizon. Use physical first/last timestamps only where an evidence boundary is unavailable; omit empty scopes without joining across monitoring gaps.

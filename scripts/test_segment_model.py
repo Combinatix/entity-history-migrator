@@ -61,6 +61,8 @@ def run_tests(component: Path) -> None:
     rejects([{**initial, "registry_entry_id": None}])
     rejects([{**initial, "ledger_record_count": -1}])
     rejects([{**initial, "record_count": 14}])
+    rejects([{**initial, "measurement_count": 1}])
+    rejects([{**initial, "interval_closed": True}])
     rejects([{**initial, "record_id": str(uuid4())}])
     archived = revision(2, segment_state="archived", physical_entity_id="sensor.archive")
     deleted = revision(2, segment_state="deleted", ledger_record_count=0)
