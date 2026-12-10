@@ -1,8 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-10 (0.9.5 standalone ownership analysis)  
+**Last updated:** 2026-12-10 (0.9.5.1 shared history segment model)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5` (standalone read-only analysis; CI and runtime acceptance pending)
+**Feature-branch candidate:** `0.9.5.1` (shared history segment model; CI and runtime acceptance pending)
+**Previous analysis build:** `0.9.5` (CI PASS; selected real-instance analysis response observed; broader runtime acceptance pending)
 **Previous candidate:** `0.9.4.3` (CI PASS; live HA E2E 14/14 PASS; scope and limitations below)  
 **Previous diagnostic runtime baseline:** `0.9.4.1` (CI, runtime upgrade and 23/23 diagnostic Action passed)    
 **Previous candidate:** `0.9.4-dev.4` (selected runtime regressions passed; limitations below)  
@@ -602,3 +603,9 @@ ST-028: **PASS — CI** ([Validate #166](https://github.com/Combinatix/entity-hi
 ST-029: **NOT TESTED at source commit.** Native CI exercises the actual analysis with a read-only backend, including empty history, exact nanoseconds, pre-baseline, monitoring gaps, open intervals, alias reuse, multiple identities, Ledger ownership transfer, historical physical/original claims, archive/deleted state, competing claims, Restore and error propagation. Check standardized fields, non-overlap, complete counts, preserved whole-segment bounds, Action schema and diagnostic admission. The disposable InfluxDB fixture checks exact bounds, field counts, units, current Ledger revision and unchanged full database content before/after analysis. Verify actual CI result before installation.
 
 Runtime acceptance: upgrade from 0.9.4.3 without resetting compatible metadata; enable Trace logging and run the administrator Action `entity_history_migrator.analyze_ownership` from Developer Tools → Actions. Use an existing registered Entity ID (reference inferred), then an old physical alias with an explicit reference Registry Entry ID. Check Known/Foreign/Unknown, no-history response, exact time boundaries, counts and whole Ledger segment IDs/revisions against actual data and lifecycle evidence. Verify no history, Ledger, Journal or Repair mutations and repeat the existing E2E regression suite. No writes are authorized by the analysis. It is not connected to automatic migration, Create/Restore admission, decision policy or conflict resolution yet.
+
+ST-029 follow-up (2026-12-10): exact-source CI #169 passed, including packaging, native HA and disposable InfluxDB checks ([run](https://github.com/Combinatix/entity-history-migrator/actions/runs/48654219964), commit `24301e6`). The owner supplied a real-instance analysis response for a repeatedly renamed test Counter: 15 non-overlapping scopes, 405 field records total (12 Ledger-backed Known segments / 390 records, two untracked Known intervals / 10 records, one Unknown interval / five records, no Foreign intervals). The response included Ledger revisions 2–7. This confirms successful Action execution and the observed response shape; independent comparison with raw history/Timeline, the reason for the Unknown interval, mutation verification and broader runtime cases remain pending.
+
+### 0.9.5.1 — Shared history segment model
+
+ST-030: **NOT TESTED at source commit.** Extend CI checks for a common HistorySegment key set across Ledger resolution and Ownership Analysis, preserved origin/owner/provenance, unchanged serialized evidence, explicit nulls for unavailable observations and independent recorded versus actual counts (including mismatched counts). Keep revision validation, overlap protection, interrupted operations and all prior regressions. Confirm actual CI before installation. Repeat the same real-instance Action and compare physical scope/counts, classification and Ledger identities with 0.9.5. Verify an untracked entity and an archived/deleted or foreign case; repeat the 14 live E2E tests before accepting the refactor. No reset of valid metadata and no new write policy.

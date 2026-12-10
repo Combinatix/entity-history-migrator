@@ -405,7 +405,7 @@ class LiveSuite:
         states = latest_segment_states(await self.read(self.backend.list_ledger_entries, fixture.owner))
         require(bool(states) and all(row["registry_entry_id"] == fixture.owner
                 and row["segment_state"] == ("normal" if decision == "keep" else "deleted")
-                and (decision != "delete" or row["record_count"] == 0)
+                and (decision != "delete" or row["ledger_record_count"] == 0)
                 for row in states.values()), "Deletion Ledger state incorrect")
         await self.log(f"DECISION VERIFIED {decision} segments={len(states)}")
 

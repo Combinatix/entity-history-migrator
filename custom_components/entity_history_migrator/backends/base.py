@@ -8,7 +8,10 @@ from typing import TypedDict
 
 
 class LedgerEntry(TypedDict):
-    """One append-only metadata record stored beside history data."""
+    """Unchanged serialized Ledger row (segment or independent operation marker).
+
+    Domain logic decodes segment rows into the shared HistorySegment model.
+    """
 
     record_id: str
     registry_entry_id: str

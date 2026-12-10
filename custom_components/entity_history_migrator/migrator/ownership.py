@@ -5,16 +5,18 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal, NotRequired, TYPE_CHECKING, TypedDict
+from typing import Any, Literal, TYPE_CHECKING, TypedDict
+
+from .segment_model import HistorySegment, classify_ownership, new_history_segment
 
 if TYPE_CHECKING:
     from ..backends.base import HistoryBackend, LedgerEntry
 
 
 class HistoryScope(TypedDict):
-    """Entity/time scope with ownership classification, independent of units.
+    """Existing Journal gap-scope format; not the common segment model.
 
-    Unknown and unqueried counts must never authorize a database write.
+    Preserve its serialized keys until the separately approved Journal redesign.
     """
 
     entity_id: str
@@ -24,10 +26,6 @@ class HistoryScope(TypedDict):
     owner_registry_entry_id: str | None
     record_count: int | None
     units: list[str]
-    # The new analysis always supplies these fields; legacy Journal scopes do not.
-    segment_id: NotRequired[str | None]
-    segment_revision: NotRequired[int | None]
-    segment_state: NotRequired[str | None]
 
 
 class HistoryAnalysis(TypedDict):
@@ -35,7 +33,7 @@ class HistoryAnalysis(TypedDict):
 
     entity_id: str
     registry_entry_id: str
-    segments: list[HistoryScope]
+    segments: list[HistorySegment]
 
 
 class GapCheck(TypedDict):
@@ -409,7 +407,7 @@ def analyze_ownership(
     if set(states) != ids:
         raise ValueError("Missing complete Ledger segment history")
 
-    def bounds(row: LedgerEntry) -> tuple[int, int]:
+    def bounds(row: LedgerEntry | HistorySegment) -> tuple[int, int]:
         left, right = _history_timestamp_ns(row["start"]), _history_timestamp_ns(row["stop"])
         if left >= right:
             raise ValueError("Invalid Ledger history bounds")
@@ -429,7 +427,7 @@ def analyze_ownership(
     # Keep intact Ledger bounds even when retention removed the outer samples.
     # Competing overlapping claims form one ambiguous block, not partial
     # actionable Ledger segments. Adjacent segments stay separate.
-    blocks: list[tuple[int, int, list[LedgerEntry]]] = []
+    blocks: list[tuple[int, int, list[HistorySegment]]] = []
     for left, right, row in current:
         if blocks and left < blocks[-1][1]:
             old_left, old_right, members = blocks[-1]
@@ -440,7 +438,7 @@ def analyze_ownership(
     claims = _timeline_claims(entity_id, lifecycle_groups, monitoring_windows, upper)
 
     def append_scope(left: int, right: int, owner: str | None,
-                     row: LedgerEntry | None = None) -> None:
+                     row: HistorySegment | None = None) -> None:
         if left >= right:
             return
         start, stop = _history_timestamp_text(left), _history_timestamp_text(right)
@@ -449,17 +447,20 @@ def analyze_ownership(
             raise ValueError("Invalid physical history count")
         if not count:
             return
-        classification: Literal["known", "foreign", "unknown"] = (
-            "unknown" if owner is None else "known" if owner == registry_entry_id else "foreign"
+        segment = (
+            dict(row) if row is not None else new_history_segment(
+                entity_id, start, stop,
+                logical_entity_id=entity_id if owner is not None else None,
+                registry_entry_id=owner,
+            )
         )
-        result["segments"].append({
-            "entity_id": entity_id, "start": start, "stop": stop,
-            "classification": classification, "owner_registry_entry_id": owner,
-            "segment_id": row["segment_id"] if row is not None else None,
-            "segment_revision": row["segment_revision"] if row is not None else None,
-            "segment_state": row["segment_state"] if row is not None else None,
-            "record_count": count, "units": sorted(units),
-        })
+        # Enrich a detached common segment. Do not change the Ledger snapshot.
+        segment.update(
+            start=start, stop=stop,
+            classification=classify_ownership(owner, registry_entry_id),
+            record_count=count, units=sorted(units),
+        )
+        result["segments"].append(segment)
 
     def append_untracked(left: int, right: int) -> None:
         if left >= right:
@@ -483,7 +484,7 @@ def analyze_ownership(
         if len(members) == 1:
             row = members[0]
             owner = row["registry_entry_id"]
-            append_scope(left, right, None if owner == "unknown" else owner, row)
+            append_scope(left, right, owner, row)
         else:
             append_scope(left, right, None)
         cursor = max(cursor, right)

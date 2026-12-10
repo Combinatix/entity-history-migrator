@@ -51,7 +51,7 @@ def run_tests(component):
     # Exercise the production Ledger audit filtering and write-plan admission
     # without any database or Home Assistant runtime.
     model = runpy.run_path(str(component / "migrator" / "segment_model.py"))
-    scope.update({name: model[name] for name in ("latest_segment_snapshots", "snapshot_from_entry", "segment_record_id")})
+    scope.update({name: model[name] for name in ("latest_segment_snapshots", "snapshot_from_entry", "segment_record_id", "new_history_segment", "classify_ownership")})
     execute(component / "migrator" / "ledger.py", lambda n:
             isinstance(n, ast.FunctionDef) and n.name in {"latest_segment_states", "physical_segment_states", "physical_ledger_scopes"})
     execute(component / "worker.py", lambda n:
@@ -271,12 +271,12 @@ def run_tests(component):
         )
         lookup = scope["physical_ledger_scopes"]
         found = lookup(backend, alias, "a")
-        assert [(item["classification"], item["owner_registry_entry_id"]) for item in found] == [
+        assert [(item["classification"], item["registry_entry_id"]) for item in found] == [
             ("known", "a"), ("foreign", "b")]
         assert all(item["record_count"] is None for item in found)
         histories[b["segment_id"]] = [evidence("b", t0, t2, alias, t2, b["segment_id"])]
         found = lookup(backend, alias, "a")
-        assert all(item["classification"] == "unknown" and item["owner_registry_entry_id"] is None
+        assert all(item["classification"] == "unknown" and item["registry_entry_id"] is None
                    for item in found)
 
     asyncio.run(run())

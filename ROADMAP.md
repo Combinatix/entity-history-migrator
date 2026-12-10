@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.5 (standalone read-only ownership analysis, not released)  
+**Current source:** 0.9.5.1 (shared HistorySegment model, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-10
 
@@ -82,6 +82,10 @@ Owner approved the first 0.9.5 build on 2026-12-10: standalone read-only ownersh
 - Target resolution: Merge only with proven compatible units and no temporal overlap with Known or Unknown source history; otherwise Archive or Delete. Protect own history (including rename-back) and new live records. Remove Migrator Ignore and arbitrary custom target Rename for this conflict.
 - Unknown source decision: Migrate all history or Migrate known history only, regardless of pre-baseline/gap origin. Adopt only with explicit approval.
 - Activate whole-segment ownership transfer and explicit Unknown adoption using the new Ledger model. Restore Merge only with the agreed non-overlap, compatibility and ownership safety checks. Retain all other previously agreed decisions, including archive uniqueness and Orphanic Ignore List registration, per-identity issue priority and gap evaluation. Do not introduce segment splitting or joining.
+
+### 0.9.5.1 — Shared HistorySegment model
+
+Owner-approved consolidation of Ledger and standalone Ownership Analysis into one in-memory HistorySegment object. Preserve the existing serialized Ledger and Journal schemas, operation markers and decision behavior. Distinguish the recorded Ledger count from the actual queried count; preserve origin and operation provenance. Normalize the stored Unknown sentinel at the domain boundary. Validate the refactor in CI and real HA before integrating the new decision rules.
 
 ### 0.9.6 — Aggregated Migrator Repairs (provisional)
 

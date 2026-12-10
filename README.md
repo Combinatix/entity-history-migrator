@@ -2,7 +2,7 @@
 
 A [Home Assistant](https://www.home-assistant.io/) integration that automatically renames historical data in InfluxDB when an Entity ID changes, keeping its history under the new ID.
 
-**Current source version: 0.9.5 (standalone read-only ownership analysis, not a public release).**
+**Current source version: 0.9.5.1 (shared HistorySegment model, not a public release).**
 
 ## Features
 

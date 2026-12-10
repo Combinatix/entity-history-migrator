@@ -29,6 +29,7 @@ def run_tests(component: Path):
         "_LOGGER": logging.getLogger(__name__),
         **{name: model[name] for name in (
             "latest_segment_snapshots", "segment_record_id", "snapshot_from_entry", "validate_snapshot",
+            "new_history_segment", "classify_ownership",
         )},
     }
 
@@ -263,9 +264,10 @@ def run_tests(component: Path):
             await process(backend, plan, journal, action)
             assert journal.completed and not journal.error, journal.error
             terminal = latest(backend, plan["analysis_windows"][0]["target_segment_id"])
-            assert terminal["registry_entry_id"] == "unknown"
+            assert terminal["registry_entry_id"] is None
             assert terminal["segment_state"] == ("deleted" if action == "delete" else "archived")
-            assert terminal["record_count"] == (0 if action == "delete" else 3)
+            assert terminal["ledger_record_count"] == (0 if action == "delete" else 3)
+            assert terminal["record_count"] is None
             assert latest(backend, sid)["segment_revision"] == 2
             assert backend.count_all_history("sensor.b") == 10
             assert backend.count_all_history("sensor.archive") == (0 if action == "delete" else 3)

@@ -1,6 +1,6 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.5 · **Updated:** 2026-12-10
+**Source candidate:** 0.9.5.1 · **Updated:** 2026-12-10
 
 Technical reference for the current source, component boundaries and history operations. The final design section preserves both the segment-model specification and the deferred ownership policy. CI and runtime acceptance are recorded separately. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
 
@@ -196,7 +196,7 @@ A migration appends a new physical-location revision under the same segment UUID
 
 ### Ownership and entity identity
 
-`migrator/ownership.py` derives alias intervals from lifecycle events and monitoring coverage. It is computational logic, not a store or task. The common `HistoryScope` describes Known, Unknown and Foreign candidates by full Entity ID, half-open time interval, owner where known, count where verified, and units for compatibility. Standalone cross-identity evaluation is implemented in 0.9.5; its automatic admission and decision integration remain planned.
+`migrator/ownership.py` derives alias intervals from lifecycle events and monitoring coverage. It is computational logic, not a store or task. The shared in-memory `HistorySegment` in `migrator/segment_model.py` describes history for both Ledger resolution and Ownership Analysis. The old `HistoryScope` is retained only for unchanged serialized Journal gap checks. Standalone cross-identity evaluation is implemented; automatic admission and decision integration remain planned.
 
 `registry_entry_id` identifies an entity; Entity ID is a time-dependent alias. Rename changes the alias, not the identity.
 
@@ -226,7 +226,21 @@ Intervals are half-open `[start, stop)`; observed Delete–Restore gaps are unow
 
 Owner-approved first 0.9.5 build, 2026-12-10. `migrator/ownership.py::analyze_ownership(entity_id, registry_entry_id, *, backend, lifecycle_groups, monitoring_windows)` examines **all existing physical history under one exact Entity ID**. Backend and detached observed lifecycle/monitoring snapshots are technical dependencies; there are no start/stop, Source/Target or action filters. Decision Logic will choose relevant operations later. No history or metadata writes, segment materialization, decision or Repair changes.
 
-The result is a structured object with `entity_id`, reference `registry_entry_id`, and `segments` (empty if no data). Every returned HistoryScope contains entity_id, half-open start/stop, Known/Foreign/Unknown classification relative to that reference, owner_registry_entry_id (null if unproven), actual record_count, units, and segment_id, segment_revision, segment_state (null for untracked scopes). Exact UTC nanosecond bounds are derived from physical first/last records and evidence boundaries. Current Ledger segment boundaries remain intact, even when outer samples are absent. Resolve all revisions of matching physical/original aliases before evaluating current claims. Historical moved/deleted claims prevent stale Timeline fallback. Overlapping effective Ledger claims are reported as one ambiguous Unknown block with null segment metadata, not split into actionable partial segments. Uncovered intervals use monitored lifecycle claims across relevant identities, including partitioning the current open interval; competing proven owners are Unknown. Query actual counts/units and omit empty intervals. Incomplete/invalid metadata or backend errors fail analysis instead of returning a misleading result. The response is a read-only observation, not an atomic snapshot against external writers or authorization for a later write.
+The result is a structured object with `entity_id`, reference `registry_entry_id`, and `segments` (empty if no data). Each segment is the same `HistorySegment` returned by Ledger resolution. The Action enriches a detached copy, not stored evidence. Exact names and meanings:
+
+| HistorySegment field | Meaning |
+| --- | --- |
+| physical_entity_id | Physical alias under which data exists |
+| logical_entity_id | Original alias from Ledger, or proven Timeline alias; null if unproven |
+| registry_entry_id | Current owner, null if unproven |
+| start, stop | Half-open interval |
+| segment_id, segment_revision, segment_state | Ledger identity, revision and state; null if untracked |
+| record_id, operation_id, timeline_event_id, created_at | Provenance of the effective Ledger snapshot; null if untracked |
+| ledger_record_count | Count stored in the effective Ledger revision, null if untracked |
+| record_count, units | Actual queried field count and units, null before querying |
+| classification | Known/Foreign/Unknown relative to the request identity, null before analysis |
+
+Ledger snapshot validation and effective revision resolution operate on HistorySegment directly. The backend's existing LedgerEntry remains the serialization boundary for segment rows and independent operation markers; no persistent schema change. Stored `unknown` is decoded as null in the domain model. Never persist an enriched observation as a revision or equate stored counts with current data. Journal's existing gap-scope keys and old Worker plan formats remain unchanged. The Action input and outer response keys remain unchanged.  Exact UTC nanosecond bounds are derived from physical first/last records and evidence boundaries. Current Ledger segment boundaries remain intact, even when outer samples are absent. Resolve all revisions of matching physical/original aliases before evaluating current claims. Historical moved/deleted claims prevent stale Timeline fallback. Overlapping effective Ledger claims are reported as one ambiguous Unknown block with null segment metadata, not split into actionable partial segments. Uncovered intervals use monitored lifecycle claims across relevant identities, including partitioning the current open interval; competing proven owners are Unknown. Query actual counts/units and omit empty intervals. Incomplete/invalid metadata or backend errors fail analysis instead of returning a misleading result. The response is a read-only observation, not an atomic snapshot against external writers or authorization for a later write.
 
 Administrator-only Action `entity_history_migrator.analyze_ownership` is registered while Trace logging is enabled, with the shared diagnostic admission/unload path. Supply entity_id and optionally registry_entry_id; if omitted, infer the current Registry Entry ID for that alias (an unregistered alias requires the explicit reference). Snapshot lifecycle and monitoring on the HA event loop; bound open coverage at observation, reject unsettled/changed lifecycle evidence, use the existing shared history lock and execute DB reads in the executor. The new backend exact-history-bounds method reads signed nanosecond timestamps, separate from the existing second-resolution Repair display bounds. No new persistent stores, schema or automatic migration behavior. Native CI and live acceptance are separate (see TESTS).
 
@@ -432,7 +446,7 @@ Agreed with the owner on 2026-12-08. These rules supersede the earlier 2026-12-0
 - **Orphaned History:** physical history under an Entity ID with no corresponding current entity. Immediately before a successful HA Rename, the previous target history is orphaned in the normal single-HA-writer model, because HA does not allow simultaneous live entities with the same Entity ID. It may belong to the same identity, another identity, multiple identities, or an unknown owner. This is not a guarantee against external writers.
 - **Known:** proven own history relative to the live entity's Registry Entry ID. **Foreign:** proven history of another identity. **Unknown:** ownership cannot be proven. Unknown by itself is not a conflict. The HA Rename has already happened; EHM repairs history, not the Registry rename.
 - Timeline remains append-only lifecycle evidence; Ledger is append-only evidence of processed history and its current ownership/location. Backend establishes which physical records actually exist. Read-only Ownership Analysis consults effective Ledger states first for covered scopes, then Timeline with observed monitoring coverage for otherwise unprocessed history. Missing or contradictory ownership evidence is Unknown; a terminated or moved Ledger scope cannot be revived by Timeline fallback. Metadata without physical records does not create a history conflict.
-- Return non-overlapping entity/time HistoryScopes (physical Entity ID, half-open interval, classification, owner where proven, actual record count and units). No writes or ownership changes in analysis. No per-measurement ownership scopes. Ordinary monitored live history need not be continuously written to Ledger.
+- Return non-overlapping entity/time HistorySegments (physical Entity ID, half-open interval, classification, owner where proven, actual record count and units). No writes or ownership changes in analysis. No per-measurement ownership scopes. Ordinary monitored live history need not be continuously written to Ledger.
 
 #### Lifecycle admission and issue priority
 

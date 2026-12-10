@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.1 — 2026-12-10 — Shared history segment model
+
+- Replace the separate in-memory Ledger snapshot and standalone analysis scope with the same `HistorySegment` structure. Ledger resolution returns the common object directly; analysis enriches a detached copy with actual counts, units and reference-relative classification.
+- Standardize segment names: physical_entity_id, logical_entity_id, registry_entry_id, start and stop. Preserve UUID, revision, state and Ledger operation provenance. Distinguish ledger_record_count (recorded evidence) from record_count (queried physical count); missing evidence is null. Unknown owner is null in RAM, with the existing storage sentinel unchanged.
+- Keep the Action input and outer response keys unchanged. Keep existing serialized Ledger rows, operation markers, Journal gap scopes and all schema versions unchanged; update legacy consumers for the shared model without activating any new decision or migration behavior.
+- Extend model, native and disposable InfluxDB regression assertions to verify the shared shape, provenance, observed versus recorded counts and unchanged persisted data. CI and runtime acceptance pending.
+
 ## 0.9.5 — 2026-12-10 — Standalone ownership analysis
 
 - Add a read-only analysis of all physical history under one exact Entity ID relative to a stable Registry Entry ID. Return one structured result with non-overlapping Known, Foreign and Unknown scopes, actual field counts, units, and nullable whole-segment UUID, revision and state.

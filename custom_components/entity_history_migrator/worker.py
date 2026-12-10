@@ -201,7 +201,7 @@ async def _async_build_write_plan(
                             or state["segment_state"] not in {"archived", "deleted"}
                             or state["start"] != w["start"] or state["stop"] != w["stop"]
                             or state["logical_entity_id"] != current_entity_id
-                            or state["registry_entry_id"] != "unknown"):
+                            or state["registry_entry_id"] is not None):
                         raise WriteVerificationError("Conflict segment identity changed")
         if any(other["start"] < w["stop"] and w["start"] < other["stop"] for other in plan):
             raise WriteVerificationError("Approved migration windows overlap")

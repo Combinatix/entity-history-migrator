@@ -8,8 +8,11 @@ from uuid import NAMESPACE_URL, uuid5
 from typing import TYPE_CHECKING, Iterable, TypedDict
 
 from ..backends.base import HistoryBackend, LedgerEntry
-from .ownership import HistoryScope, OwnershipTimelineError, closed_ownership_intervals
-from .segment_model import latest_segment_snapshots, segment_record_id, snapshot_from_entry, validate_snapshot
+from .ownership import OwnershipTimelineError, closed_ownership_intervals
+from .segment_model import (
+    HistorySegment, classify_ownership, latest_segment_snapshots,
+    new_history_segment, segment_record_id, snapshot_from_entry, validate_snapshot,
+)
 
 if TYPE_CHECKING:
     from .journal import JournalEntry
@@ -85,15 +88,14 @@ def make_ledger_entry(
     return row
 
 
-def latest_segment_states(entries: Iterable[LedgerEntry]) -> dict[str, LedgerEntry]:
-    """Resolve all revisions before filtering ownership or physical location."""
-    rows = [row for row in entries if row["record_type"] == "segment"]
-    snapshots = latest_segment_snapshots(snapshot_from_entry(row) for row in rows)
-    by_id = {row["record_id"]: row for row in rows}
-    return {sid: by_id[snapshot["record_id"]] for sid, snapshot in snapshots.items()}
+def latest_segment_states(entries: Iterable[LedgerEntry]) -> dict[str, HistorySegment]:
+    """Resolve complete revisions into the shared in-memory segment model."""
+    return latest_segment_snapshots(
+        snapshot_from_entry(row) for row in entries if row["record_type"] == "segment"
+    )
 
 
-def owner_interval_states(entries: Iterable[LedgerEntry], owner: str) -> dict[tuple[str, str, str], LedgerEntry]:
+def owner_interval_states(entries: Iterable[LedgerEntry], owner: str) -> dict[tuple[str, str, str], HistorySegment]:
     """Index the current whole segments for the existing timeline algorithm."""
     result = {}
     for row in latest_segment_states(entries).values():
@@ -106,7 +108,7 @@ def owner_interval_states(entries: Iterable[LedgerEntry], owner: str) -> dict[tu
     return result
 
 
-def physical_segment_states(backend: HistoryBackend, entity_id: str) -> list[LedgerEntry]:
+def physical_segment_states(backend: HistoryBackend, entity_id: str) -> list[HistorySegment]:
     """Find current claims using all revisions of every historically matching UUID."""
     ids = {row["segment_id"] for row in backend.list_ledger_entries_by_physical(entity_id)
            if row["record_type"] == "segment"}
@@ -129,25 +131,25 @@ def assert_exclusive_scope(backend: HistoryBackend, entity_id: str, start: str,
 
 def physical_ledger_scopes(
     backend: HistoryBackend, entity_id: str, registry_entry_id: str,
-) -> list[HistoryScope]:
-    """Read candidate claims, resolving every revision before filtering."""
+) -> list[HistorySegment]:
+    """Read candidate claims, without querying current physical counts."""
     candidates = [row for row in physical_segment_states(backend, entity_id)
-                  if row["record_count"] > 0]
-    scopes: list[HistoryScope] = []
+                  if row["ledger_record_count"] > 0]
+    scopes: list[HistorySegment] = []
     for row in candidates:
-        owner = row["registry_entry_id"]
         ambiguous = any(
             other["segment_id"] != row["segment_id"]
             and other["start"] < row["stop"] and row["start"] < other["stop"]
             for other in candidates
         )
-        unknown = ambiguous or owner == "unknown"
-        scopes.append({
-            "entity_id": entity_id, "start": row["start"], "stop": row["stop"],
-            "classification": "unknown" if unknown else "known" if owner == registry_entry_id else "foreign",
-            "owner_registry_entry_id": None if unknown else owner,
-            "record_count": None, "units": [],
-        })
+        segment = (
+            new_history_segment(entity_id, row["start"], row["stop"])
+            if ambiguous else dict(row)
+        )
+        segment["classification"] = classify_ownership(
+            segment["registry_entry_id"], registry_entry_id,
+        )
+        scopes.append(segment)
     return sorted(scopes, key=lambda row: (row["start"], row["stop"]))
 
 

@@ -186,6 +186,10 @@ def main():
         scopes = analysis["segments"]
         require(len(scopes) == 1 and scopes[0]["classification"] == "known"
                 and scopes[0]["segment_id"] == segment_id and scopes[0]["segment_revision"] == 2
+                and scopes[0]["physical_entity_id"] == "sensor.target"
+                and scopes[0]["logical_entity_id"] == "sensor.source"
+                and scopes[0]["registry_entry_id"] == "owner-b"
+                and scopes[0]["ledger_record_count"] == sum(target.values())
                 and scopes[0]["record_count"] == sum(target.values())
                 and set(scopes[0]["units"]) == {"V", "mV"},
                 "Physical ownership analysis failed to resolve latest Ledger revision")
@@ -194,6 +198,10 @@ def main():
         require(sum(scope["record_count"] for scope in source_analysis["segments"]) == 12
                 and all(scope["classification"] == "unknown" for scope in source_analysis["segments"]),
                 "Physical ownership analysis missed retained boundary records")
+        ledger_snapshot = latest_segment_states(rows)[segment_id]
+        require(set(ledger_snapshot) == set(scopes[0]) and ledger_snapshot["record_count"] is None
+                and ledger_snapshot["classification"] is None and ledger_snapshot["units"] is None,
+                "Ledger and analysis must share the same segment shape without fabricating observations")
         require(snapshot(client, settings) == before_analysis, "Ownership analysis modified database")
         print("PASS exact ownership bounds, field counts, Ledger authority and read-only database verification")
         # Another instance's Ledger and all entity records must survive reset.
