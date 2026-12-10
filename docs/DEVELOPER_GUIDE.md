@@ -107,7 +107,7 @@ Worker claims Journal jobs, analyzes history, executes writes and verifies count
 
 Merge is disabled in UI, admission and execution for this candidate.
 
-Idle poll: 5 s; inter-job delay: 10 s; rename settling delay: 0–3600 s (default 60).
+Idle poll: 5 s; inter-job delay: 1 s; rename settling delay: 0–3600 s (default 60).
 
 See [Migrator](#migrator) for analysis and write rules. Orphanic deletion is not yet a Worker job.
 
