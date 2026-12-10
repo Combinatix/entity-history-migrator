@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.4.2 — 2026-12-10 — Diagnostic architecture refactoring
+
+- Move 22 synthetic synchronization, Timeline, Monitoring and Orphanic routines out of the installed component into scripts/diagnostic_routines.py. Preserve their assertions and execute them in pinned-native CI; retain static Timeline/Monitoring coverage.
+- Keep the live-instance history lock contention probe in the existing administrator Action. Both test: lock_contention and test: all remain supported; all now reports one runtime check. Former isolated routine names are intentionally no longer accepted by the Action.
+- Verify selector parity, CI-only name rejection, diagnostic failure reporting, busy-lock skip, service lifecycle and all 23 former routines in CI.
+- Preserve the optional Orphanic Store injection for CI. No production migration, ownership, schema, Worker or monitoring behavior change. CI/package and live installation pending.
+
 ## 0.9.4.1 — 2026-12-09 — Orphanic diagnostic tests
 
 - Add eight isolated Orphanic diagnostics to the existing administrator Action; all now runs 23 tests. Cover current-entity exclusion, Ignore List changes and simulated save exceptions, JSON round-trip and storage identity, selective/full Clear, duplicate scans, in-flight invalidation, failed query preservation, and admission/publication blocking.

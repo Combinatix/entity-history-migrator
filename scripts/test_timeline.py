@@ -1,4 +1,4 @@
-"""Run the production Timeline diagnostic routines without HA or a database."""
+"""Run CI-only Timeline/Monitoring routines without HA or a database."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ def run_tests(component):
     execute(component / "migrator" / "monitoring.py", lambda n: isinstance(n, ast.ClassDef))
     execute(component / "migrator" / "ownership.py", lambda n:
             isinstance(n, (ast.Assign, ast.ClassDef, ast.FunctionDef)))
-    execute(component / "diagnostics_tests.py", lambda n:
+    execute(component.parents[1] / "scripts" / "diagnostic_routines.py", lambda n:
             isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
             and (n.name in {"DiagnosticFailure", "_require", "_DiagnosticTimelineStore", "_timeline_timestamp"}
                  or n.name.startswith(("async_test_timeline_", "async_test_monitoring_"))))

@@ -311,22 +311,45 @@ async def test_diagnostics_service():
     assert schema({"test": "all"})["test"] == "all"
     result = await diagnostic.async_run_diagnostics(hass, fake_trace, "all", 1, 5)
     assert result["result"] == "PASS", result
-    assert result["passed"] == result["total"] == 23
-    assert result["tests"]["lock_stress"]["operations"] == 200
-    assert result["tests"]["executor_cancellation"]["follower_after_executor"]
-    assert all(result["tests"][name]["isolated"] for name in diagnostic.TEST_NAMES if name.startswith(("timeline_", "monitoring_", "orphanic_")))
+    assert result["passed"] == result["total"] == 1
+    assert tuple(result["tests"]) == ("lock_contention",)
     assert not hass.data[f"{const.DOMAIN}.history_lock"].locked()
-    # Stop the suite after a failed synchronization invariant.
+    # A failed live probe must propagate to the all-summary.
     async def failing(*args):
-        raise diagnostic.DiagnosticFailure("intentional_test_failure")
-    with patch.object(diagnostic, "async_test_lock_exception", failing):
+        return {"test": "lock_contention", "result": "FAIL", "reason": "intentional_test_failure"}
+    with patch.object(diagnostic, "async_test_lock_contention", failing):
         result = await diagnostic.async_run_diagnostics(hass, fake_trace, "all", 1, 2)
-    assert result["result"] == "FAIL" and result["failed"] == 1 and result["passed"] == 3 and result["skipped"] == 19
-    assert result["tests"]["lock_exception"]["reason"] == "intentional_test_failure"
+    assert result["result"] == "FAIL" and result["failed"] == 1 and result["passed"] == 0
+    assert result["tests"]["lock_contention"]["reason"] == "intentional_test_failure"
     async with helpers.async_history_operation(hass, None, "source=busy"):
         skipped = await diagnostic.async_run_diagnostics(hass, fake_trace, "all", 1, 2)
-        assert skipped["result"] == "SKIP" and skipped["skipped"] == 23
-    print("PASS  Runtime diagnostic suite, fail-stop and busy-lock skip")
+        assert skipped["result"] == "SKIP" and skipped["skipped"] == 1
+    print("PASS  Runtime diagnostic probe, failure reporting and busy-lock skip")
+
+    # Preserve the former suite's 22 other routines as CI-only tests.
+    # Run them with the same production functions, synthetic HA interfaces
+    # and real executor as before, but without the production Action runner.
+    import diagnostic_routines as ci
+    assert len(ci.CI_TEST_NAMES) == 22
+    assert not set(ci.CI_TEST_NAMES) & set(diagnostic.TEST_NAMES)
+    for name in ci.CI_TEST_NAMES:
+        try:
+            schema({"test": name})
+        except vol.Invalid:
+            pass
+        else:
+            raise AssertionError(f"CI-only routine exposed as a live Action: {name}")
+        async with asyncio.timeout(35):
+            details = await getattr(ci, f"async_test_{name}")(hass, fake_trace, f"source=CI action={name}")
+        if name.startswith(("timeline_", "monitoring_", "orphanic_")):
+            assert details["isolated"] is True
+        if name == "lock_stress":
+            assert details["operations"] == 200
+        if name == "executor_cancellation":
+            assert details["follower_after_executor"]
+        assert not hass.data[f"{const.DOMAIN}.history_lock"].locked()
+        print(f"PASS  CI-only diagnostic {name}")
+    print("PASS  All 23 former diagnostic routines covered (1 live probe + 22 CI-only)")
 
 
 def test_instance_ledger():

@@ -1,6 +1,6 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.4.1 · **Updated:** 2026-12-09
+**Source candidate:** 0.9.4.2 · **Updated:** 2026-12-10
 
 Technical reference for the current source, component boundaries and history operations. The final design section preserves both the segment-model specification and the deferred ownership policy. CI and runtime acceptance are recorded separately. See [ROADMAP](../ROADMAP.md) for milestones, [TESTS](../TESTS.md) for evidence and [CONTRIBUTING](../CONTRIBUTING.md) for development rules.
 
@@ -344,19 +344,17 @@ Diagnostic output describes execution and test evidence; it does not establish o
 
 SETUP/UNLOAD START/DONE report monotonic callback duration; UNLOAD FAILED indicates false platform unload. A separator marks setup start. WORKER START/STOP are separate. Callback times exclude Core restart and background shutdown outside the callback.
 
-LOCK WAIT/CANCELLED and abnormal releases remain visible; routine successful production acquisition/release is suppressed. Diagnostic runs enable detailed lock traces except stress summaries. LEDGER APPEND/SKIP/ERROR carry operation context. Trace is diagnostic evidence, not ownership authority.
+LOCK WAIT/CANCELLED and abnormal releases remain visible; routine successful production acquisition/release is suppressed. The live contention diagnostic enables detailed lock traces; CI-only stress testing is quiet. LEDGER APPEND/SKIP/ERROR carry operation context. Trace is diagnostic evidence, not ownership authority.
 
 ### Diagnostic tests
 
-`diagnostics_tests.py`, `services.yaml`: administrator-only Action `entity_history_migrator.run_test`, registered while Trace logging is enabled.
+Since 0.9.4.2, installed diagnostic Actions are reserved for checks meaningful on a running HA installation. Algorithmic and synthetic regression tests run in CI, outside the custom component ZIP. See [CONTRIBUTING](../CONTRIBUTING.md) for the policy.
 
-In Developer Tools → Actions, run `test: all` (23 tests in 0.9.4.1) or one of `lock_contention`, `lock_cancellation`, `lock_holder_cancellation`, `lock_exception`, `lock_stress`, `executor_cancellation`, `timeline_lifecycle`, `timeline_identity_reuse`, `timeline_baseline`, `timeline_intervals`, `timeline_persistence`, `monitoring_lifecycle`, `monitoring_recovery`, `monitoring_gaps`, `monitoring_persistence`. The nine Timeline/Monitoring routines use production logic with isolated in-memory JSON stores, including simulated save failure; they do not prove live HA Registry capture or physical disk persistence. Contention parameters: `hold_seconds` 1–10, `concurrent_tasks` 2–5 (including holder); optional example 10 and 2. Stress executes 200 operations.
+`diagnostics_tests.py`, `services.yaml`: administrator-only Action `entity_history_migrator.run_test`, registered while Trace logging is enabled. Run `test: lock_contention` or `test: all` in Developer Tools → Actions. Both exercise the actual shared history lock with bounded synthetic contenders; all returns a one-test summary. Parameters: `hold_seconds` 1–10, `concurrent_tasks` 2–5 (including holder). No history or persistent metadata writes. Run while Migrator is idle: the probe deliberately holds the shared lock. Concurrent runs and busy admission are rejected; a lock busy at the runner check returns SKIP. Unload cancels and drains the run; disabling Trace logging removes the Action.
 
-Uses the actual shared lock and synthetic executor work; no history or persistent metadata writes. Runs sequentially, returns PASS/FAIL/SKIP/ERROR and durations. Reject concurrent runs or a lock busy at admission; skip tests if the lock is busy later, or after FAIL/ERROR. Unload cancels and drains the run; disabling Trace logging removes the Action.
+CI-only `scripts/diagnostic_routines.py` retains all 22 relocated routines: five synchronization (waiter/holder cancellation, exception, 200-operation stress and executor cancellation), five Timeline, four Monitoring and eight Orphanic. Native CI runs them with the actual production functions, isolated JSON stores and synthetic HA interfaces; static CI also executes the Timeline/Monitoring routines. Orphanic tests preserve the real manager, optional Store injection, event-controlled response delivery and fixture-local registries. No live HA or database access. A simulated query failure intentionally emits an expected error log in CI. All former routine names are rejected by the installed Action. The live contention probe is also exercised in CI; the test implementation is shared, not copied.
 
-The eight Orphanic routines are `orphanic_detection`, `orphanic_ignore`, `orphanic_persistence`, `orphanic_clear`, `orphanic_concurrent_scan`, `orphanic_scan_invalidation`, `orphanic_scan_failure`, `orphanic_blocking`. Each creates a new isolated manager, synthetic inventory and JSON Store, with fixture-local HA Registry and Repairs interfaces. The native registry helper calls remain real; no global patching or live metadata access. Event barriers control query delivery. The optional Store argument defaults to the existing production Store. A simulated query failure intentionally emits an error log; the test verifies the last successful results survive. All fixture tasks are drained on exit. These checks do not prove physical disk durability, actual database availability or native Repair UI behavior.
-
-Run while Migrator is idle. Use native Reload config entry to measure callbacks. See [TESTS](../TESTS.md) for results; synthetic synchronization tests do not establish database-write safety.
+These tests do not prove physical disk durability, actual database availability, native Repair UI behavior or physical database-write safety. Use native Reload config entry for callback timing. See [TESTS](../TESTS.md) for exact evidence and remaining gaps.
 
 ## Planned architecture changes
 

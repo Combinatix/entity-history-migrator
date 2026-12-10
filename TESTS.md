@@ -1,9 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-09 (0.9.4.1 diagnostics service build)  
+**Last updated:** 2026-12-10 (0.9.4.2 diagnostic architecture refactoring)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.4.1` (CI and runtime confirmation pending)
-**Previous milestone:** `0.9.4` (CI, runtime upgrade and 15/15 diagnostic Action passed)    
+**Feature-branch candidate:** `0.9.4.2` (CI and runtime confirmation pending)
+**Previous tested build:** `0.9.4.1` (CI, runtime upgrade and 23/23 diagnostic Action passed)    
 **Previous candidate:** `0.9.4-dev.4` (selected runtime regressions passed; limitations below)  
 **Previous candidate:** `0.9.4-dev.3` (CI passed; Repair opens; tracked foreign target Archive blocked by Ledger protection)  
 **Previous candidate:** `0.9.4-dev.2` (selected runtime regressions passed; conflict Repair initialization failed)  
@@ -544,4 +544,8 @@ The milestone does not claim general production safety. Count-based runtime chec
 
 ### 0.9.4.1 — Orphanic diagnostic service build
 
-ST-026: NOT TESTED at source commit. Native CI and HA Action should pass all 23 routines, including eight isolated Orphanic tests. Check numeric version ordering and selector parity in CI. The synthetic failure test intentionally exercises the error path. This tests manager contracts, not actual HA Repair rendering, physical storage faults, real database behavior or registry-listener integration. Installation and runtime results remain pending.
+ST-026: PASS. Exact source `e29f600d426d3486c6e6b40bd32a1643c5bb3209`, [CI 48411805724](https://github.com/Combinatix/entity-history-migrator/actions/runs/48411805724), all three jobs successful. Native version ordering and selector parity passed. Owner-confirmed upgrade on 2026-12-09 21:45 UTC: existing Ledger verified, setup 0.634 s, no reset, 5-second poll and 1-second inter-job delay. Runtime diagnostic Action PASS, 23/23, 10.030 s, zero failures/errors/skips; peak active 1, 200 stress operations, two Ignore List save exceptions rolled back, five duplicate scan requests rejected, two invalidated scans discarded. Both admission and publication blocking passed. Four-component manifest version accepted by the installed HA. The conservative monitoring gap was about 67.2 s; clean HA shutdown remains open. Isolated manager tests do not establish physical storage durability, real DB availability or native Repair UI behavior.
+
+### 0.9.4.2 — Diagnostic architecture refactoring
+
+ST-027: NOT TESTED at source commit. Verify all 23 former routines in CI (1 retained runtime contention probe and 22 CI-only routines), static Timeline/Monitoring extraction, selector/schema parity, rejection of former runtime routine names, failure reporting, busy-lock skip, admin registration/unload and exact package. No simulated test fixtures in the install ZIP. Runtime acceptance: upgrade without reset; execute test: all and expect 1/1 PASS with the actual shared lock, five tasks, peak active 1, and no history/metadata writes. Check ordinary integration operation and Orphanic availability afterwards. This is diagnostic refactoring, not full migration safety acceptance.

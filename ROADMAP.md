@@ -1,8 +1,8 @@
 # Roadmap
 
-**Current source:** 0.9.4.1 (Orphanic diagnostics service build, not released)  
+**Current source:** 0.9.4.2 (diagnostic architecture refactoring, not released)  
 **Last stable packaged baseline:** 0.7.13  
-**Updated:** 2026-12-09
+**Updated:** 2026-12-10
 
 Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 
@@ -39,7 +39,7 @@ Compatible units belong to one history scope; no measurement-scoped migration or
 
 ### 0.9.4 — Segment-based Ledger (milestone build)
 
-Owner approved the non-dev milestone build on 2026-12-09 after selected dev.4 runtime regressions passed. See [TESTS](TESTS.md#094-dev4--runtime-evidence-2026-12-09). The exact milestone package still requires CI and installation verification. The previously approved 1-second inter-job delay and clarified Clear Scan log are included; schemas remain unchanged. No main merge or public release. The owner also agreed to clean monitoring stop on HA shutdown (retain 60-second heartbeat) and event-driven diagnostic state publication instead of polling. Both remain planned for subsequent refactoring, not included in 0.9.4.
+Owner approved the non-dev milestone build on 2026-12-09 after selected dev.4 runtime regressions passed. See [TESTS](TESTS.md#094-dev4--runtime-evidence-2026-12-09). The exact milestone package passed CI and installation; see TESTS. The previously approved 1-second inter-job delay and clarified Clear Scan log are included; schemas remain unchanged. No main merge or public release. The owner also agreed to clean monitoring stop on HA shutdown (retain 60-second heartbeat) and event-driven diagnostic state publication instead of polling. Both remain planned for subsequent refactoring, not included in 0.9.4.
 
 **Implementation checkpoint:** 0.9.4-dev.1 introduced the segment model and whole-segment Worker paths; all three CI jobs passed. The owner confirmed rejection of the old Journal on 2026-12-09. 0.9.4-dev.2 adds independently versioned metadata admission and confirmed Reset Repair with backup and coordinated dependencies. Merge stays disabled. CI passed for dev.2; selected HA runtime regressions passed, but opening the target conflict Repair failed. The approved dev.3 hotfix corrects the dialog and adds a regression test without schema or ownership changes. Corrected CI passed and the owner confirmed the existing Repair opens, with Merge disabled. Runtime Archive of a tracked foreign target was then rejected before physical writes by the Ledger overlap guard (EH-072). The old analysis labels target records as Unknown even when they have another proven owner. Preserve this guard and defer the functional resolution to the agreed 0.9.5 ownership workflow, rather than adding a bypass to 0.9.4. Conflict Delete and untracked-target Archive/Delete remain unverified in live HA; full acceptance is not claimed. See [TESTS](TESTS.md) for evidence and pending acceptance.
 
@@ -59,7 +59,15 @@ Owner-agreed scope split, 2026-12-08. First development build: **0.9.4-dev.1**. 
 
 ### 0.9.4.1 — Orphanic diagnostics
 
-Owner-approved service build: extend the existing diagnostic Action with eight isolated Orphanic scenarios, exercising the real manager against synthetic Registry, State Machine, Repairs, backend and JSON Store interfaces. No change to production migration, ownership, scheduling or persistence schemas. Exact-source CI and HA runtime verification pending. Journal and Ledger diagnostics remain future work; Worker decision tests await the revised ownership design.
+Owner-approved service build: extend the existing diagnostic Action with eight isolated Orphanic scenarios, exercising the real manager against synthetic Registry, State Machine, Repairs, backend and JSON Store interfaces. No change to production migration, ownership, scheduling or persistence schemas. Exact-source CI and HA runtime verification passed (23/23; see TESTS). Superseded by the CI/runtime separation below.
+
+### 0.9.4.2 — Diagnostic architecture refactoring
+
+Owner-approved 2026-12-10: keep algorithmic and synthetic tests in CI, not installed Action code. Retain the live-instance shared history lock contention probe; relocate the remaining 22 routines without weakening their assertions. Native CI exercises all 23 former routines; static Timeline/Monitoring coverage remains. No change to production migration, ownership, scheduling or schemas. Exact-source CI and HA runtime verification pending.
+
+### 0.9.4.3 — Journal & Ledger tests (planned)
+
+Extend CI coverage of durable publication, cancellation, failure isolation, detached snapshots, segment revisions, immutable bounds, ownership and exclusive scopes. Do not expose synthetic tests as runtime Actions. Runtime probes must address actual installation-specific state or resources; new probes and exact build scope require owner approval. Worker decision tests await the revised ownership design.
 
 ### 0.9.5 — Ownership & Conflict Resolution (deferred, agreed design)
 
