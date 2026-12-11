@@ -1,4 +1,4 @@
-"""Isolated checks for the shared segment model and Ledger snapshots."""
+"""Isolated checks for the new, not-yet-active Ledger snapshot model."""
 
 from __future__ import annotations
 
@@ -12,21 +12,14 @@ def run_tests(component: Path) -> None:
     latest = model["latest_segment_snapshots"]
     row_id = model["segment_record_id"]
     sid = str(uuid4())
-    raw = {
-        "record_type": "segment", "marker": "",
+    initial = {
         "record_id": row_id(sid, 1), "segment_id": sid, "segment_revision": 1,
         "operation_id": str(uuid4()), "timeline_event_id": "rename-a",
         "registry_entry_id": "owner-a", "logical_entity_id": "sensor.a",
-        "physical_entity_id": "sensor.a", "start": "2026-12-01T00:00:00+00:00",
-        "stop": "2026-12-02T00:00:00+00:00", "segment_state": "normal",
+        "physical_entity_id": "sensor.a", "segment_start": "2026-12-01T00:00:00+00:00",
+        "segment_stop": "2026-12-02T00:00:00+00:00", "segment_state": "normal",
         "record_count": 14, "created_at": "2026-12-02T00:00:00+00:00",
     }
-    initial = model["snapshot_from_entry"](raw)
-    assert set(initial) == set(model["HistorySegment"].__annotations__)
-    assert initial["ledger_record_count"] == 14 and initial["record_count"] is None
-    assert initial["classification"] is None and initial["units"] is None
-    assert "ledger_record_count" not in raw and raw["record_count"] == 14
-    assert model["snapshot_from_entry"]({**raw, "registry_entry_id": "unknown"})["registry_entry_id"] is None
 
     def revision(n, **changes):
         return {**initial, "record_id": row_id(sid, n), "segment_revision": n,
@@ -51,21 +44,14 @@ def run_tests(component: Path) -> None:
                 if row["physical_entity_id"] == "sensor.a"]
     rejects([moved])
     rejects([initial, transferred])
-    rejects([initial, moved, {**moved, "ledger_record_count": 15}])
-    rejects([initial, revision(2, stop="2026-12-03T00:00:00+00:00")])
+    rejects([initial, moved, {**moved, "record_count": 15}])
+    rejects([initial, revision(2, segment_stop="2026-12-03T00:00:00+00:00")])
     rejects([initial, revision(2, logical_entity_id="sensor.other")])
-    tiny = {**initial, "start": "2026-12-01T00:00:00.000000001Z",
-            "stop": "2026-12-01T00:00:00.000000002Z"}
-    assert latest([tiny])[sid] == tiny
-    rejects([{**tiny, "stop": "2026-12-01T01:00:00.000000001+01:00"}])
     rejects([{**initial, "registry_entry_id": None}])
-    rejects([{**initial, "ledger_record_count": -1}])
-    rejects([{**initial, "record_count": 14}])
-    rejects([{**initial, "measurement_count": 1}])
-    rejects([{**initial, "interval_closed": True}])
+    rejects([{**initial, "record_count": -1}])
     rejects([{**initial, "record_id": str(uuid4())}])
     archived = revision(2, segment_state="archived", physical_entity_id="sensor.archive")
-    deleted = revision(2, segment_state="deleted", ledger_record_count=0)
+    deleted = revision(2, segment_state="deleted", record_count=0)
     assert latest([initial, archived])[sid] == archived
     assert latest([initial, deleted])[sid] == deleted
     rejects([initial, archived, transferred])
@@ -73,7 +59,7 @@ def run_tests(component: Path) -> None:
     rejects([initial, revision(2, segment_state="deleted")])
     second_id = str(uuid4())
     second = {**initial, "segment_id": second_id, "record_id": row_id(second_id, 1),
-              "start": initial["stop"], "stop": "2026-12-03T00:00:00+00:00"}
+              "segment_start": initial["segment_stop"], "segment_stop": "2026-12-03T00:00:00+00:00"}
     assert len(latest([initial, moved, second])) == 2
     print("PASS  Segment snapshot revisions, immutable bounds, owner/location changes and fail-closed validation")
 

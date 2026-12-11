@@ -55,7 +55,6 @@ from .migrator.repairs import (
     async_remove_deletion_issue,
     async_sync_conflict_issues,
 )
-from .migrator.segment_model import _history_timestamp_ns
 from .migrator.timeline import EntityTimeline, TimelineEvent
 from .helpers import async_history_operation, async_run_write as _async_run_write
 from .trace import TraceLog
@@ -143,8 +142,7 @@ async def _async_build_write_plan(
     raw = job.get("analysis_windows")
     if not isinstance(raw, list) or not raw:
         raise WriteVerificationError("Missing persisted per-window write plan")
-    known_keys = {(w["entity_id"], _history_timestamp_ns(w["start"]),
-                   _history_timestamp_ns(w["stop"]))
+    known_keys = {(w["entity_id"], w["start"], w["stop"])
                   for w in intervals if w["stop"] is not None}
     plan = []
     for item in raw:
@@ -160,8 +158,7 @@ async def _async_build_write_plan(
             "source_records": int(item["source_records"]),
             "unknown_target_records": int(item["unknown_target_records"]),
         }
-        left, right = _history_timestamp_ns(w["start"]), _history_timestamp_ns(w["stop"])
-        if left >= right or (w["logical_entity_id"], left, right) not in known_keys:
+        if (w["logical_entity_id"], w["start"], w["stop"]) not in known_keys:
             raise WriteVerificationError("Persisted write plan is outside Known ownership intervals")
         if not (w["source_records"] or w["unknown_target_records"]):
             continue
@@ -204,10 +201,9 @@ async def _async_build_write_plan(
                             or state["segment_state"] not in {"archived", "deleted"}
                             or state["start"] != w["start"] or state["stop"] != w["stop"]
                             or state["logical_entity_id"] != current_entity_id
-                            or state["registry_entry_id"] is not None):
+                            or state["registry_entry_id"] != "unknown"):
                         raise WriteVerificationError("Conflict segment identity changed")
-        if any(_history_timestamp_ns(other["start"]) < right
-               and left < _history_timestamp_ns(other["stop"]) for other in plan):
+        if any(other["start"] < w["stop"] and w["start"] < other["stop"] for other in plan):
             raise WriteVerificationError("Approved migration windows overlap")
         plan.append(w)
     return plan

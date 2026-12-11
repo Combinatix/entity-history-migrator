@@ -23,11 +23,6 @@ from custom_components.entity_history_migrator.backends.influxdb_flux import (
     InfluxDBFluxBackend, _delete_bounds, _flux_string,
 )
 
-from custom_components.entity_history_migrator.diagnostics_tests import _analyze_and_verify
-from custom_components.entity_history_migrator.migrator.ownership import (
-    _history_timestamp_text,
-)
-
 from custom_components.entity_history_migrator.migrator.ledger import (
     append_segment_state, latest_segment_states, append_operation_marker,
 )
@@ -177,60 +172,6 @@ def main():
         require(len(backend.list_ledger_entries_by_segments({segment_id, str(uuid4())})) == 2,
                 "Batched segment lookup did not retain complete revisions")
         print("PASS actual Ledger initialization, revision persistence, idempotency and cross-owner lookup")
-        # Analysis is read-only and must preserve nanosecond boundaries and whole segments.
-        before_analysis = snapshot(client, settings)
-        require(backend.history_time_bounds_exact("sensor.source") ==
-                (_history_timestamp_text(ns - 1), _history_timestamp_text(ns + 10_000_000_001)),
-                "Exact physical history bounds lost nanoseconds")
-        analysis = _analyze_and_verify("sensor.target", "owner-b", backend=backend,
-                                       lifecycle_groups={}, monitoring_windows=[])
-        # Verify the full-alias count against the independently read raw fixture.
-        for alias, expected_count in (("target", sum(target.values())),
-                                      ("source", 12), ("unrelated", 4), ("absent", 0)):
-            require(backend.count_all_records(f"sensor.{alias}") == expected_count,
-                    "Independent full-history count disagrees with raw fixture")
-        require(analysis["verification"] == {
-            "database_record_count_before": sum(target.values()),
-            "database_record_count": sum(target.values()),
-            "oa_record_count": sum(target.values()), "difference": 0,
-            "status": "pass", "passed": True,
-        }, "Independent OA verification disagrees with raw fixture")
-        scopes = analysis["segments"]
-        require(len(scopes) == 1 and scopes[0]["classification"] == "known"
-                and scopes[0]["segment_id"] == segment_id and scopes[0]["segment_revision"] == 2
-                and scopes[0]["physical_entity_id"] == "sensor.target"
-                and scopes[0]["logical_entity_id"] == "sensor.source"
-                and scopes[0]["registry_entry_id"] == "owner-b"
-                and scopes[0]["ledger_record_count"] == sum(target.values())
-                and scopes[0]["record_count"] == sum(target.values())
-                and scopes[0]["measurement_count"] == backend.count_measurements(
-                    "sensor.target", start=scopes[0]["start"], stop=scopes[0]["stop"])
-                and scopes[0]["interval_closed"] is True
-                and set(scopes[0]["units"]) == {"V", "mV"},
-                "Physical ownership analysis failed to resolve latest Ledger revision")
-        source_analysis = _analyze_and_verify("sensor.source", "owner-b", backend=backend,
-                                              lifecycle_groups={}, monitoring_windows=[])
-        require(source_analysis["verification"]["passed"],
-                "Independent verification missed retained boundary records")
-        empty_analysis = _analyze_and_verify("sensor.absent", "owner-b", backend=backend,
-                                             lifecycle_groups={}, monitoring_windows=[])
-        require(empty_analysis["verification"]["passed"]
-                and empty_analysis["verification"]["database_record_count"] == 0,
-                "Empty alias must verify against an independent zero count")
-        require(sum(scope["record_count"] for scope in source_analysis["segments"]) == 12
-                and all(scope["classification"] == "unknown" for scope in source_analysis["segments"]),
-                "Physical ownership analysis missed retained boundary records")
-        ledger_snapshot = latest_segment_states(rows)[segment_id]
-        require((scopes[0]["start"], scopes[0]["stop"]) == (ledger_snapshot["start"], ledger_snapshot["stop"]),
-                "Analysis rewrote the persisted Ledger boundary strings")
-        require(analysis["database_queries"] >= 5 and analysis["duration_seconds"] >= 0
-                and analysis["started_at"] and analysis["finished_at"],
-                "Analysis performance diagnostics missing")
-        require(set(ledger_snapshot) == set(scopes[0]) and ledger_snapshot["record_count"] is None
-                and ledger_snapshot["classification"] is None and ledger_snapshot["units"] is None,
-                "Ledger and analysis must share the same segment shape without fabricating observations")
-        require(snapshot(client, settings) == before_analysis, "Ownership analysis modified database")
-        print("PASS exact ownership bounds, field counts, Ledger authority and read-only database verification")
         # Another instance's Ledger and all entity records must survive reset.
         other = InfluxDBFluxBackend(settings, "b" * 32)
         require(other.initialize_ledger(True), "Other Ledger fixture initialization failed")

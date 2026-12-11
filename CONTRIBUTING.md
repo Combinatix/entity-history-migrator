@@ -10,6 +10,7 @@ English is mandatory for all GitHub content across the owner's projects: documen
 
 | Document | Responsibility |
 |---|---|
+| [AGENTS](AGENTS.md) | AI entry point and links to authoritative policies |
 | [README](README.md) | User overview, installation, configuration, usage and safety |
 | [CONTRIBUTING](CONTRIBUTING.md) | Development, documentation, approvals and handover |
 | [ROADMAP](ROADMAP.md) | Agreed milestones and provisional plans |

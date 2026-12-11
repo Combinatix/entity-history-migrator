@@ -8,12 +8,8 @@ from uuid import NAMESPACE_URL, uuid5
 from typing import TYPE_CHECKING, Iterable, TypedDict
 
 from ..backends.base import HistoryBackend, LedgerEntry
-from .ownership import OwnershipTimelineError, closed_ownership_intervals
-from .segment_model import (
-    HistorySegment, classify_ownership, latest_segment_snapshots,
-    segment_record_id, snapshot_from_entry, validate_snapshot,
-    _history_timestamp_ns,
-)
+from .ownership import HistoryScope, OwnershipTimelineError, closed_ownership_intervals
+from .segment_model import latest_segment_snapshots, segment_record_id, snapshot_from_entry, validate_snapshot
 
 if TYPE_CHECKING:
     from .journal import JournalEntry
@@ -89,14 +85,15 @@ def make_ledger_entry(
     return row
 
 
-def latest_segment_states(entries: Iterable[LedgerEntry]) -> dict[str, HistorySegment]:
-    """Resolve complete revisions into the shared in-memory segment model."""
-    return latest_segment_snapshots(
-        snapshot_from_entry(row) for row in entries if row["record_type"] == "segment"
-    )
+def latest_segment_states(entries: Iterable[LedgerEntry]) -> dict[str, LedgerEntry]:
+    """Resolve all revisions before filtering ownership or physical location."""
+    rows = [row for row in entries if row["record_type"] == "segment"]
+    snapshots = latest_segment_snapshots(snapshot_from_entry(row) for row in rows)
+    by_id = {row["record_id"]: row for row in rows}
+    return {sid: by_id[snapshot["record_id"]] for sid, snapshot in snapshots.items()}
 
 
-def owner_interval_states(entries: Iterable[LedgerEntry], owner: str) -> dict[tuple[str, str, str], HistorySegment]:
+def owner_interval_states(entries: Iterable[LedgerEntry], owner: str) -> dict[tuple[str, str, str], LedgerEntry]:
     """Index the current whole segments for the existing timeline algorithm."""
     result = {}
     for row in latest_segment_states(entries).values():
@@ -109,31 +106,14 @@ def owner_interval_states(entries: Iterable[LedgerEntry], owner: str) -> dict[tu
     return result
 
 
-def alias_segment_history(backend: HistoryBackend, entity_id: str, *,
-                          include_logical: bool = False, read=None):
-    """Resolve complete revisions using the same Ledger lookup for OA and write guards.
-
-    Logical aliases supply historical exclusion evidence for OA. A write guard
-    needs only physical alias history. The optional read wrapper records OA I/O.
-    """
-    if read is None:
-        def read(method, *args):
-            return method(*args)
-    matching = read(backend.list_ledger_entries_by_physical, entity_id)
-    if include_logical:
-        matching = [*matching, *read(backend.list_ledger_entries_by_logical, entity_id)]
-    ids = {row["segment_id"] for row in matching if row["record_type"] == "segment"}
-    rows = read(backend.list_ledger_entries_by_segments, ids) if ids else []
-    states = latest_segment_states(rows)
+def physical_segment_states(backend: HistoryBackend, entity_id: str) -> list[LedgerEntry]:
+    """Find current claims using all revisions of every historically matching UUID."""
+    ids = {row["segment_id"] for row in backend.list_ledger_entries_by_physical(entity_id)
+           if row["record_type"] == "segment"}
+    states = latest_segment_states(backend.list_ledger_entries_by_segments(ids))
     if set(states) != ids:
         raise ValueError("Missing complete Ledger segment history")
-    return rows, states
-
-
-def physical_segment_states(backend: HistoryBackend, entity_id: str) -> list[HistorySegment]:
-    """Find current claims using all revisions of every historically matching UUID."""
-    _, states = alias_segment_history(backend, entity_id)
-    return [states[sid] for sid in sorted(states)
+    return [states[sid] for sid in sorted(ids)
             if states[sid]["physical_entity_id"] == entity_id
             and states[sid]["segment_state"] != "deleted"]
 
@@ -142,10 +122,33 @@ def assert_exclusive_scope(backend: HistoryBackend, entity_id: str, start: str,
                            stop: str, allowed_ids: set[str]) -> None:
     """Never allow a write to intersect another live Ledger segment."""
     for row in physical_segment_states(backend, entity_id):
-        if (row["segment_id"] not in allowed_ids
-                and _history_timestamp_ns(row["start"]) < _history_timestamp_ns(stop)
-                and _history_timestamp_ns(start) < _history_timestamp_ns(row["stop"])):
+        if (row["start"] < stop and start < row["stop"]
+                and row["segment_id"] not in allowed_ids):
             raise ValueError("Write intersects a protected Ledger segment")
+
+
+def physical_ledger_scopes(
+    backend: HistoryBackend, entity_id: str, registry_entry_id: str,
+) -> list[HistoryScope]:
+    """Read candidate claims, resolving every revision before filtering."""
+    candidates = [row for row in physical_segment_states(backend, entity_id)
+                  if row["record_count"] > 0]
+    scopes: list[HistoryScope] = []
+    for row in candidates:
+        owner = row["registry_entry_id"]
+        ambiguous = any(
+            other["segment_id"] != row["segment_id"]
+            and other["start"] < row["stop"] and row["start"] < other["stop"]
+            for other in candidates
+        )
+        unknown = ambiguous or owner == "unknown"
+        scopes.append({
+            "entity_id": entity_id, "start": row["start"], "stop": row["stop"],
+            "classification": "unknown" if unknown else "known" if owner == registry_entry_id else "foreign",
+            "owner_registry_entry_id": None if unknown else owner,
+            "record_count": None, "units": [],
+        })
+    return sorted(scopes, key=lambda row: (row["start"], row["stop"]))
 
 
 def append_segment_state(
@@ -552,18 +555,19 @@ def _logical_intervals(events: tuple[TimelineEvent, ...]) -> list[dict[str, str 
     ]
 
 
-def verify_migration_recovery(
+def ensure_ledger(
     backend: HistoryBackend,
     registry_entry_id: str,
     events: tuple[TimelineEvent, ...],
     journal_entries: tuple[JournalEntry, ...],
-) -> None:
-    """Check durable legacy migration evidence without inferring ownership.
-
-    Keep the existing recovery requirements until the separately approved
-    Journal/write-plan redesign. This function never registers segments.
-    """
-    revision_ids = {event["id"] for event in events}
+) -> list[LedgerEntry]:
+    """Record new observed segments; never reconstruct missing migrated history."""
+    if not events:
+        return []
+    entries = backend.list_ledger_entries(registry_entry_id)
+    ordered = tuple(sorted(events, key=lambda item: item["event_timestamp"]))
+    states = owner_interval_states(entries, registry_entry_id)
+    revision_ids = {event["id"] for event in ordered}
     for job in journal_entries:
         if (job["registry_entry_id"] != registry_entry_id
                 or job["timeline_event_id"] not in revision_ids
@@ -591,89 +595,6 @@ def verify_migration_recovery(
                     and row["segment_state"] in {"archived", "deleted"} for row in evidence):
                 raise LedgerRecoveryRequired("Missing Ledger conflict resolution evidence")
 
-
-def register_observed_segment(
-    backend: HistoryBackend,
-    segment: HistorySegment,
-    *,
-    registry_entry_id: str,
-    timeline_event_id: str,
-) -> HistorySegment:
-    """Materialize one freshly analyzed, untracked Known scope as revision 1.
-
-    Caller must hold the shared history-operation lock, verify recovery and
-    revalidate the analysis/lifecycle snapshot immediately before registration.
-    This is metadata-only: it does not infer ownership or adopt Unknown data.
-    The existing legacy migration/deletion path does not call this helper yet.
-    A count/units check detects changes, not identical-count replacement.
-    """
-    owner = segment["registry_entry_id"]
-    alias = segment["physical_entity_id"]
-    if (not registry_entry_id or registry_entry_id == "unknown"
-            or owner != registry_entry_id
-            or classify_ownership(owner, registry_entry_id) != segment["classification"]
-            or segment["classification"] != "known"
-            or segment["interval_closed"] is not True
-            or not alias or segment["logical_entity_id"] != alias
-            or not timeline_event_id
-            or type(segment["record_count"]) is not int or segment["record_count"] <= 0
-            or not isinstance(segment["units"], list)
-            or any(not isinstance(unit, str) or not unit for unit in segment["units"])
-            or any(segment[key] is not None for key in (
-                "segment_id", "segment_revision", "segment_state", "record_id",
-                "operation_id", "timeline_event_id", "created_at", "ledger_record_count",
-            ))):
-        raise ValueError("Expected a fresh untracked Known HistorySegment")
-    start, stop = segment["start"], segment["stop"]
-    left, right = _history_timestamp_ns(start), _history_timestamp_ns(stop)
-    if left >= right:
-        raise ValueError("Invalid observed segment bounds")
-    sid = observed_segment_id(owner, alias, start, stop)
-    expected = make_ledger_entry(
-        registry_entry_id=owner, timeline_event_id=timeline_event_id,
-        operation_id=evidence_id("observation", sid), logical_entity_id=alias,
-        physical_entity_id=alias, start=start, stop=stop,
-        record_count=segment["record_count"], segment_id=sid, segment_revision=1,
-        segment_state="normal",
-    )
-    existing = backend.list_ledger_entries_by_segment(sid)
-    current = latest_segment_states(existing).get(sid)
-    if existing and (len(existing) != 1 or current is None
-            or any(existing[0][key] != expected[key] for key in expected if key != "created_at")):
-        raise LedgerRecoveryRequired("Observed segment already has conflicting ownership evidence")
-    prior = (backend.list_ledger_entries_by_physical(alias)
-             + backend.list_ledger_entries_by_logical(alias))
-    for row in prior:
-        if (row["record_type"] == "segment" and row["segment_id"] != sid
-                and _history_timestamp_ns(row["start"]) < right
-                and left < _history_timestamp_ns(row["stop"])):
-            raise LedgerRecoveryRequired("Observed segment overlaps existing Ledger evidence")
-    count, units = backend.count_records_and_units(alias, start=start, stop=stop)
-    if count != segment["record_count"] or sorted(units) != sorted(set(segment["units"])):
-        raise LedgerRecoveryRequired("Analyzed history changed before registration")
-    if current is not None:
-        return current
-    backend.append_ledger_entry(expected)
-    return snapshot_from_entry(expected)
-
-
-def ensure_ledger(
-    backend: HistoryBackend,
-    registry_entry_id: str,
-    events: tuple[TimelineEvent, ...],
-    journal_entries: tuple[JournalEntry, ...],
-) -> list[LedgerEntry]:
-    """Legacy Timeline-window registration until Worker and deletion are switched.
-
-    Preserve the existing interval identities and workflow in this build.
-    """
-    if not events:
-        return []
-    entries = backend.list_ledger_entries(registry_entry_id)
-    ordered = tuple(sorted(events, key=lambda item: item["event_timestamp"]))
-    states = owner_interval_states(entries, registry_entry_id)
-    verify_migration_recovery(backend, registry_entry_id, ordered, journal_entries)
-
     known_keys = set(states)
     changed = False
     for interval in _logical_intervals(ordered):
@@ -692,9 +613,8 @@ def ensure_ledger(
         prior_rows = (backend.list_ledger_entries_by_physical(entity_id)
                       + backend.list_ledger_entries_by_logical(entity_id))
         for row in prior_rows:
-            if (row["record_type"] == "segment" and row["segment_id"] != sid
-                    and _history_timestamp_ns(row["start"]) < _history_timestamp_ns(stop)
-                    and _history_timestamp_ns(start) < _history_timestamp_ns(row["stop"])):
+            if (row["record_type"] == "segment" and row["start"] < stop and start < row["stop"]
+                    and row["segment_id"] != sid):
                 raise LedgerRecoveryRequired("Observed interval overlaps existing Ledger evidence")
         containing_event = next((event for event in ordered
                                  if event["event_timestamp"] == stop), ordered[-1])

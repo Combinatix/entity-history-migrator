@@ -542,15 +542,6 @@ async def test_live_e2e_admission():
     options = services["run_e2e"]["fields"]["test"]["selector"]["select"]["options"]
     assert [option["value"] for option in options] == ["all", *e2e.E2E_TEST_NAMES]
     assert len(e2e.E2E_TEST_NAMES) == 14
-    assert set(services["analyze_ownership"]["fields"]) == {"entity_id", "registry_entry_id"}
-    assert diagnostic.OWNERSHIP_SCHEMA({"entity_id": "sensor.a", "registry_entry_id": "owner"})["registry_entry_id"] == "owner"
-    for invalid in ({"entity_id": "invalid"}, {"entity_id": "sensor.a", "start": "2026-01-01"}, {"entity_id": "sensor.a", "registry_entry_id": ""}):
-        try:
-            diagnostic.OWNERSHIP_SCHEMA(invalid)
-        except vol.Invalid:
-            pass
-        else:
-            raise AssertionError("Invalid ownership request admitted")
     assert e2e.E2E_SCHEMA({"test": "all", "confirm_test_writes": True})["confirm_test_writes"] is True
     for invalid in ({"test": "all"}, {"test": "all", "confirm_test_writes": False},
                     {"test": "all", "confirm_test_writes": 1},
@@ -591,16 +582,9 @@ async def test_live_e2e_admission():
         await asyncio.Event().wait()
     with patch.object(diagnostic, "async_register_admin_service", capture), patch.object(e2e, "async_run_e2e", fake_run):
         unregister = diagnostic.async_register_diagnostics(hass, None, entry=SimpleNamespace(entry_id="fixture"))
-        assert set(handlers) == {"run_test", "run_e2e", "analyze_ownership"}
+        assert set(handlers) == {"run_test", "run_e2e"}
         running = asyncio.create_task(handlers["run_e2e"](SimpleNamespace(data={"test":"all", "confirm_test_writes":True})))
         await entered.wait()
-        try:
-            await handlers["analyze_ownership"](SimpleNamespace(data={"entity_id": "sensor.a", "registry_entry_id": "owner"}))
-        except Exception as err:
-            from homeassistant.exceptions import HomeAssistantError
-            assert isinstance(err, HomeAssistantError)
-        else:
-            raise AssertionError("Ownership diagnostic admitted during live E2E")
         try:
             await handlers["run_test"](SimpleNamespace(data={"test":"all", "hold_seconds":1, "concurrent_tasks":2}))
         except Exception as err:
@@ -612,50 +596,6 @@ async def test_live_e2e_admission():
         outcome = await asyncio.gather(running, return_exceptions=True)
         assert isinstance(outcome[0], asyncio.CancelledError) and not handlers
     print("PASS  Live E2E schema, exact half-open coverage and shared diagnostic admission/unload")
-
-
-def test_ownership_verification():
-    """Exercise the actual diagnostic comparison without a database."""
-    from unittest.mock import patch, Mock
-    from custom_components.entity_history_migrator import diagnostics_tests as diagnostic
-
-    args = {"lifecycle_groups": {}, "monitoring_windows": []}
-    for before, after, counts, status in (
-        (10, 10, [3, 0, 7], "pass"),
-        (0, 0, [], "pass"),
-        (0, 0, [0], "pass"),
-        (10, 10, [9], "fail"),
-        (10, 10, [11], "fail"),
-        (10, 11, [10], "inconclusive"),
-        (10, 11, [11], "inconclusive"),
-        (10, 9, [9], "inconclusive"),
-    ):
-        backend = SimpleNamespace(count_all_records=Mock(side_effect=[before, after]))
-        oa = {"entity_id": "sensor.a", "registry_entry_id": "owner",
-              "segments": [{"record_count": n} for n in counts], "database_queries": 7}
-        with patch.object(diagnostic, "analyze_ownership", return_value=oa) as analyze:
-            result = diagnostic._analyze_and_verify("sensor.a", "owner", backend=backend, **args)
-        assert backend.count_all_records.call_count == 2
-        assert all(call.args == ("sensor.a",) and not call.kwargs
-                   for call in backend.count_all_records.call_args_list)
-        analyze.assert_called_once_with("sensor.a", "owner", backend=backend, **args)
-        assert result["verification"] == {
-            "database_record_count_before": before, "database_record_count": after,
-            "oa_record_count": sum(counts), "difference": sum(counts) - after,
-            "status": status, "passed": status == "pass",
-        }
-        assert {k: v for k, v in result.items() if k != "verification"} == oa
-        assert "verification" not in oa
-    for side_effect in ([10, OSError("count failed")], [OSError("count failed")]):
-        backend = SimpleNamespace(count_all_records=Mock(side_effect=side_effect))
-        with patch.object(diagnostic, "analyze_ownership", return_value={"segments": []}):
-            try:
-                diagnostic._analyze_and_verify("sensor.a", "owner", backend=backend, **args)
-            except OSError:
-                pass
-            else:
-                raise AssertionError("Independent database count failure was hidden")
-    print("PASS  Independent ownership diagnostic totals, mismatch and changing history")
 
 
 if __name__ == "__main__":
@@ -684,6 +624,3 @@ if __name__ == "__main__":
     asyncio.run(test_diagnostics_service())
 
     asyncio.run(test_live_e2e_admission())
-    from test_ownership_analysis import run_tests as test_ownership_analysis
-    test_ownership_analysis()
-    test_ownership_verification()

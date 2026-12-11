@@ -2,7 +2,7 @@
 
 A [Home Assistant](https://www.home-assistant.io/) integration that automatically renames historical data in InfluxDB when an Entity ID changes, keeping its history under the new ID.
 
-**Current source version: 0.9.5.5 (independent ownership diagnostic verification, not a public release).**
+**Current source version: 0.9.5.6 (restored 0.9.4.3 baseline, not a public release).**
 
 ## Features
 
@@ -13,15 +13,13 @@ A [Home Assistant](https://www.home-assistant.io/) integration that automaticall
 - Uses native Home Assistant Repairs to resolve history conflicts: Delete, Rename historical data (archive), or Ignore. Merge is disabled in this development build; the new ownership decision policy remains deferred.
 - Offers a Keep/Delete decision for historical data when an entity is deleted, if enabled.
 
-The new administrator-only `entity_history_migrator.analyze_ownership` diagnostic Action is available when Trace logging is enabled. It inspects all stored history of an exact physical Entity ID relative to a Registry Entry ID (inferred from the current Registry if omitted). It reports the original ownership boundaries, actual field and measurement counts, closed-interval status, retained empty Ledger and closed Known scopes, start/end timestamps, elapsed analysis time and logical database read calls. The Action independently counts the complete physical alias before and after OA and reports the total comparison in verification; a changed database total is inconclusive, never a pass. It does not change data, ownership, or Repairs. The new analysis is not yet used by automatic migrations.
-
 Current conflict detection is limited to the analyzed migration windows. Foreign or unknown target history outside these windows can escape detection. See [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2).
 
 ### Orphanic
 
 - Detects stored history whose Entity ID is absent from both the Entity Registry and State Machine.
 - Provides a manual scan, an aggregated Repairs issue and a persistent Ignore List.
-- **Read-only in 0.9.4:** actual Orphanic history deletion is not implemented.
+- **Read-only:** actual Orphanic history deletion is not implemented.
 
 Open **Settings → Devices & services → Devices → Orphanic → Scan**. Review findings in Repairs. **Recheck again** rescans; **Clear Scan** clears only the scan results. Migrator work or unresolved Repairs can block scans. Reload or restart clears results but retains the Ignore List.
 
@@ -43,7 +41,7 @@ Manual installation is supported. The repository has not been submitted to or in
 
 For an upgrade involving a changed module layout, remove the previous integration directory before copying the replacement. Do not remove Home Assistant `.storage` files. The development-only 0.9.3 cutover requires the explicitly approved manual reset of EHM Timeline, Journal and Monitoring, with the old active Ledger ignored, as described in the [Developer Guide](docs/DEVELOPER_GUIDE.md#093--instance-ledger-cutover). Preserve entity history, archived Ledger measurements, HA instance ID and Orphanic Ignore List. This is not a general upgrade procedure.
 
-**0.9.4 through 0.9.4.3 require Journal schema 4 and Ledger schema 2.** No metadata reset is needed when upgrading from valid dev.2–dev.4 metadata. Timeline, Monitoring and Orphanic retain schema 1. Incompatible older metadata blocks setup and exposes a native EHM Reset Repair where a safe reset can be established. Review the exact scope, make an independent database backup, then explicitly confirm backup/reset. The affected metadata is backed up under `/config/ehm_metadata_backups/`; the active instance Ledger only may be removed, never entity history or other Ledgers. The coordinated ownership reset preserves the Orphanic Ignore List. Future schemas, unresolved operations and missing/corrupt ownership evidence require manual recovery. Development acceptance in an isolated environment is still required; no production upgrade is implied.
+**The current build requires Journal schema 4 and Ledger schema 2.** The restored 0.9.4.3 baseline and 0.9.5.5 use the same persistent schemas. No routine metadata reset is expected for a compatible, idle installation; back up history and metadata and resolve any interrupted operations before replacing the integration. Timeline, Monitoring and Orphanic retain schema 1. Incompatible older metadata blocks setup and exposes a native EHM Reset Repair where a safe reset can be established. Review the exact scope, make an independent database backup, then explicitly confirm backup/reset. The affected metadata is backed up under `/config/ehm_metadata_backups/`; the active instance Ledger only may be removed, never entity history or other Ledgers. The coordinated ownership reset preserves the Orphanic Ignore List. Future schemas, unresolved operations and missing/corrupt ownership evidence require manual recovery. Development acceptance in an isolated environment is still required; no production upgrade is implied.
 
 ## Configuration
 
@@ -61,13 +59,14 @@ See the [Developer Guide](docs/DEVELOPER_GUIDE.md) for [diagnostic Actions](docs
 - Test first against a dedicated disposable bucket.
 - Review Entity IDs, counts, units and time ranges in Repairs before confirming an operation.
 
-Merge eligibility includes a unit check (unitless current entities are exempt). Delete and archive require confirmation. Migration verifies record counts, not full data equality. Validation does not guarantee database-operation safety. See [TESTS.md](TESTS.md) for verified behavior, known failures and outstanding runtime checks.
+Merge is disabled in this build. Delete and archive require confirmation. Migration verifies record counts, not full data equality. Validation does not guarantee database-operation safety. See [TESTS.md](TESTS.md) for verified behavior, known failures and outstanding runtime checks.
 
 ## Project documentation
 
 - [Developer Guide](docs/DEVELOPER_GUIDE.md) — source structure, architecture, Migrator, Orphanic, backend and planned design.
 - [ROADMAP.md](ROADMAP.md) — planned milestones.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development and validation.
+- [AGENTS.md](AGENTS.md) — AI development entry point.
 - [CHANGELOG.md](CHANGELOG.md) — version history.
 - [TESTS.md](TESTS.md) — test register.
 - [Development checkpoints](docs/checkpoints/) — historical handovers.

@@ -1,9 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-11 (0.9.5.5 independent ownership diagnostic verification)  
+**Last updated:** 2026-12-11 (0.9.5.6 baseline restoration)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.5` (independent ownership diagnostic verification; CI and runtime acceptance pending)
-**Previous analysis build:** `0.9.5` (CI PASS; selected real-instance analysis response observed; broader runtime acceptance pending)
+**Feature-branch candidate:** `0.9.5.6` (restored 0.9.4.3 baseline; CI and installed acceptance pending)
+**Previous experimental analysis build:** `0.9.5.5` (CI PASS; two installed aggregate verification probes PASS; monolithic OA implementation discontinued)
 **Previous candidate:** `0.9.4.3` (CI PASS; live HA E2E 14/14 PASS; scope and limitations below)  
 **Previous diagnostic runtime baseline:** `0.9.4.1` (CI, runtime upgrade and 23/23 diagnostic Action passed)    
 **Previous candidate:** `0.9.4-dev.4` (selected runtime regressions passed; limitations below)  
@@ -637,3 +637,12 @@ ST-033 follow-up (2026-12-11): exact-source CI #173 passed all three jobs ([run]
 ### 0.9.5.5 — Independent ownership diagnostic verification
 
 ST-034: **NOT TESTED at source commit.** Compare an independent full-alias count before and after OA against the sum of returned field counts. Test equal counts, empty history, undercount, overcount, database growth/shrinkage and read failure. Verify full alias counts in disposable InfluxDB against raw fixture records including multiple fields/units, exact boundary timestamps, unrelated aliases and zero-record aliases. Preserve existing OA timing/read counters separately from the two diagnostic count reads. Repeat installed read-only Action for Counter and long-lived sensor; require stable equal totals for PASS. Count agreement is not proof of correct ownership or identical point content. No automatic OA integration or metadata changes.
+
+
+ST-034 follow-up (2026-12-11): exact-source CI [#174](https://github.com/Combinatix/entity-history-migrator/actions/runs/48674500576) at commit `2b7bda0` completed all three jobs successfully. Installed read-only diagnostics on a repeated-Rename Counter and long-lived temperature sensor both returned PASS with stable full-alias field counts (420 and 492,350 respectively), zero differences, 19/27 segments, 84/98,470 measurements, 65/72 OA logical reads and 0.471446/3.366713 s elapsed. Counter's 12 effective Ledger counts matched actual queried counts. See [architecture checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.5_ownership_architecture_2026-12-11.md) for the complete sanitized observations and limitations. These results validate aggregate counts in those observations, not the automatic decision/write paths or ownership correctness. The monolithic OA approach is discontinued; evidence is retained, not relabeled as failed tests.
+
+### 0.9.5.6 — Baseline restoration and stabilization
+
+ST-035: **NOT TESTED at source commit.** Restore the exact installed 0.9.4.3 source and active regression scripts (runtime commit `24324dcd4bfe83cfa6e8b5eb05d92a1359cde679`, identical integration/test files at documentation commit `012da18a8a96f474a17f131d4c2d53bf736f35c5`) except the integration version. Verify exact Git blob identity for all other integration files, scripts and workflow. Compare required schema constants; verify no storage-format change and no new ownership behavior. Retain the existing lock probe, 14 E2E scenarios, static/native/disposable-bucket CI and exact package validation. No monolithic OA Action or dependent tests in active source; reference their historical implementation and results in ST-029–034. No new OA design, conflict policy or timestamp fix in this build.
+
+Installed acceptance: after independent backup, confirm idle/no interrupted jobs; replace integration files and reload/restart as appropriate. Confirm setup, correct version, Ledger verification, existing metadata and Ignore List retained. Run the existing `run_test` lock probe, `run_e2e` migration_rename smoke, then `run_e2e` all with explicit test-write authorization only in the approved test environment. Require 14/14 PASS and verified cleanup of generated fixtures; compare with the 0.9.4.3 baseline. Record actual CI, setup and installed results separately. No reset expected for valid compatible stores; stop for unexpected admission/recovery failures. The old 0.9.4.3 conflict and recovery limitations remain; tests do not establish production acceptance.

@@ -51,9 +51,9 @@ def run_tests(component):
     # Exercise the production Ledger audit filtering and write-plan admission
     # without any database or Home Assistant runtime.
     model = runpy.run_path(str(component / "migrator" / "segment_model.py"))
-    scope.update({name: model[name] for name in ("latest_segment_snapshots", "snapshot_from_entry", "segment_record_id", "new_history_segment", "classify_ownership", "_history_timestamp_ns", "_history_timestamp_text")})
+    scope.update({name: model[name] for name in ("latest_segment_snapshots", "snapshot_from_entry", "segment_record_id")})
     execute(component / "migrator" / "ledger.py", lambda n:
-            isinstance(n, ast.FunctionDef) and n.name in {"latest_segment_states", "alias_segment_history", "physical_segment_states", "assert_exclusive_scope"})
+            isinstance(n, ast.FunctionDef) and n.name in {"latest_segment_states", "physical_segment_states", "physical_ledger_scopes"})
     execute(component / "worker.py", lambda n:
             isinstance(n, ast.ClassDef) and n.name == "WriteVerificationError"
             or isinstance(n, ast.AsyncFunctionDef) and n.name == "_async_build_write_plan")
@@ -228,16 +228,6 @@ def run_tests(component):
                 "segment_id": str(uuid4()), "segment_revision": 1, "target_segment_id": None}
         build = scope["_async_build_write_plan"]
         assert await build(None, None, {"analysis_windows": [plan]}, "counter.new", [known]) == [plan]
-        equivalent = {**plan, "start": "2026-01-01T01:00:00.000000000Z",
-                      "stop": "2026-01-01T03:00:00+01:00"}
-        assert await build(None, None, {"analysis_windows": [equivalent]}, "counter.new", [known]) == [equivalent]
-        try:
-            clipped = {**plan, "start": "2026-01-01T01:00:00.000000001Z"}
-            await build(None, None, {"analysis_windows": [clipped]}, "counter.new", [known])
-        except scope["WriteVerificationError"]:
-            pass
-        else:
-            raise AssertionError("A one-nanosecond changed approval was accepted")
         try:
             await build(None, None, {"analysis_windows": [plan]}, "counter.new", [])
         except scope["WriteVerificationError"]:
@@ -279,17 +269,14 @@ def run_tests(component):
             list_ledger_entries_by_segment=lambda sid: histories[sid],
             list_ledger_entries_by_segments=lambda ids: [row for sid in ids for row in histories[sid]],
         )
-        lookup = scope["physical_segment_states"]
-        found = lookup(backend, alias)
-        assert {item["registry_entry_id"] for item in found} == {"a", "b"}
-        assert all(item["record_count"] is None and item["classification"] is None for item in found)
-        scope["assert_exclusive_scope"](backend, alias, t0, t1, {a["segment_id"]})
+        lookup = scope["physical_ledger_scopes"]
+        found = lookup(backend, alias, "a")
+        assert [(item["classification"], item["owner_registry_entry_id"]) for item in found] == [
+            ("known", "a"), ("foreign", "b")]
+        assert all(item["record_count"] is None for item in found)
         histories[b["segment_id"]] = [evidence("b", t0, t2, alias, t2, b["segment_id"])]
-        try:
-            scope["assert_exclusive_scope"](backend, alias, t0, t1, {a["segment_id"]})
-        except ValueError as err:
-            assert "protected Ledger segment" in str(err)
-        else:
-            raise AssertionError("Overlapping protected Ledger segment accepted")
+        found = lookup(backend, alias, "a")
+        assert all(item["classification"] == "unknown" and item["owner_registry_entry_id"] is None
+                   for item in found)
 
     asyncio.run(run())

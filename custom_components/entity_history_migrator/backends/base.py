@@ -8,10 +8,7 @@ from typing import TypedDict
 
 
 class LedgerEntry(TypedDict):
-    """Unchanged serialized Ledger row (segment or independent operation marker).
-
-    Domain logic decodes segment rows into the shared HistorySegment model.
-    """
+    """One append-only metadata record stored beside history data."""
 
     record_id: str
     registry_entry_id: str
@@ -99,10 +96,6 @@ class HistoryBackend(ABC):
         )
         return records
 
-    def count_all_records(self, entity_id: str) -> int:
-        """Count all physical field records independently of ownership or time bounds."""
-        raise NotImplementedError("Backend cannot count complete physical history")
-
     @abstractmethod
     def count_measurements(
         self,
@@ -138,10 +131,6 @@ class HistoryBackend(ABC):
         Returned values are ISO-8601 UTC strings, or ``None`` when no history
         exists.
         """
-
-    def history_time_bounds_exact(self, entity_id: str) -> tuple[str | None, str | None]:
-        """Return full physical first/last timestamps without precision loss."""
-        raise NotImplementedError("Backend cannot query exact history bounds")
 
     @abstractmethod
     def copy_records(

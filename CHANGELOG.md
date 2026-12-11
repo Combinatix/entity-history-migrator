@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.6 — 2026-12-11 — Baseline restoration and stabilization
+
+- Owner-approved restoration of the complete integration source and active regression scripts from the runtime-tested 0.9.4.3 baseline (commit `24324dc`; documentation-only descendant `012da18`), except the new version constants. Preserve the existing Git branch and historical commits. The exploratory 0.9.5–0.9.5.5 monolithic OA approach is discontinued as the active implementation; no replacement OA or new decision policy is introduced.
+- Retain the unchanged GitHub Actions workflow, administrator `run_test` lock probe and all fourteen `run_e2e` scenarios. OA-specific Action, shared-model experiments, exact-time and registration changes and dependent OA tests are removed from the active baseline; their source, tests and independent aggregate verification remain available in Git history for future design. This intentionally restores the original 0.9.4.3 timestamp comparison behavior; later nanosecond fixes are candidates for separate review.
+- Preserve all serialized schemas (Ledger 2, Journal 4, Timeline/Monitoring/Orphanic 1), identifiers and existing behavior of the restored baseline. No reset, automatic ownership transfer, Merge activation, new physical writes or release is authorized by this source build.
+- Consolidate living documentation, link the architecture checkpoint and retain historical records. New OA design starts with caller requirements and responsibility boundaries before implementation. CI and installed baseline acceptance are recorded separately in TESTS.
+
 ## 0.9.5.5 — 2026-12-11 — Independent ownership diagnostic verification
 
 - Add two independent full-history field counts for the requested physical alias, before and after the read-only analyze_ownership Action. Use the same backend-supported full timestamp range but no OA segment bounds, Timeline or Ledger filtering. Compare the sum of OA record counts with the final database count and return verification totals, signed difference (OA minus database), status and passed.

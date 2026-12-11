@@ -81,21 +81,3 @@ run_e2e:
       required: true
       selector:
         boolean:
-
-analyze_ownership:
-  name: Analyze history ownership
-  description: Inspect all physical history under one Entity ID without changing history or ownership.
-  fields:
-    entity_id:
-      name: Physical Entity ID
-      description: Exact Entity ID stored in the database, including an old or orphaned alias.
-      required: true
-      example: sensor.temperature
-      selector:
-        text:
-    registry_entry_id:
-      name: Reference Registry Entry ID
-      description: Stable identity relative to which ownership is evaluated. Defaults to the current registered entity at the given alias.
-      required: false
-      selector:
-        text:
