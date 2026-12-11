@@ -48,6 +48,16 @@ Working branch for 0.9.x: `feature/ownership-0.9.0` (branched from the 0.8.23 do
 
 Prefer simple, readable and maintainable solutions for normal Home Assistant use. Entity IDs should be changed for a good reason, not routinely for its own sake; keeping EHM running minimizes unobserved changes. Do not invent elaborate machinery solely for hypothetical combinations of lifecycle events. Document accepted limitations instead, while retaining explicit approval, exact operation scope, ownership checks and data safety. Reuse existing mechanisms before introducing new persistent stores, abstractions or parallel processing paths.
 
+### Before adding a new function
+
+1. Search the existing codebase for functions that already solve the same or a similar problem. Inspect their implementation, callers and tests.
+2. Prefer reusing an existing function over creating a duplicate implementation.
+3. If an existing function is close but insufficient, evaluate whether to extend it, wrap it or keep the responsibilities separate. Preserve existing behavior and respect the approved change scope.
+4. If no suitable function exists, determine its responsibility, owning module and interface according to the agreed architecture and responsibility boundaries before writing code.
+5. Only then implement the function and its appropriate regression tests, subject to the existing owner-approval requirements.
+
+Do not introduce a parallel algorithm or duplicate business logic merely to simplify a new caller.
+
 ### CI versus installed diagnostics
 
 Owner-approved 2026-12-10. Put algorithm, model, state-machine, synthetic concurrency, simulated failure and disposable-backend regression tests under scripts/ and run them in CI. Do not ship isolated test fixtures as part of the installed integration. Retain administrator diagnostic Actions only where they exercise installation-specific state or resources (such as the actual shared history lock); prefer read-only checks and keep any deliberate contention bounded and explicitly invoked. A CI reproduction of a live probe is still required where practical; do not duplicate the test implementation. Never use live production data for destructive diagnostics. Record CI and real-installation results separately. New runtime probes require explicit scope approval.
