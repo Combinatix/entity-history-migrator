@@ -1,6 +1,6 @@
 # Entity History Migrator
 
-A custom integration for [Home Assistant](https://www.home-assistant.io/) that tracks entity lifecycle changes and helps reconcile historical data stored in InfluxDB.
+A Home Assistant integration that migrates InfluxDB history when an Entity ID changes.
 
 **Current source version: 0.7.13**  
 **Status:** Active development. See [`TESTS.md`](TESTS.md) for the distinction between verified runtime behavior, static checks, and pending tests.
