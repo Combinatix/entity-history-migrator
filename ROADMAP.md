@@ -9,7 +9,7 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | Baseline accepted; end-to-end safety tests pending |
-| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.5.6 verified development baseline; 0.9.5.8 CI and live E2E passed; 0.9.5.9 component interface refactoring awaiting validation; new OA design pending |
+| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.5.6 verified development baseline; 0.9.5.8 CI and live E2E 14/14 passed; 0.9.5.9 CI and five selected installed E2E scenarios passed; remaining acceptance and new OA design pending |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -79,7 +79,13 @@ CI and installed setup, lock probe and all fourteen live E2E scenarios passed on
 
 ### 0.9.5.9 — Component interface refactoring
 
-Owner-approved service build: remove redundant TimelineError, separate Manager/Worker engine loggers and introduce shared RepairDecision and WorkerInstruction enums with context-specific validation. Preserve the existing stored Journal string values and schema, state machine, operation identity, write plans, Ledger, locks and migration/recovery rules. See the [Developer Guide](docs/DEVELOPER_GUIDE.md#migrator-manager-and-worker) and ST-038 in TESTS. CI and installed acceptance pending. JournalStatus conversion is explicitly out of scope. E2E frontend timeout resolution and new OA remain separate. No reset for valid current-format metadata.
+Owner-approved service build: remove redundant TimelineError, separate Manager/Worker engine loggers and introduce shared RepairDecision and WorkerInstruction enums with context-specific validation. Preserve the existing stored Journal string values and schema, state machine, operation identity, write plans, Ledger, locks and migration/recovery rules. See the [Developer Guide](docs/DEVELOPER_GUIDE.md#migrator-manager-and-worker) and ST-038 in TESTS. Exact-source CI/package, installed setup/reload, lock probe and five selected E2E scenarios passed (ST-038). Full installed suite, conflict Repairs and controlled interruption/restart remain open for this candidate. JournalStatus conversion is explicitly out of scope. E2E frontend timeout resolution and new OA remain separate. No reset for valid current-format metadata.
+
+### E2E diagnostic usability (agreed direction; version and implementation not yet approved)
+
+Group related existing scenarios into selectable suites: `migrator.rename` (normal, repeated, back and rapid), `migrator.delete` (Delete and Keep), `migrator.restore` (Restore and Restore/Rename), `orphanic.scan` (Scan and Invalidation), `orphanic.ignore` (Ignore/Unignore), `orphanic.clear` (Clear and Clear Selected), `orphanic.restore`, plus `all`. These are provisional names for seven selectable groups, not deletion of existing coverage. Orphanic rename/deletion groups may be added when those capabilities exist; actual Orphanic deletion is not implemented. Reuse fixtures within a group only where independent assertions, cleanup and failure isolation remain sound; retain per-scenario verdicts. Do not trade safety for speed.
+
+Remove frontend response timeout dependency: design a tracked HA background diagnostic task, immediate run ID/RUNNING acknowledgment, progress and last result reporting, serialized admission, unload/cancellation handling and safe fixture retention on failure. Exact Action/result interface, sensor or alternative reporting, persistence, lifecycle and test scope require separate approval. No new build, test execution or new persistent store is authorized by this plan.
 
 ### Next ownership design (version not yet approved)
 
@@ -118,8 +124,9 @@ Separate module and HA device to detect broken Entity ID references after lifecy
 
 ## Related documents
 
+- [Current development checkpoint — 0.9.5.9](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.9_2026-12-14.md) — source audit, verified CI and installed evidence, limitations and next steps.
 - [Developer Guide](docs/DEVELOPER_GUIDE.md)
-- [Current handover — ownership architecture review](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.5_ownership_architecture_2026-12-11.md) — reasons for the abandoned implementation, verified 0.9.5.5 evidence and design questions; the 0.9.5.6 restoration above supersedes its previously open baseline decision.
+- [Historical handover — ownership architecture review](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.5_ownership_architecture_2026-12-11.md) — reasons for the abandoned implementation, verified 0.9.5.5 evidence and design questions; the 0.9.5.6 restoration above supersedes its previously open baseline decision.
 - [0.9.3 handover checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.3_handover_2026-12-06.md) — historical handover and preparation for 0.9.4.
 - [0.8.23 handover checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.8.23_handover_2026-12-04.md) — historical synchronization baseline.
 - [0.8.22 cleanup checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_end_of_v0.8.x_2026-12-04.md) — historical pre-timing candidate.

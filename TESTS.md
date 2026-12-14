@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-14 (0.9.5.9 component interface refactoring)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.9` (component interface refactoring; exact-source CI and installed acceptance pending)
+**Feature-branch candidate:** `0.9.5.9` (exact-source CI PASS; installed setup/reload, lock probe and five selected E2E scenarios PASS; remaining acceptance checks open)
 **Previous candidate:** `0.9.5.8` (exact-source CI PASS, installed setup/lock probe PASS, live E2E 14/14 PASS; controlled interruption/restart pending)
 **Previous candidate:** `0.9.5.7` (single manifest version source; installed acceptance not recorded)
 **Previous verified development baseline:** `0.9.5.6` (exact-source CI PASS, installed lock probe PASS and live E2E 14/14 PASS)
@@ -695,3 +695,21 @@ ST-037 — **CI PASS and installed evidence (2026-12-14):** exact source `deef7e
 ### 0.9.5.9 — Component interface refactoring
 
 ST-038: **PENDING at source commit.** Retain all existing isolated, native HA and disposable InfluxDB regression scenarios. Extend tests for enum string serialization and original-format Journal reload, invalid/unsupported Repair decisions, mismatched and unsupported Worker instructions without execution, unchanged migration claims and recovery for all active legacy operation values, disabled Merge, explicit Keep/Delete dispatch, shared ownership exception on invalid and deleted lifecycle, and distinct engine logger names with unchanged TraceLog. Preserve the existing Journal status constants, metadata schemas, operation IDs, approved plans and locks. Invalid persisted deletion decisions block Journal load without reset; invalid interrupted migration instructions retain the existing failed recovery outcome. Exact-source CI/package and installed evidence must be recorded separately. Installed acceptance: upgrade without reset; startup, lock probe, selected native Repair and E2E scenarios on an independently backed-up disposable environment. Controlled interruption/restart still requires separate owner-approved isolated testing. No new ownership workflow, logger-level setting or diagnostic Action.
+
+ST-038 — **CI PASS and installed evidence (2026-12-14 UTC).**
+
+Exact validated source: `8cbd8869214690e2856e0902621741c8a551a04f`, [Validate #183](https://github.com/Combinatix/entity-history-migrator/actions/runs/49407371915). All three jobs completed successfully. Static validation compiled 33 Python files and passed isolated restoration, synchronization, segment/approval/recovery and Timeline tests. Native HA regression explicitly passed the shared decision/instruction, serialized compatibility, fail-closed execution and ownership exception tests, as well as dispatch, cancellation, logger identity and disabled Merge checks. Intentional synthetic exceptions in the native test log are expected negative-path evidence, not CI failures. Disposable InfluxDB 2.7 passed exact COPY/idempotent retry (20 field records), bounded DELETE/unrelated fixture preservation, Ledger persistence and reset safety. Packaging checked out the exact validated source; [artifact 0.9.5.9](https://github.com/Combinatix/entity-history-migrator/actions/runs/49407371915/artifacts/16817076051), artifact SHA-256 `6719786795a257e08cd0398053250694b5e9c6ba627412ff62aacfbf6b0f81c4`. Non-blocking packaging warning: upload-artifact@v4 uses the deprecated Node.js 20 target and ran on Node.js 24.
+
+Owner-provided installed results (not independent access to the installed HA or database):
+
+| Check | Result | Evidence |
+|---|---|---|
+| Setup/reload and existing metadata | PASS | 0.9.5.9 unload, clean monitoring stop, Worker stop, Ledger verified, monitoring start, Worker start, setup done in 0.981 s |
+| Live lock contention | PASS | 2/2 tasks; peak active 1; second wait 10.002 s; total Action 10.004 s |
+| migration_rename | PASS | 15.612 s; cleanup verified |
+| migration_delete | PASS | 7.377 s; cleanup verified |
+| migration_keep | PASS | 17.806 s; cleanup verified |
+| migration_restore | PASS | 13.758 s; cleanup verified |
+| migration_restore_rename | PASS | 21.712 s; cleanup verified |
+
+Five selected E2E scenarios passed; do not describe them as a new full 14/14 run. The nine other scenarios (three rename variants and six Orphanic cases) retain earlier 0.9.5.8 runtime evidence only. E2E uses the normal durable approval API, not native conflict Repair dialog confirmation. Actual Delete/Archive/Ignore conflict Repairs, native deletion Repair confirmation, installed controlled interruption/restart and independent pre/post comparison of unrelated production data remain unverified for this build. The owner did not provide independent backup/bucket-isolation confirmation for these results. No destructive test, reset, release or source change is authorized by this evidence. See [checkpoint](./docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.9_2026-12-14.md) for audit and next steps.
