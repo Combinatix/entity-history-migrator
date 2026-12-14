@@ -7,6 +7,7 @@ No HA instance, database connection, or history writes are required.
 from __future__ import annotations
 
 import asyncio
+import json
 from importlib import import_module
 from pathlib import Path
 import sys
@@ -233,11 +234,13 @@ async def test_diagnostics_service():
                AwesomeVersionStrategy.PEP440]
     parsed = [AwesomeVersion(v, ensure_strategy=allowed) for v in versions]
     assert all(a < b for a, b in zip(parsed, parsed[1:]))
+    manifest = json.loads(Path(const.__file__).with_name("manifest.json").read_text(encoding="utf-8"))
+    assert const.VERSION == manifest["version"], "Runtime VERSION must match manifest"
     AwesomeVersion(const.VERSION, ensure_strategy=allowed)
     services = yaml.safe_load((ROOT / "custom_components/entity_history_migrator/services.yaml").read_text())
     options = services["run_test"]["fields"]["test"]["selector"]["select"]["options"]
     assert [option["value"] for option in options] == ["all", *diagnostic.TEST_NAMES]
-    print("PASS  Native version ordering and diagnostic Action selector parity")
+    print("PASS  Native manifest-derived version, version ordering and diagnostic Action selector parity")
 
     schema = diagnostic.RUN_TEST_SCHEMA
     assert schema({"test": "lock_contention"}) == {

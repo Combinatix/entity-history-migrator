@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.5.6 (restored 0.9.4.3 baseline, not released)  
+**Current source:** 0.9.5.7 (single integration version source, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-14
 
@@ -9,7 +9,7 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | Baseline accepted; end-to-end safety tests pending |
-| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.5.6 restored baseline verified: CI, live lock probe and 14/14 E2E PASS; new OA design pending |
+| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.5.6 verified development baseline; 0.9.5.7 version-source cleanup awaiting acceptance; new OA design pending |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -66,6 +66,10 @@ The monolithic full-history OA was implemented and independently count-verified 
 ### 0.9.5.6 — Baseline restoration and stabilization
 
 Owner-approved return to the tested 0.9.4.3 integration and active regression code without rewriting Git history. Retain all original live diagnostic Actions and the unchanged GitHub Actions workflow. Remove the exploratory OA from the active implementation. No new ownership logic, schema changes or Merge activation. Verified on 2026-12-11: exact-source CI, installed lock probe and all fourteen live E2E scenarios passed; see ST-035 in TESTS for evidence, accepted frontend limitation and untested cases. Accepted as the development starting point, not a release.
+
+### 0.9.5.7 — Single integration version source
+
+Owner-approved service build: derive runtime version from manifest, update validation and establish the Build Checklist. No ownership or migration changes. CI and installed acceptance: ST-036 in TESTS.
 
 ### Next ownership design (version not yet approved)
 

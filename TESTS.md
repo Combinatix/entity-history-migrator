@@ -1,8 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-14 (0.9.5.6 verified baseline and accepted diagnostic UI limitation)  
+**Last updated:** 2026-12-14 (0.9.5.7 single integration version source)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.6` (restored 0.9.4.3 baseline; exact-source CI PASS, installed lock probe PASS and live E2E 14/14 PASS; accepted as development baseline only)
+**Feature-branch candidate:** `0.9.5.7` (single manifest version source; exact-source CI and installed acceptance pending)
+**Previous verified development baseline:** `0.9.5.6` (exact-source CI PASS, installed lock probe PASS and live E2E 14/14 PASS)
 **Previous experimental analysis build:** `0.9.5.5` (CI PASS; two installed aggregate verification probes PASS; monolithic OA implementation discontinued)
 **Previous candidate:** `0.9.4.3` (CI PASS; live HA E2E 14/14 PASS; scope and limitations below)  
 **Previous diagnostic runtime baseline:** `0.9.4.1` (CI, runtime upgrade and 23/23 diagnostic Action passed)    
@@ -677,3 +678,8 @@ ST-035 follow-up — observed 2026-12-11; documented 2026-12-14:
 | `orphanic_invalidation` | PASS | 56.816 |
 
 The full suite includes the rename smoke scenario; a separate standalone smoke invocation, independent backup confirmation, and a complete before/after comparison of retained production metadata and Ignore List were not separately evidenced in this report. Native Repair UI confirmation, tracked foreign conflict resolution, actual Orphanic deletion, cross-generation/bucket identity mismatch, and full interrupted-write/crash recovery remain outside these acceptance results. The owner accepted 0.9.5.6 as the starting point for the new OA design. No release, reset or new build is implied. Private raw logs and fixture identities are not committed.
+
+
+### 0.9.5.7 — Single integration version source
+
+ST-036: **NOT TESTED at source commit.** Static validation executes the production `const.py` with its HA Platform dependency stubbed and requires VERSION to equal the repository manifest. It also executes an unchanged copy against two different temporary manifests and requires both values to follow the changed manifest. Native HA compatibility imports the real module, verifies equality with its neighboring manifest and retains native four-component version ordering and diagnostic Action selector tests. Run existing CI regressions and package the exact validated source; the workflow and all existing E2E scenarios are unchanged. No schema or history-write change. Installed acceptance: confirm HA displays 0.9.5.7, TraceLog SETUP DONE reports the same version, and a diagnostic export reports 0.9.5.7. Reuse the existing read-only lock probe if desired. Do not claim a new installed E2E pass from the earlier 0.9.5.6 evidence. No automatic reset or new live write test is required by this change.

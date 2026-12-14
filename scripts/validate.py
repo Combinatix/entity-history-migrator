@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 import json
-import re
+import runpy
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import ModuleType, SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components" / "entity_history_migrator"
@@ -68,10 +71,31 @@ def main() -> int:
     )
 
     version = manifest.get("version")
-    const_text = (COMPONENT / "const.py").read_text(encoding="utf-8")
-    match = re.search(r"^VERSION\s*=\s*['\"]([^'\"]+)['\"]", const_text, re.MULTILINE)
-    check(match is not None, "const.py declares VERSION")
-    check(match.group(1) == version, "manifest.json and const.py versions match")
+    check(isinstance(version, str) and bool(version), "manifest declares a nonempty version")
+    const_path = COMPONENT / "const.py"
+    const_text = const_path.read_text(encoding="utf-8")
+
+    # Execute the actual constants module with only its HA dependency stubbed.
+    ha_stub = ModuleType("homeassistant")
+    ha_const_stub = ModuleType("homeassistant.const")
+    ha_const_stub.Platform = SimpleNamespace(SENSOR="sensor", BUTTON="button",
+                                            BINARY_SENSOR="binary_sensor")
+    ha_stub.const = ha_const_stub
+    with patch.dict(sys.modules, {"homeassistant": ha_stub, "homeassistant.const": ha_const_stub}):
+        check(runpy.run_path(str(const_path))["VERSION"] == version,
+              "Runtime VERSION is read from the repository manifest")
+        with TemporaryDirectory() as directory:
+            isolated = Path(directory)
+            isolated_const = isolated / "const.py"
+            isolated_const.write_text(const_text, encoding="utf-8")
+            isolated_manifest = isolated / "manifest.json"
+            # Vary only the manifest; both imports must reflect its actual value.
+            for test_version in ("91.2.3.4", "91.2.3.5"):
+                isolated_manifest.write_text(
+                    json.dumps({**manifest, "version": test_version}), encoding="utf-8"
+                )
+                check(runpy.run_path(str(isolated_const))["VERSION"] == test_version,
+                      f"Unchanged constants module reads replacement manifest version {test_version}")
 
     repairs_text = (COMPONENT / "migrator" / "repairs.py").read_text(encoding="utf-8")
     helpers_text = (COMPONENT / "helpers.py").read_text(encoding="utf-8")
@@ -325,8 +349,6 @@ def main() -> int:
     ):
         check(strings["issues"][key]["fix_flow"]["step"]["init"]["title"] == title,
               f"Consistent Repair dialog title: {key}")
-
-    import runpy
 
     navigation_tests = runpy.run_path(str(ROOT / "scripts" / "test_entity_navigation.py"))
     navigation_tests["run_tests"](COMPONENT)

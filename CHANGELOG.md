@@ -2,6 +2,12 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.7 — 2026-12-14 — Single integration version source
+
+- Use `manifest.json` as the sole manually maintained integration version. `const.VERSION` reads the neighboring manifest at import, preserving existing consumers in TraceLog and diagnostics; packaging already uses the manifest. No fallback or second version literal.
+- Replace the static duplicate-version comparison with execution of the actual constants module against the repository manifest and two changed temporary manifests. Extend the existing native HA compatibility check to compare the imported version with the manifest and retain the version ordering checks.
+- Add the Build Checklist to CONTRIBUTING and update living documentation. No migration, ownership, schema, diagnostics Action or workflow changes; no reset required for compatible metadata.
+
 ## 0.9.5.6 — 2026-12-11 — Baseline restoration and stabilization
 
 - Owner-approved restoration of the complete integration source and active regression scripts from the runtime-tested 0.9.4.3 baseline (commit `24324dc`; documentation-only descendant `012da18`), except the new version constants. Preserve the existing Git branch and historical commits. The exploratory 0.9.5–0.9.5.5 monolithic OA approach is discontinued as the active implementation; no replacement OA or new decision policy is introduced.

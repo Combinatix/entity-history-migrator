@@ -1,12 +1,12 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.5.6 · **Updated:** 2026-12-14
+**Source candidate:** 0.9.5.7 · **Updated:** 2026-12-14
 
 Technical reference for the current source, architectural constraints and planned design. [ROADMAP](../ROADMAP.md) owns milestone status; [TESTS](../TESTS.md) owns evidence; [CONTRIBUTING](../CONTRIBUTING.md) owns development policy. The three parts below distinguish implemented behavior, architectural rules and planned or open work.
 
 ## Current Architecture
 
-This part describes the implemented 0.9.5.6 source. Design constraints and future behavior are documented separately below.
+This part describes the implemented 0.9.5.7 source. Design constraints and future behavior are documented separately below.
 
 ### Architecture
 
@@ -96,7 +96,7 @@ Setup and unload are handled in `__init__.py`; see [TraceLog](#tracelog) for cal
 #### Configuration and HA platforms
 
 - `config_flow.py`: single-instance setup, linked InfluxDB v2 entry, settings and Orphanic Ignore List navigation.
-- `const.py`, `manifest.json`: version, constants, storage identifiers and dependency declaration.
+- `manifest.json`: authoritative integration version and dependency declaration; `const.py`: runtime constants and storage identifiers. `VERSION` is derived from the neighboring manifest once when the module is imported. TraceLog and diagnostics reuse it; packaging reads the manifest. Schema versions remain independent.
 - `sensor.py`, `button.py`, `binary_sensor.py`: diagnostic entities for Migrator and Orphanic, including Scan, Clear Scan and Blocked by Migrator.
 - `repairs.py`: HA Repairs entry point dispatches to Migrator conflict/deletion flows or Orphanic.
 - `strings.json`, `translations/en.json`: English UI text. See [CONTRIBUTING](../CONTRIBUTING.md#7-repairs-text-and-translations) for translation rules.
@@ -484,7 +484,7 @@ Agreed with the owner on 2026-12-08; planned, not implemented. These rules super
 
 #### Ownership analysis design — open
 
-The next design starts from actual consumers and required answers, using the existing Ledger, Timeline, Monitoring and backend evidence readers. The owner favors a coherent collection of read-only functions with a single shared interpretation of ownership rather than a universal full-history computation. Separate ownership evidence from physical observation where useful. Exact function contracts, common result shape, range semantics, physical aggregation and caller integration require review and approval. Do not introduce another parallel algorithm; follow [CONTRIBUTING](../CONTRIBUTING.md#before-adding-a-new-function). Retain independent aggregate verification as a regression requirement if a complete physical-history diagnostic is introduced, not as a substitute for ownership/content/recovery checks. See the [architecture checkpoint](../docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.5_ownership_architecture_2026-12-11.md) for observations and rationale. No replacement OA is included in 0.9.5.6.
+The next design starts from actual consumers and required answers, using the existing Ledger, Timeline, Monitoring and backend evidence readers. The owner favors a coherent collection of read-only functions with a single shared interpretation of ownership rather than a universal full-history computation. Separate ownership evidence from physical observation where useful. Exact function contracts, common result shape, range semantics, physical aggregation and caller integration require review and approval. Do not introduce another parallel algorithm; follow [CONTRIBUTING](../CONTRIBUTING.md#before-adding-a-new-function). Retain independent aggregate verification as a regression requirement if a complete physical-history diagnostic is introduced, not as a substitute for ownership/content/recovery checks. See the [architecture checkpoint](../docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.5_ownership_architecture_2026-12-11.md) for observations and rationale. No replacement OA is included in the current baseline.
 
 #### Lifecycle admission and issue priority
 

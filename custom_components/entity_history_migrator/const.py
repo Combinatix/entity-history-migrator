@@ -1,9 +1,12 @@
 """Constants for Entity History Migrator."""
 
+import json
+from pathlib import Path
+
 from homeassistant.const import Platform
 
 DOMAIN = "entity_history_migrator"
-VERSION = "0.9.5.6"
+VERSION = json.loads(Path(__file__).with_name("manifest.json").read_text(encoding="utf-8"))["version"]
 
 PLATFORMS = [Platform.SENSOR, Platform.BUTTON, Platform.BINARY_SENSOR]
 

@@ -40,7 +40,7 @@ Working branch for 0.9.x: `feature/ownership-0.9.0` (branched from the 0.8.23 do
 ## 3. Change approval and development workflow
 
 - No source build, code commit, push, merge, tag or release without explicit owner approval. Approval of a proposal, issue, roadmap or checkpoint is not implementation approval. A request to save documentation authorizes only the described documentation changes and their commit on the working branch.
-- Before a build, confirm version and scope, inspect HEAD and relevant code, and identify affected data formats and regression tests.
+- Follow the [Build Checklist](#build-checklist) for each approved source build.
 - Work on the agreed branch. Verify HEAD before updating a ref; never force-push or overwrite concurrent work.
 - Keep commits focused and descriptive. Separate migration-engine and Repairs wording changes where possible; avoid unrelated functional changes or refactoring outside approved scope.
 - Verify committed content, changed files, HEAD and CI. Report version, commit, evidence, untested scenarios and blockers. A commit is not a release.
@@ -91,15 +91,32 @@ Use `MAJOR.MINOR.PATCH[.BUILD]` (owner-approved 2026-12-09). The first three num
 - Retain historical -dev versions and their evidence unchanged. A genuine pre-release suffix may still be used for a candidate that must sort before its intended final functional version; do not use -dev as a substitute for post-milestone service builds.
 - The owner approves the exact next version and build scope. A version number alone does not establish stability, runtime acceptance or permission to release. Integration versions remain independent of metadata schema versions.
 
-Compatibility review (2026-12-09): Home Assistant 2026.11.0 pins AwesomeVersion 25.8.0. Its [loader](https://github.com/home-assistant/core/blob/2026.11.0/homeassistant/loader.py) admits SimpleVer and PEP440 in addition to SemVer; [AwesomeVersion's pinned regex](https://github.com/ludeeus/awesomeversion/blob/25.8.0/awesomeversion/utils/regex.py) accepts four numeric components and its [comparison tests](https://github.com/ludeeus/awesomeversion/blob/25.8.0/tests/test_compare.py) explicitly include 1.2.3.4 versus 1.2.3. The [HACS comparison utility](https://github.com/hacs/integration/blob/main/custom_components/hacs/utils/version.py) also uses AwesomeVersion. The EHM static validator compares the complete version strings, and packaging uses the complete manifest version in the ZIP and artifact names. No implementation change is necessary for four-component version strings. Native version ordering and the live 0.9.4.1 installation subsequently passed (see TESTS); HACS publication remains untested. The numbering scheme is not strict SemVer.
+Compatibility review (2026-12-09): Home Assistant 2026.11.0 pins AwesomeVersion 25.8.0. Its [loader](https://github.com/home-assistant/core/blob/2026.11.0/homeassistant/loader.py) admits SimpleVer and PEP440 in addition to SemVer; [AwesomeVersion's pinned regex](https://github.com/ludeeus/awesomeversion/blob/25.8.0/awesomeversion/utils/regex.py) accepts four numeric components and its [comparison tests](https://github.com/ludeeus/awesomeversion/blob/25.8.0/tests/test_compare.py) explicitly include 1.2.3.4 versus 1.2.3. The [HACS comparison utility](https://github.com/hacs/integration/blob/main/custom_components/hacs/utils/version.py) also uses AwesomeVersion. The EHM static validator verifies that runtime VERSION follows the manifest, and packaging uses the complete manifest version in the ZIP and artifact names. No implementation change is necessary for four-component version strings. Native version ordering and the live 0.9.4.1 installation subsequently passed (see TESTS); HACS publication remains untested. The numbering scheme is not strict SemVer.
 
-For a new integration version, update:
+### Build Checklist
 
-- `custom_components/entity_history_migrator/manifest.json`
-- `custom_components/entity_history_migrator/const.py`
-- CHANGELOG, TESTS, README source version and affected Developer Guide sections.
+The authoritative integration version is `custom_components/entity_history_migrator/manifest.json`. Python's `const.VERSION` is derived from that file when the module is imported; do not introduce a second manually maintained runtime version. Schema versions remain independent.
 
-Distinguish test builds, stable packaged baselines and public releases. Never reuse a version for materially different source. Record the exact source commit and link the ZIP and CI run for an approved build. Documentation-only commits and issue changes do not increment the version or add CHANGELOG build entries.
+#### Before build
+
+- [ ] Verify repository, working branch, HEAD, stable main and current manifest; follow section 2 and obtain explicit owner approval of scope and version.
+- [ ] Review relevant source, existing functions, architecture, open issues, storage compatibility and affected tests. Identify required backups or migration/reset implications before installation; do not perform destructive actions as part of a build.
+
+#### Build
+
+- [ ] Implement only approved changes and appropriate regression tests; preserve existing functionality and data-safety constraints.
+- [ ] Set the approved version in `manifest.json` only. Keep the runtime version derived and the full version in packaging.
+- [ ] Update README with the concise current-version summary, CHANGELOG with a new build entry, TESTS with scenarios and evidence/status, ROADMAP with source version and milestone status, and Developer Guide with the source version and affected architecture/contracts. Review AGENTS only when its entry instructions need a change; update related issues/checkpoints when applicable. Do not copy specifications or rewrite historical evidence.
+- [ ] Check the changed files, documentation links, translation parity, schemas, tests and scope. Run available validation; record unavailable checks rather than claiming success.
+- [ ] Commit on the agreed branch after verifying its HEAD. Never force-push.
+
+#### After build
+
+- [ ] Verify the committed tree, exact source commit, changed files, branch HEAD, manifest and CI results. Confirm the package is from the exact validated source and uses the manifest version.
+- [ ] Record verified CI and installed-test evidence separately in TESTS; mark missing or pending evidence explicitly. Update ROADMAP acceptance status when supported. Documentation-only follow-ups do not increment the version.
+- [ ] Report version, commit, CI/package links, actual test results, untested scenarios, limitations and any installation/reset requirements. No implicit release, merge, tag or destructive installed test.
+
+Distinguish test builds, stable packaged baselines and public releases. Never reuse a version for materially different source. Documentation-only commits and issue changes do not increment the version or add CHANGELOG build entries.
 
 Before public release, verify runtime acceptance, installation/upgrade, limitations, safety, dependencies, packaging and repository state. Main merge, release tag, publication and HACS submission each require explicit approval.
 
