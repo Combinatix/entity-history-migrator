@@ -9,6 +9,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .backends.base import HistoryBackend
 from .const import STATUS_MIGRATING
+from .enums import RepairDecision, WorkerInstruction
 from .migrator.journal import DeletionRequest, JournalEntry, ProcessingJournal
 from .migrator.ownership import (
     OwnershipInterval, OwnershipTimelineError, derive_ownership_intervals,
@@ -27,10 +28,6 @@ from .trace import TraceLog
 
 _LOGGER = logging.getLogger(f"{__package__}.engine.worker")
 
-class TimelineError(Exception):
-    """The observed rename events do not form one continuous timeline."""
-
-
 class WriteVerificationError(Exception):
     """A copy/delete verification step did not match the expected counts."""
 
@@ -39,14 +36,10 @@ def _derive_intervals(
     events: tuple[TimelineEvent, ...],
 ) -> tuple[str, list[OwnershipInterval]]:
     """Derive proven ownership intervals from rename/delete/restore facts."""
-    try:
-        current_entity_id, intervals = derive_ownership_intervals(events)
-    except OwnershipTimelineError as err:
-        raise TimelineError(str(err)) from err
-
+    current_entity_id, intervals = derive_ownership_intervals(events)
     if current_entity_id is None:
-        raise TimelineError("Timeline ends while the registry entry is deleted")
-    return current_entity_id, intervals  # type: ignore[return-value]
+        raise OwnershipTimelineError("Timeline ends while the registry entry is deleted")
+    return current_entity_id, intervals
 
 
 async def _async_build_write_plan(
@@ -131,7 +124,7 @@ def _require_archive_target_unused(hass, archive_entity_id: str) -> None:
 
 
 async def _async_process_segment_write(hass, timeline, journal, trace, backend, job,
-                                       operation: str) -> None:
+                                       operation: WorkerInstruction | str) -> None:
     """Execute the existing resolution policy with whole-segment write evidence.
 
     Counts are the existing backend verification mechanism, not proof of
@@ -139,7 +132,7 @@ async def _async_process_segment_write(hass, timeline, journal, trace, backend, 
     """
     owner, revision = job["registry_entry_id"], job["timeline_event_id"]
     operation_id, target = job["operation_id"], job["new_entity_id"]
-    archive = job.get("custom_target_entity_id") if operation == "custom_target" else None
+    archive = job.get("custom_target_entity_id") if operation == WorkerInstruction.ARCHIVE_AND_MIGRATE else None
     expected_source = int(job.get("write_expected_records", 0))
     expected_conflict = int(job.get("write_expected_target_records", 0))
 
@@ -158,11 +151,16 @@ async def _async_process_segment_write(hass, timeline, journal, trace, backend, 
     try:
         if not backend.write_enabled:
             raise WriteVerificationError("Backend writes are disabled")
-        if operation == "merge":
+        if operation == WorkerInstruction.MERGE:
             raise WriteVerificationError("Merge is disabled in this development build")
-        if operation not in {"ready", "delete", "custom_target"}:
+        if operation not in (
+            WorkerInstruction.MIGRATE,
+            WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE,
+            WorkerInstruction.ARCHIVE_AND_MIGRATE,
+        ):
             raise WriteVerificationError("Unsupported segment operation")
-        if operation == "custom_target" and (not archive or archive == target):
+        operation = WorkerInstruction(operation)
+        if operation == WorkerInstruction.ARCHIVE_AND_MIGRATE and (not archive or archive == target):
             raise WriteVerificationError("Invalid archive alias")
         require_current()
         current, intervals = _derive_intervals(timeline.lifecycle_events_through(owner, revision))
@@ -172,7 +170,7 @@ async def _async_process_segment_write(hass, timeline, journal, trace, backend, 
         if (not plan or sum(w["source_records"] for w in plan) != expected_source
                 or sum(w["unknown_target_records"] for w in plan) != expected_conflict):
             raise WriteVerificationError("Persisted plan totals changed")
-        if operation == "ready" and expected_conflict:
+        if operation == WorkerInstruction.MIGRATE and expected_conflict:
             raise WriteVerificationError("Ready write contains target conflicts")
         if archive:
             if any(w["entity_id"] == archive for w in plan):
@@ -376,12 +374,16 @@ async def async_execute_claimed_write(
 
 async def async_execute_deletion(
     hass: HomeAssistant, backend: HistoryBackend, event: TimelineEvent,
-    request: DeletionRequest,
+    request: DeletionRequest, instruction: WorkerInstruction,
 ) -> None:
-    """Execute the admitted Keep or Delete decision under the caller's history lock."""
-    if request["decision"] == "delete":
+    """Execute the admitted instruction under the caller's history lock."""
+    if (instruction == WorkerInstruction.DELETE_HISTORY
+            and request["decision"] == RepairDecision.DELETE):
         await _async_run_write(
             hass, delete_deletion_history, backend, event, request["approved"], request["operation_id"]
         )
-    else:
+    elif (instruction == WorkerInstruction.KEEP_HISTORY
+            and request["decision"] == RepairDecision.KEEP):
         await _async_run_write(hass, keep_deletion_history, backend, event, request["operation_id"])
+    else:
+        raise WriteVerificationError("Unsupported or mismatched deletion instruction")

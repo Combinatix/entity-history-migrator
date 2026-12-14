@@ -15,7 +15,9 @@ from uuid import uuid4
 
 
 def run_tests(component):
+    enums = runpy.run_path(str(component / "enums.py"))
     scope = {
+        "RepairDecision": enums["RepairDecision"], "WorkerInstruction": enums["WorkerInstruction"],
         "deepcopy": deepcopy, "asyncio": asyncio, "json": json, "hashlib": hashlib, "uuid4": uuid4, "Any": Any, "datetime": datetime,
         "Literal": Literal, "NotRequired": NotRequired, "TypedDict": TypedDict,
         "HomeAssistant": object, "TIMELINE_STORAGE_VERSION": 1, "UTC": UTC, "timedelta": timedelta,
@@ -126,6 +128,11 @@ def run_tests(component):
             if operation in {"delete", "custom_target"}:
                 assert claimed["analysis_windows"][0]["target_segment_id"]
             assert await getattr(journal, f"async_claim_{claim}_for_write")(timeline) is None
+            # Read the original plain-string format after a JSON round trip.
+            assert type(claimed["write_operation"]) is str
+            await store.async_save(json.loads(json.dumps(await store.async_load())))
+            await journal.async_load()
+            assert journal._entries[0]["analysis_windows"] == claimed["analysis_windows"]
             # A normal restart must restore the operation, not discard its approval.
             timeline.rename_grouped = lambda: {operation: ({"id": operation},)}
             await journal.async_reconcile(timeline)
@@ -135,6 +142,23 @@ def run_tests(component):
             assert again["operation_id"] == claimed["operation_id"]
 
         assert await journal.async_claim_merge_for_write(timeline) is None
+        before = journal.entries()
+        for instruction in ("bogus", enums["WorkerInstruction"].DELETE_HISTORY,
+                            enums["WorkerInstruction"].DELETE_CONFLICT_AND_MIGRATE):
+            try:
+                await journal._async_claim_write(timeline, "ready", instruction)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Invalid or mismatched migration instruction accepted")
+        assert journal.entries() == before
+
+        # Unknown interrupted instructions remain failed, not reinterpreted.
+        bad = {**journal._entries[0], "status": "migrating", "write_operation": "bogus"}
+        journal._entries = [bad]
+        await journal.async_reconcile(timeline)
+        assert journal._entries[0]["status"] == "failed"
+        assert journal._entries[0]["operation_id"] == bad["operation_id"]
 
         # A previous Ready revision must be superseded, even if it never wrote.
         old = {"timeline_event_id": "old", "registry_entry_id": "owner",

@@ -22,8 +22,9 @@ from ..helpers import (
     async_history_operation, async_run_write as _async_run_write,
     claimed_job_current as _claimed_job_current,
 )
+from ..enums import RepairDecision, WorkerInstruction
 from ..trace import TraceLog
-from ..worker import TimelineError, async_execute_claimed_write, async_execute_deletion
+from ..worker import async_execute_claimed_write, async_execute_deletion
 from .journal import DeletionRequest, JournalEntry, ProcessingJournal
 from .ledger import (
     DeletionPlanChanged, LedgerRecoveryRequired, completed_deletion_ids,
@@ -38,8 +39,8 @@ from .repairs import (
 from .status import blocking_reason
 from .timeline import EntityTimeline, TimelineEvent
 
-# Retain the existing logger categories for moved operations.
-_LOGGER = logging.getLogger(f"{__package__.rpartition('.')[0]}.engine.worker")
+# Separate Manager diagnostics from physical Worker execution.
+_LOGGER = logging.getLogger(f"{__package__.rpartition('.')[0]}.engine.manager")
 _REGISTRY_LOGGER = logging.getLogger(__package__.rpartition(".")[0])
 
 
@@ -234,7 +235,7 @@ class MigratorManager:
             )
             if (
                 request is not None
-                and request["decision"] == "delete"
+                and request["decision"] == RepairDecision.DELETE
                 and request["status"] == "queued"
             ):
                 async_remove_deletion_issue(hass, deletion_event)
@@ -308,12 +309,9 @@ class MigratorManager:
     ) -> AnalysisResult:
         """Analyze one registry timeline using logical ownership + physical ledger state."""
         started = time.monotonic()
-        try:
-            current_entity_id, intervals, unknown_intervals = derive_interval_coverage(events)
-        except OwnershipTimelineError as err:
-            raise TimelineError(str(err)) from err
+        current_entity_id, intervals, unknown_intervals = derive_interval_coverage(events)
         if current_entity_id is None:
-            raise TimelineError("Timeline ends while the registry entry is deleted")
+            raise OwnershipTimelineError("Timeline ends while the registry entry is deleted")
         windows = [interval for interval in intervals if interval["stop"] is not None]
         states = owner_interval_states(ledger_entries, events[-1]["registry_entry_id"])
 
@@ -473,7 +471,13 @@ class MigratorManager:
             if candidate["event_type"] != "delete":
                 raise ValueError("Deletion request does not reference a delete event")
             event = candidate
-            await async_execute_deletion(hass, backend, event, request)
+            if decision == RepairDecision.DELETE:
+                instruction = WorkerInstruction.DELETE_HISTORY
+            elif decision == RepairDecision.KEEP:
+                instruction = WorkerInstruction.KEEP_HISTORY
+            else:
+                raise ValueError(f"Unsupported deletion decision: {decision!r}")
+            await async_execute_deletion(hass, backend, event, request, instruction)
         except DeletionPlanChanged as err:
             # Only an unstarted approval can be discarded for a fresh review.
             # The shared history lock is held; any recorded operation evidence
@@ -580,7 +584,7 @@ class MigratorManager:
                 current_unit,
                 current_unit_known,
             )
-        except (TimelineError, LedgerRecoveryRequired) as err:
+        except (OwnershipTimelineError, LedgerRecoveryRequired) as err:
             error = f"{type(err).__name__}: {err}"
             await journal.async_mark_failed(revision, error)
             _LOGGER.error(

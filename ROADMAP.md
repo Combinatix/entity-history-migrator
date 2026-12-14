@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.5.8 (Migrator architecture refactoring, not released)  
+**Current source:** 0.9.5.9 (component interface refactoring, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-14
 
@@ -9,7 +9,7 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | Baseline accepted; end-to-end safety tests pending |
-| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.5.6 verified development baseline; 0.9.5.8 architecture refactoring awaiting acceptance; new OA design pending |
+| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.5.6 verified development baseline; 0.9.5.8 CI and live E2E passed; 0.9.5.9 component interface refactoring awaiting validation; new OA design pending |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -75,11 +75,11 @@ Owner-approved service build: derive runtime version from manifest, update valid
 
 Owner-approved separation of lifecycle detection, Migrator coordination and Journal-driven Worker execution. Preserve the existing single processing loop, priority, locks, recovery, schemas and all functional behavior. See the [Developer Guide](docs/DEVELOPER_GUIDE.md#migrator-manager-and-worker) and ST-037 in TESTS. New ownership analysis and decision rules remain deferred.
 
-### Ownership exception cleanup (planned; version not yet approved)
+CI and installed setup, lock probe and all fourteen live E2E scenarios passed on 2026-12-14 (ST-037). Controlled interruption/restart in an installed disposable test environment remains pending.
 
-- Remove the redundant Worker-defined `TimelineError` and use the existing `OwnershipTimelineError` from `migrator/ownership.py` directly in MigratorManager and Worker, including rejection of a lifecycle ending with a deleted registry entry.
-- Preserve permanent analysis failure handling, Journal outcomes, write admission and safety checks. The exception name in newly recorded error messages may change. Leave `EntityTimeline`, persistent schemas and migration behavior unchanged.
-- Verify invalid lifecycle and deleted-entry failure paths with regression tests. Obtain approval of implementation scope and build version before changing source.
+### 0.9.5.9 — Component interface refactoring
+
+Owner-approved service build: remove redundant TimelineError, separate Manager/Worker engine loggers and introduce shared RepairDecision and WorkerInstruction enums with context-specific validation. Preserve the existing stored Journal string values and schema, state machine, operation identity, write plans, Ledger, locks and migration/recovery rules. See the [Developer Guide](docs/DEVELOPER_GUIDE.md#migrator-manager-and-worker) and ST-038 in TESTS. CI and installed acceptance pending. JournalStatus conversion is explicitly out of scope. E2E frontend timeout resolution and new OA remain separate. No reset for valid current-format metadata.
 
 ### Next ownership design (version not yet approved)
 

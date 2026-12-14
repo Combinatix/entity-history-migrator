@@ -1,12 +1,12 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.5.8 · **Updated:** 2026-12-14
+**Source candidate:** 0.9.5.9 · **Updated:** 2026-12-14
 
 Technical reference for the current source, architectural constraints and planned design. [ROADMAP](../ROADMAP.md) owns milestone status; [TESTS](../TESTS.md) owns evidence; [CONTRIBUTING](../CONTRIBUTING.md) owns development policy. The three parts below distinguish implemented behavior, architectural rules and planned or open work.
 
 ## Current Architecture
 
-This part describes the implemented 0.9.5.8 source. Design constraints and future behavior are documented separately below.
+This part describes the implemented 0.9.5.9 source. Design constraints and future behavior are documented separately below.
 
 ### Architecture
 
@@ -47,7 +47,7 @@ Paths below are relative to `custom_components/entity_history_migrator/`. Module
 entity_history_migrator/
 ├── __init__.py
 ├── config_flow.py
-├── const.py, manifest.json
+├── const.py, enums.py, manifest.json
 ├── worker.py
 ├── helpers.py, entity_navigation.py
 ├── repairs.py
@@ -119,7 +119,7 @@ Journal is the authoritative persistent queue, including approval, immutable wri
 
 Manager public methods: `async_on_rename(event, reconciled=False)`, `async_on_delete(event, reconciled=False)`, `async_on_restore(event)`, `async_reconcile_deletions()`, `async_run()` and `blocking_reason(registry_changes_in_progress)`. The first two preserve the separate startup and live paths. The manager owns no additional persistent data. It delegates to the existing Timeline, Journal, backend and Repairs; analysis and classification retain the existing algorithms.
 
-Worker public execution functions are `async_execute_claimed_write(...)` and `async_execute_deletion(...)`. The latter runs under the manager's existing history lock and propagates errors for the unchanged deletion decision handling. Neither chooses a conflict resolution. Shared claim/Registry checks reside in helpers. The existing reload-stable lifetime lock now surrounds the manager loop. Priority:
+Worker public execution functions are `async_execute_claimed_write(...)` and `async_execute_deletion(..., instruction)`. The latter runs under the manager's existing history lock and propagates errors for the unchanged deletion decision handling. Neither chooses a conflict resolution. Shared claim/Registry checks reside in helpers. The existing reload-stable lifetime lock now surrounds the manager loop. Priority:
 
 1. Approved archival.
 2. Approved removal of conflicting history.
@@ -128,6 +128,8 @@ Worker public execution functions are `async_execute_claimed_write(...)` and `as
 5. Analysis of new requests.
 
 Merge is disabled in UI, admission and execution for this candidate.
+
+Shared interface enums live in `enums.py`. `RepairDecision` represents Migrator user choices (`KEEP`, `DELETE`, `ARCHIVE`, `IGNORE`, `MERGE`); each Repair accepts only its supported subset. Conflict decisions still map to the existing Journal resolution statuses at the Repair boundary; future centralized decision policies remain deferred. `WorkerInstruction` represents admitted execution: `MIGRATE` (`ready`), `DELETE_CONFLICT_AND_MIGRATE` (`delete`), `ARCHIVE_AND_MIGRATE` (`custom_target`), `KEEP_HISTORY` (`keep`), `DELETE_HISTORY` (`delete_history`, runtime-only), and disabled `MERGE` (`merge`). The existing `DeletionRequest.decision` remains a plain `keep` or `delete` value; Manager maps that approved decision to a separate instruction and Worker checks the pair before invoking Ledger execution. `JournalEntry.write_operation` remains the original plain string, with context-specific admission and restart recovery. No new persistent fields or status enums. Invalid stored deletion decisions block Journal load; invalid interrupted migration instructions retain the failed outcome. Manager and Worker share `OwnershipTimelineError` from `migrator/ownership.py`; Timeline storage and failure handling are unchanged. Standard HA engine logger categories are `.engine.manager` and `.engine.worker`; Registry logging and TraceLog retain their existing categories and formats.
 
 Idle poll: 5 s; inter-job delay: 1 s; rename settling delay: 0–3600 s (default 60).
 

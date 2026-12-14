@@ -2,6 +2,14 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.9 — 2026-12-14 — Component interface refactoring
+
+- Remove redundant Worker-defined TimelineError; Manager and Worker use the existing OwnershipTimelineError. Preserve permanent analysis failure and write failure handling.
+- Separate Manager's engine logger from Worker's; retain TraceLog's existing logger, file format and Registry logger.
+- Add shared RepairDecision and WorkerInstruction string enums. Validate the specific allowed subset at Repair/Journal admission and Worker execution; dispatch Keep/Delete History explicitly from Manager and reject mismatched instructions. Preserve conflict decision-to-status mapping, existing persisted string values, approvals, operation IDs, plan and recovery semantics; Merge remains disabled.
+- Reject invalid stored deletion decisions on Journal load rather than interpreting them as Keep. No automatic reset or new schema; valid existing metadata remains compatible. Retain all Journal status constants and the existing state machine.
+- Extend static and native regression checks. New ownership analysis, E2E frontend timeout handling and Orphanic deletion remain separate. Exact-source CI and installed evidence are tracked in TESTS.
+
 ## 0.9.5.8 — 2026-12-14 — Migrator architecture refactoring
 
 - Add MigratorManager for lifecycle responses, existing history analysis, classification, sequential Journal dispatch and deletion decision coordination. Keep the Registry Listener responsible for capture, ordering, Timeline and Monitoring.

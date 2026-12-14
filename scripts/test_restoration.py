@@ -8,6 +8,7 @@ import asyncio
 from collections.abc import Callable
 import logging
 from pathlib import Path
+import runpy
 from types import SimpleNamespace
 from typing import Any, Literal
 from uuid import uuid4
@@ -30,6 +31,7 @@ def extract(path, names, scope, class_name=None):
 
 def run_tests(component: Path):
     logger = logging.getLogger(__name__)
+    RepairDecision = runpy.run_path(str(component / "enums.py"))["RepairDecision"]
     completed = extract(component / "migrator" / "ledger.py", {"completed_deletion_ids"}, {
         "_DELETION_DECISION_KINDS": {"deleted_keep_complete": "keep_complete",
                                      "deleted_delete_complete": "delete_complete"},
@@ -47,7 +49,7 @@ def run_tests(component: Path):
     Timeline = type("Timeline", (), {name: life[name] for name in ("grouped", "restoration_for_deletion")})
     journal_methods = {"deletion_request", "async_deletion_request_snapshot",
                        "async_enqueue_deletion_request", "_async_replace_deletion_request"}
-    js = extract(component / "migrator" / "journal.py", journal_methods, {"uuid4": uuid4, "deepcopy": deepcopy}, "ProcessingJournal")
+    js = extract(component / "migrator" / "journal.py", journal_methods, {"uuid4": uuid4, "deepcopy": deepcopy, "RepairDecision": RepairDecision}, "ProcessingJournal")
     Journal = type("Journal", (), {name: js[name] for name in journal_methods})
     repairs_path = component / "migrator" / "repairs.py"
     closed = []
@@ -64,7 +66,7 @@ def run_tests(component: Path):
     })
     close = scope["async_close_restored_deletion"]
     flow_scope = extract(repairs_path, {"_async_queue_decision"}, {
-        **scope, "_LOGGER": logger,
+        **scope, "_LOGGER": logger, "RepairDecision": RepairDecision,
     }, "EntityDeletionRepairFlow")
     submit = flow_scope["_async_queue_decision"]
 
@@ -99,6 +101,19 @@ def run_tests(component: Path):
         j._lock = asyncio.Lock()
         j._deletion_requests = []
         j._async_save_locked = save
+        for invalid in ("bogus", RepairDecision.ARCHIVE, RepairDecision.IGNORE, RepairDecision.MERGE):
+            try:
+                await j.async_enqueue_deletion_request(request(operation=invalid))
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Invalid deletion approval accepted")
+            assert not j._deletion_requests
+        for valid in (RepairDecision.KEEP, RepairDecision.DELETE):
+            assert await j.async_enqueue_deletion_request(request(operation=valid))
+            assert type(j._deletion_requests[0]["decision"]) is str
+            assert j._deletion_requests[0]["decision"] == valid.value
+            j._deletion_requests = []
         # A restore closes an old issue even after later rename/deletion.
         assert await close(hass, j, timeline, backend, d1)
         assert closed == ["d1"]

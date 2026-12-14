@@ -23,7 +23,9 @@ class Interrupted(BaseException):
 
 def run_tests(component: Path):
     model = runpy.run_path(str(component / "migrator" / "segment_model.py"))
+    enums = runpy.run_path(str(component / "enums.py"))
     scope = {
+        "WorkerInstruction": enums["WorkerInstruction"],
         "UTC": UTC, "datetime": datetime, "hashlib": hashlib, "TypedDict": TypedDict,
         "NAMESPACE_URL": NAMESPACE_URL, "uuid5": uuid5,
         "_LOGGER": logging.getLogger(__name__),
@@ -356,6 +358,11 @@ def run_tests(component: Path):
         journal = Journal()
         await scope["_async_process_segment_write"](hass, None, journal, trace, backend, plan, "merge")
         assert journal.error and "Merge is disabled" in journal.error
+        for invalid in ("bogus", enums["WorkerInstruction"].DELETE_HISTORY,
+                        enums["WorkerInstruction"].KEEP_HISTORY):
+            journal = Journal()
+            await scope["_async_process_segment_write"](hass, None, journal, trace, backend, plan, invalid)
+            assert journal.error and "Unsupported segment operation" in journal.error
 
     asyncio.run(exercise())
     print("PASS  Segment Worker plans, repeated Rename, conflict outcomes, Keep/Delete and crash recovery")

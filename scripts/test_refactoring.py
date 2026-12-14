@@ -24,6 +24,7 @@ from homeassistant.core import split_entity_id
 from homeassistant.util import dt as dt_util, unit_conversion
 
 from custom_components.entity_history_migrator import const, helpers
+from custom_components.entity_history_migrator.enums import RepairDecision, WorkerInstruction
 from custom_components.entity_history_migrator import repairs as dispatch
 from custom_components.entity_history_migrator import sensor, button, binary_sensor, trace, worker
 from custom_components.entity_history_migrator.backends import influxdb_flux as flux
@@ -170,7 +171,8 @@ async def test_imports_and_identity():
         name = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
         import_module(package + ("." + name if name else ""))
     assert worker.TraceLog is trace.TraceLog
-    assert trace._LOGGER.name == worker._LOGGER.name == migrator_manager._LOGGER.name == package + ".engine.worker"
+    assert trace._LOGGER.name == worker._LOGGER.name == package + ".engine.worker"
+    assert migrator_manager._LOGGER.name == package + ".engine.manager"
     assert repairs._LOGGER.name == package + ".repairs"
     assert manager._LOGGER.name == orphanic_repairs._LOGGER.name == package + ".orphanic"
     assert journal._LOGGER.name == package + ".engine.journal"
@@ -537,6 +539,161 @@ async def test_deletion_review():
     print("PASS  Unstarted Delete re-review, interrupted approval protection and failed Keep Repair")
 
 
+async def test_component_interfaces():
+    """Validate persisted string compatibility, allowed decisions and execution boundaries."""
+    from unittest.mock import patch, AsyncMock
+    from custom_components.entity_history_migrator.migrator.ownership import OwnershipTimelineError
+
+    assert {item.value for item in RepairDecision} == {"keep", "delete", "archive", "ignore", "merge"}
+    assert {item.value for item in WorkerInstruction} == {
+        "ready", "delete", "custom_target", "keep", "delete_history", "merge",
+    }
+    for enum in (RepairDecision, WorkerInstruction):
+        for item in enum:
+            assert enum(item.value) is item
+            assert json.loads(json.dumps(item)) == item.value
+        try:
+            enum("unsupported")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Unknown enum value accepted")
+
+    # The native Repair menu maps decisions to exactly the existing Journal statuses.
+    flow = repairs.HistoryConflictRepairFlow()
+    flow.hass = SimpleNamespace()
+    journal_model = SimpleNamespace(async_set_resolutions=AsyncMock(return_value=1))
+    timeline_model = SimpleNamespace()
+    with patch.object(flow, "_loaded_data", return_value=(None, journal_model, timeline_model, None)), \
+         patch.object(flow, "_current_entry", return_value={"timeline_event_id": "revision"}), \
+         patch.object(flow, "async_create_entry", return_value="accepted"), \
+         patch.object(repairs, "async_sync_conflict_issues"):
+        for decision, status, target in (
+            (RepairDecision.DELETE, const.STATUS_APPROVED_DELETE, None),
+            (RepairDecision.ARCHIVE, const.STATUS_APPROVED_CUSTOM_TARGET, "sensor.archive"),
+            (RepairDecision.IGNORE, const.STATUS_IGNORED, None),
+        ):
+            assert await flow._async_resolve(decision, custom_target_entity_id=target) == "accepted"
+            journal_model.async_set_resolutions.assert_awaited_with(
+                ["revision"], status, timeline_model, custom_target_entity_id=target,
+            )
+        journal_model.async_set_resolutions.reset_mock()
+        for decision in (RepairDecision.KEEP, RepairDecision.MERGE, "unsupported"):
+            try:
+                await flow._async_resolve(decision)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Unsupported conflict decision accepted")
+        journal_model.async_set_resolutions.assert_not_awaited()
+
+    event = {"id": "deletion", "event_type": "delete"}
+    request = {"event_id": "deletion", "registry_entry_id": "owner",
+               "decision": "delete", "operation_id": "operation", "approved": []}
+    hass, backend = SimpleNamespace(), SimpleNamespace()
+    with patch.object(worker, "_async_run_write", AsyncMock()) as write:
+        await worker.async_execute_deletion(hass, backend, event, request, WorkerInstruction.DELETE_HISTORY)
+        write.assert_awaited_once_with(hass, worker.delete_deletion_history, backend, event, [], "operation")
+        write.reset_mock()
+        await worker.async_execute_deletion(hass, backend, event, {**request, "decision": "keep"},
+                                            WorkerInstruction.KEEP_HISTORY)
+        write.assert_awaited_once_with(hass, worker.keep_deletion_history, backend, event, "operation")
+        write.reset_mock()
+        for decision, instruction in (
+            ("delete", WorkerInstruction.KEEP_HISTORY),
+            ("keep", WorkerInstruction.DELETE_HISTORY),
+            ("unknown", WorkerInstruction.KEEP_HISTORY),
+            ("delete", WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE),
+            ("delete", WorkerInstruction.MERGE),
+            ("keep", "unknown"),
+        ):
+            try:
+                await worker.async_execute_deletion(hass, backend, event, {**request, "decision": decision}, instruction)
+            except worker.WriteVerificationError:
+                pass
+            else:
+                raise AssertionError("Invalid or mismatched deletion instruction executed")
+        write.assert_not_awaited()
+
+    # Manager turns each approved deletion decision into an explicit instruction.
+    timeline_model = SimpleNamespace(lifecycle_events_through=lambda *args: [event])
+    entry = SimpleNamespace(options={})
+    journal_model = SimpleNamespace(async_finish_deletion_request=AsyncMock())
+    trace_log = SimpleNamespace(async_write=AsyncMock())
+    coordinator = migrator_manager.MigratorManager(
+        hass, entry, timeline_model, journal_model, backend, trace_log, create_deletion_repair=False,
+    )
+    with patch.object(migrator_manager, "async_execute_deletion", AsyncMock()) as execute, \
+         patch.object(migrator_manager, "async_remove_deletion_issue"):
+        for decision, instruction in (("delete", WorkerInstruction.DELETE_HISTORY),
+                                      ("keep", WorkerInstruction.KEEP_HISTORY)):
+            admitted = {**request, "decision": decision}
+            await coordinator._async_process_deletion_request(admitted)
+            execute.assert_awaited_with(hass, backend, event, admitted, instruction)
+            journal_model.async_finish_deletion_request.assert_awaited_with(admitted)
+        execute.reset_mock()
+        admitted = {**request, "decision": "unknown"}
+        await coordinator._async_process_deletion_request(admitted)
+        execute.assert_not_awaited()
+        journal_model.async_finish_deletion_request.assert_awaited_with(admitted, "failed")
+
+    # Persisted deletion records are admitted only for Keep/Delete; invalid
+    # stored decisions block load rather than being silently reinterpreted.
+    model = journal.ProcessingJournal.__new__(journal.ProcessingJournal)
+    record = {**request, "module": "migrator", "storage_identity": "test", "status": "queued"}
+    payload = {"schema": const.JOURNAL_SCHEMA, "entries": [], "gap_checks": {}, "deletion_requests": []}
+    model._store = SimpleNamespace(async_load=AsyncMock())
+    for decision in ("keep", "delete"):
+        model._store.async_load.return_value = json.loads(json.dumps(
+            {**payload, "deletion_requests": [{**record, "decision": decision}]}))
+        await model.async_load()
+        assert model._deletion_requests[0]["decision"] == decision
+        assert type(model._deletion_requests[0]["decision"]) is str
+    for decision in ("archive", "ignore", "merge", "unknown", None):
+        model._store.async_load.return_value = {**payload, "deletion_requests": [{**record, "decision": decision}]}
+        try:
+            await model.async_load()
+        except ValueError as err:
+            assert "deletion decision" in str(err)
+        else:
+            raise AssertionError("Invalid persisted deletion decision accepted")
+
+    # Invalid lifecycle and valid deleted lifecycle use the same domain exception.
+    first = {"id": "start", "registry_entry_id": "owner", "event_type": "create",
+             "entity_id": "sensor.a", "event_timestamp": "2026-01-01T00:00:00+00:00"}
+    deleted = {**first, "id": "end", "event_type": "delete",
+               "event_timestamp": "2026-01-01T01:00:00+00:00"}
+    for events in ((), (first, deleted)):
+        for check in (worker._derive_intervals,
+                      lambda facts: migrator_manager.MigratorManager._run_analysis(backend, facts, [], None, False)):
+            try:
+                check(events)
+            except OwnershipTimelineError:
+                pass
+            else:
+                raise AssertionError("Invalid or deleted migration lifecycle accepted")
+    # An ownership exception must still be a permanent failure, never a retry.
+    journal_model = SimpleNamespace(async_mark_failed=AsyncMock(), async_mark_retry=AsyncMock(),
+                                    entries=lambda: ())
+    timeline_model = SimpleNamespace(monitoring_healthy=True, lifecycle_events_through=lambda *args: (first, deleted))
+    async def executor(fn, *args):
+        return fn(*args)
+    hass = SimpleNamespace(states=SimpleNamespace(get=lambda _: None), async_add_executor_job=executor)
+    backend = SimpleNamespace(backend_type="fake", target_name="isolated")
+    coordinator = migrator_manager.MigratorManager(
+        hass, entry, timeline_model, journal_model, backend, trace_log, create_deletion_repair=False,
+    )
+    with patch.object(migrator_manager, "_claimed_job_current", return_value=True), \
+         patch.object(migrator_manager, "_async_run_write", AsyncMock(return_value=[])), \
+         patch.object(migrator_manager, "async_sync_conflict_issues"):
+        await coordinator._async_process_analysis({"registry_entry_id": "owner",
+                                                   "timeline_event_id": "end", "attempts": 1})
+    journal_model.async_mark_failed.assert_awaited_once()
+    assert "OwnershipTimelineError:" in journal_model.async_mark_failed.await_args.args[1]
+    journal_model.async_mark_retry.assert_not_awaited()
+    print("PASS  Shared decisions/instructions, persisted string compatibility, fail-closed execution and ownership exceptions")
+
+
 async def test_migrator_manager_dispatch():
     """Exercise the real sequential loop and its reload-stable lifetime lock."""
     from contextlib import asynccontextmanager
@@ -715,6 +872,7 @@ if __name__ == "__main__":
     test_reset_marker_identity()
     test_backend_signatures()
     asyncio.run(test_deletion_review())
+    asyncio.run(test_component_interfaces())
     asyncio.run(test_migrator_manager_dispatch())
     test_units()
     asyncio.run(test_conflict_repair())

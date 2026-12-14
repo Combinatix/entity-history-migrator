@@ -37,11 +37,12 @@ from ..const import (
     STATUS_SUPERSEDED,
 )
 from .timeline import EntityTimeline, TimelineEvent
+from ..enums import RepairDecision, WorkerInstruction
 from .ownership import GapCheck
 
 if TYPE_CHECKING:
     from .ledger import DeletionSegment
-    from ..worker import AnalysisResult
+    from .manager import AnalysisResult
 
 _LOGGER = logging.getLogger(__name__.replace('.migrator.', '.engine.'))
 
@@ -106,7 +107,7 @@ class JournalEntry(TypedDict):
     write_expected_records: NotRequired[int]
     write_started_at: NotRequired[str]
     write_completed_at: NotRequired[str]
-    write_operation: NotRequired[str]
+    write_operation: NotRequired[str]  # Persisted WorkerInstruction value.
     operation_id: NotRequired[str]
     module: str
     write_expected_target_records: NotRequired[int]
@@ -120,7 +121,7 @@ class DeletionRequest(TypedDict):
     event_id: str
     registry_entry_id: str
     storage_identity: str
-    decision: Literal["delete", "keep"]
+    decision: Literal["delete", "keep"]  # Persisted RepairDecision value.
     approved: list[DeletionSegment]
     status: Literal["queued", "review", "failed"]
     operation_id: NotRequired[str]
@@ -171,6 +172,9 @@ class ProcessingJournal:
         if any(not isinstance(item, dict) or item.get("module") != "migrator"
                or not item.get("operation_id") for item in requests):
             raise ValueError("Invalid current-format deletion operation identity")
+        if any(item.get("decision") not in (RepairDecision.DELETE, RepairDecision.KEEP)
+               for item in requests):
+            raise ValueError("Invalid current-format deletion decision")
         self._entries = raw_entries
         self._deletion_requests = requests
         self._gap_checks = checks
@@ -245,9 +249,9 @@ class ProcessingJournal:
                         # progress from verified source/target counts in the DB.
                         operation = entry.get("write_operation")
                         entry["status"] = {
-                            "ready": STATUS_READY,
-                            "delete": STATUS_APPROVED_DELETE,
-                            "custom_target": STATUS_APPROVED_CUSTOM_TARGET,
+                            WorkerInstruction.MIGRATE: STATUS_READY,
+                            WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE: STATUS_APPROVED_DELETE,
+                            WorkerInstruction.ARCHIVE_AND_MIGRATE: STATUS_APPROVED_CUSTOM_TARGET,
                         }.get(operation, STATUS_FAILED)
                         entry["last_error"] = (
                             "Recovered after Home Assistant restart while migrating"
@@ -323,18 +327,29 @@ class ProcessingJournal:
             return deepcopy(entry)
 
     async def _async_claim_write(
-        self, timeline: EntityTimeline, status: str, operation: str,
+        self, timeline: EntityTimeline, status: str, operation: WorkerInstruction,
     ) -> JournalEntry | None:
         """Claim a current reviewed write using the shared admission rules."""
-        if operation == "merge":
+        if operation == WorkerInstruction.MERGE:
             return None
+        operation = WorkerInstruction(operation)
+        expected_status = {
+            WorkerInstruction.MIGRATE: STATUS_READY,
+            WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE: STATUS_APPROVED_DELETE,
+            WorkerInstruction.ARCHIVE_AND_MIGRATE: STATUS_APPROVED_CUSTOM_TARGET,
+        }.get(operation)
+        if expected_status is None or expected_status != status:
+            raise ValueError("Unsupported or mismatched migration instruction")
         async with self._lock:
-            conflict = operation in {"delete", "custom_target"}
+            conflict = operation in (
+                WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE,
+                WorkerInstruction.ARCHIVE_AND_MIGRATE,
+            )
             candidates = [
                 entry for entry in self._entries
                 if entry["status"] == status
                 and int(entry.get("unknown_target_records" if conflict else "source_records", 0)) > 0
-                and (operation != "custom_target" or bool(entry.get("custom_target_entity_id")))
+                and (operation != WorkerInstruction.ARCHIVE_AND_MIGRATE or bool(entry.get("custom_target_entity_id")))
                 and timeline.latest_rename_revision(entry["registry_entry_id"]) == entry["timeline_event_id"]
             ]
             if not candidates:
@@ -343,7 +358,7 @@ class ProcessingJournal:
             entries = [dict(item) for item in self._entries]
             entry = self._find(selected["timeline_event_id"], entries)
             entry["status"] = STATUS_MIGRATING
-            entry["write_operation"] = operation
+            entry["write_operation"] = operation.value
             entry.setdefault("operation_id", str(uuid4()))
             entry["module"] = "migrator"
             entry["write_attempts"] = int(entry.get("write_attempts", 0)) + 1
@@ -362,16 +377,16 @@ class ProcessingJournal:
             return deepcopy(entry)
 
     async def async_claim_ready_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
-        return await self._async_claim_write(timeline, STATUS_READY, "ready")
+        return await self._async_claim_write(timeline, STATUS_READY, WorkerInstruction.MIGRATE)
 
     async def async_claim_merge_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
         return None  # Merge is disabled in this development build.
 
     async def async_claim_delete_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
-        return await self._async_claim_write(timeline, STATUS_APPROVED_DELETE, "delete")
+        return await self._async_claim_write(timeline, STATUS_APPROVED_DELETE, WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE)
 
     async def async_claim_custom_target_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
-        return await self._async_claim_write(timeline, STATUS_APPROVED_CUSTOM_TARGET, "custom_target")
+        return await self._async_claim_write(timeline, STATUS_APPROVED_CUSTOM_TARGET, WorkerInstruction.ARCHIVE_AND_MIGRATE)
 
     async def async_mark_write_completed(
         self,
@@ -687,6 +702,9 @@ class ProcessingJournal:
     ) -> bool:
         """Accept an approval atomically, rejecting stale unapproved restorations."""
         async with self._lock:
+            decision = RepairDecision(request["decision"])
+            if decision not in (RepairDecision.DELETE, RepairDecision.KEEP):
+                raise ValueError("Unsupported deletion decision")
             previous = self.deletion_request(request["storage_identity"], request["event_id"])
             if previous is not None and previous["status"] == "queued":
                 return False
@@ -700,7 +718,7 @@ class ProcessingJournal:
                 # A resubmission must never expand an already admitted plan.
                 # Preserve the original approval for partial-operation recovery.
                 request = {**request, "approved": previous["approved"]}
-            request = {**deepcopy(request), "module": "migrator",
+            request = {**deepcopy(request), "decision": decision.value, "module": "migrator",
                        "operation_id": previous["operation_id"] if previous and previous.get("operation_id") else str(uuid4())}
             await self._async_replace_deletion_request(previous, request)
             return True

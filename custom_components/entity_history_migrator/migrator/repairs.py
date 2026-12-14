@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Literal
+from typing import Any
 
 import voluptuous as vol
 
@@ -20,6 +20,7 @@ from ..const import (
     STATUS_APPROVED_DELETE,
     STATUS_IGNORED,
 )
+from ..enums import RepairDecision
 from .journal import JournalEntry, ProcessingJournal
 from .ledger import (
     DeletionSegment,
@@ -477,10 +478,18 @@ class HistoryConflictRepairFlow(RepairsFlow):
 
     async def _async_resolve(
         self,
-        resolution: str,
+        decision: RepairDecision,
         *,
         custom_target_entity_id: str | None = None,
     ) -> RepairsFlowResult:
+        # Keep the existing Journal status contract and admission checks.
+        resolution = {
+            RepairDecision.DELETE: STATUS_APPROVED_DELETE,
+            RepairDecision.ARCHIVE: STATUS_APPROVED_CUSTOM_TARGET,
+            RepairDecision.IGNORE: STATUS_IGNORED,
+        }.get(RepairDecision(decision))
+        if resolution is None:
+            raise ValueError(f"Unsupported conflict decision: {decision!r}")
         loaded = self._loaded_data()
         current = self._current_entry()
         if loaded is None:
@@ -531,7 +540,7 @@ class HistoryConflictRepairFlow(RepairsFlow):
     ) -> RepairsFlowResult:
         if self._current_entry() is None:
             return self.async_abort(reason="already_resolved")
-        return await self._async_resolve(STATUS_APPROVED_DELETE)
+        return await self._async_resolve(RepairDecision.DELETE)
 
     async def async_step_ignore(
         self, user_input: dict[str, Any] | None = None
@@ -543,7 +552,7 @@ class HistoryConflictRepairFlow(RepairsFlow):
     ) -> RepairsFlowResult:
         if self._current_entry() is None:
             return self.async_abort(reason="already_resolved")
-        return await self._async_resolve(STATUS_IGNORED)
+        return await self._async_resolve(RepairDecision.IGNORE)
 
     async def async_step_custom(
         self, user_input: dict[str, Any] | None = None
@@ -637,7 +646,7 @@ class HistoryConflictRepairFlow(RepairsFlow):
         if not self._custom_target_entity_id:
             return await self.async_step_custom()
         return await self._async_resolve(
-            STATUS_APPROVED_CUSTOM_TARGET,
+            RepairDecision.ARCHIVE,
             custom_target_entity_id=self._custom_target_entity_id,
         )
 
@@ -793,15 +802,18 @@ class EntityDeletionRepairFlow(RepairsFlow):
         return await self.async_step_init()
 
     async def _async_review_history_decision(
-        self, decision: Literal["delete", "keep"],
+        self, decision: RepairDecision,
     ) -> RepairsFlowResult:
+        decision = RepairDecision(decision)
+        if decision not in (RepairDecision.DELETE, RepairDecision.KEEP):
+            raise ValueError("Unsupported deletion decision")
         loaded = self._loaded_data()
         if loaded is None:
             return self.async_abort(reason="integration_not_loaded")
         _, journal, timeline, backend, event = loaded
         if backend.storage_identity != self._storage_identity:
             return self.async_abort(reason="deletion_target_changed")
-        if decision == "delete" and (
+        if decision == RepairDecision.DELETE and (
             not backend.write_enabled or not backend.capabilities.supports_delete
         ):
             return self.async_abort(reason="deletion_write_disabled")
@@ -813,7 +825,7 @@ class EntityDeletionRepairFlow(RepairsFlow):
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Could not inspect deleted entity history")
             return self.async_abort(reason="history_backend_unavailable")
-        if decision == "delete":
+        if decision == RepairDecision.DELETE:
             self._approved = plan
         placeholders = await self._async_placeholders(
             summarize_deletion_segments(plan),
@@ -835,16 +847,19 @@ class EntityDeletionRepairFlow(RepairsFlow):
     async def async_step_delete_history(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        return await self._async_review_history_decision("delete")
+        return await self._async_review_history_decision(RepairDecision.DELETE)
 
     async def async_step_keep_history(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        return await self._async_review_history_decision("keep")
+        return await self._async_review_history_decision(RepairDecision.KEEP)
 
     async def _async_queue_decision(
-        self, decision: Literal["delete", "keep"],
+        self, decision: RepairDecision,
     ) -> RepairsFlowResult:
+        decision = RepairDecision(decision)
+        if decision not in (RepairDecision.DELETE, RepairDecision.KEEP):
+            raise ValueError("Unsupported deletion decision")
         loaded = self._loaded_data()
         if loaded is None:
             return self.async_abort(reason="integration_not_loaded")
@@ -852,7 +867,7 @@ class EntityDeletionRepairFlow(RepairsFlow):
         if backend.storage_identity != self._storage_identity:
             return self.async_abort(reason="deletion_target_changed")
         approved = self._approved
-        if decision == "delete":
+        if decision == RepairDecision.DELETE:
             if approved is None:
                 return await self.async_step_delete_history()
             if not backend.write_enabled or not backend.capabilities.supports_delete:
@@ -877,8 +892,8 @@ class EntityDeletionRepairFlow(RepairsFlow):
                     "event_id": str(event["id"]),
                     "registry_entry_id": str(event["registry_entry_id"]),
                     "storage_identity": backend.storage_identity,
-                    "decision": decision,
-                    "approved": (approved or []) if decision == "delete" else [],
+                    "decision": decision.value,
+                    "approved": (approved or []) if decision == RepairDecision.DELETE else [],
                     "status": "queued",
                 },
                 allow_new=lambda: pending_decision or timeline.restoration_for_deletion(event) is None,
@@ -899,9 +914,9 @@ class EntityDeletionRepairFlow(RepairsFlow):
     async def async_step_confirm_delete_history(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        return await self._async_queue_decision("delete")
+        return await self._async_queue_decision(RepairDecision.DELETE)
 
     async def async_step_confirm_keep_history(
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        return await self._async_queue_decision("keep")
+        return await self._async_queue_decision(RepairDecision.KEEP)
