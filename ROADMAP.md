@@ -2,14 +2,14 @@
 
 **Current source:** 0.9.5.6 (restored 0.9.4.3 baseline, not released)  
 **Last stable packaged baseline:** 0.7.13  
-**Updated:** 2026-12-11
+**Updated:** 2026-12-14
 
 Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | Baseline accepted; end-to-end safety tests pending |
-| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.4.3 live E2E baseline restored as 0.9.5.6; new OA design pending; restored build acceptance pending |
+| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.5.6 restored baseline verified: CI, live lock probe and 14/14 E2E PASS; new OA design pending |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -49,7 +49,7 @@ Separate synthetic tests in CI from the live-instance lock probe. Development te
 
 ### 0.9.4.3 — Automated end-to-end diagnostics
 
-Last installed baseline with all fourteen live E2E scenarios passing, including verified fixture cleanup. See [TESTS](TESTS.md#0943--runtime-e2e-evidence-2026-12-10). This is the implementation reference for the restored baseline below; no release acceptance is implied.
+Original installed reference baseline with all fourteen live E2E scenarios passing, including verified fixture cleanup. See [TESTS](TESTS.md#0943--runtime-e2e-evidence-2026-12-10). This is the implementation reference for the restored baseline below; no release acceptance is implied.
 
 ### Journal & Ledger CI extensions (planned)
 
@@ -65,11 +65,11 @@ The monolithic full-history OA was implemented and independently count-verified 
 
 ### 0.9.5.6 — Baseline restoration and stabilization
 
-Owner-approved return to the tested 0.9.4.3 integration and active regression code without rewriting Git history. Retain all original live diagnostic Actions and the unchanged GitHub Actions workflow. Remove the exploratory OA from the active implementation. No new ownership logic, schema changes or Merge activation. Require CI and installed E2E revalidation; see ST-035 in TESTS.
+Owner-approved return to the tested 0.9.4.3 integration and active regression code without rewriting Git history. Retain all original live diagnostic Actions and the unchanged GitHub Actions workflow. Remove the exploratory OA from the active implementation. No new ownership logic, schema changes or Merge activation. Verified on 2026-12-11: exact-source CI, installed lock probe and all fourteen live E2E scenarios passed; see ST-035 in TESTS for evidence, accepted frontend limitation and untested cases. Accepted as the development starting point, not a release.
 
 ### Next ownership design (version not yet approved)
 
-Design OA from actual callers and responsibilities rather than carrying forward the monolithic implementation. Reuse existing tested evidence readers and operations; decide which small shared functions are needed, their module/interface and test contracts before coding. Distinguish ownership evidence from physical observations. Preserve the agreed conflict rules and whole-segment safety. Independent physical total verification and the prior OA tests are useful reference evidence, not mandatory API shape. Review exact timestamp comparison improvements separately. No further build until the owner approves the scope and version.
+Design the replacement OA from actual callers; see [ownership analysis design](docs/DEVELOPER_GUIDE.md#ownership-analysis-design--open) for the agreed boundaries and open interface decisions. Review exact timestamp comparison improvements separately. Obtain approval of the concrete design, scope and version before any implementation.
 
 ### 0.9.6 — Aggregated Migrator Repairs (provisional)
 

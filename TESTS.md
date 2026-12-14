@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-11 (0.9.5.6 baseline restoration)  
+**Last updated:** 2026-12-14 (0.9.5.6 verified baseline and accepted diagnostic UI limitation)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.6` (restored 0.9.4.3 baseline; CI and installed acceptance pending)
+**Feature-branch candidate:** `0.9.5.6` (restored 0.9.4.3 baseline; exact-source CI PASS, installed lock probe PASS and live E2E 14/14 PASS; accepted as development baseline only)
 **Previous experimental analysis build:** `0.9.5.5` (CI PASS; two installed aggregate verification probes PASS; monolithic OA implementation discontinued)
 **Previous candidate:** `0.9.4.3` (CI PASS; live HA E2E 14/14 PASS; scope and limitations below)  
 **Previous diagnostic runtime baseline:** `0.9.4.1` (CI, runtime upgrade and 23/23 diagnostic Action passed)    
@@ -646,3 +646,34 @@ ST-034 follow-up (2026-12-11): exact-source CI [#174](https://github.com/Combina
 ST-035: **NOT TESTED at source commit.** Restore the exact installed 0.9.4.3 source and active regression scripts (runtime commit `24324dcd4bfe83cfa6e8b5eb05d92a1359cde679`, identical integration/test files at documentation commit `012da18a8a96f474a17f131d4c2d53bf736f35c5`) except the integration version. Verify exact Git blob identity for all other integration files, scripts and workflow. Compare required schema constants; verify no storage-format change and no new ownership behavior. Retain the existing lock probe, 14 E2E scenarios, static/native/disposable-bucket CI and exact package validation. No monolithic OA Action or dependent tests in active source; reference their historical implementation and results in ST-029–034. No new OA design, conflict policy or timestamp fix in this build.
 
 Installed acceptance: after independent backup, confirm idle/no interrupted jobs; replace integration files and reload/restart as appropriate. Confirm setup, correct version, Ledger verification, existing metadata and Ignore List retained. Run the existing `run_test` lock probe, `run_e2e` migration_rename smoke, then `run_e2e` all with explicit test-write authorization only in the approved test environment. Require 14/14 PASS and verified cleanup of generated fixtures; compare with the 0.9.4.3 baseline. Record actual CI, setup and installed results separately. No reset expected for valid compatible stores; stop for unexpected admission/recovery failures. The old 0.9.4.3 conflict and recovery limitations remain; tests do not establish production acceptance.
+
+
+ST-035 follow-up — observed 2026-12-11; documented 2026-12-14:
+
+| Check | Result | Evidence |
+|---|---|---|
+| Source restoration | PASS | Exact Git blob comparison with runtime reference `24324dc`: only `const.py` and `manifest.json` differ within integration, scripts and CI workflow; version constants only. Required persistent schema versions unchanged. |
+| CI | PASS | [#178](https://github.com/Combinatix/entity-history-migrator/actions/runs/48751722327), exact source [c7d7045](https://github.com/Combinatix/entity-history-migrator/commit/c7d7045578b255ab22d09e9d189fdd38bb3941da); validate, native-ha-compatibility and package all successful. |
+| Installed setup | PASS | Owner reported installation; private TraceLog shows two SETUP DONE records for 0.9.5.6 at 12:00:37 and 12:02:28 UTC. |
+| Live lock contention | PASS | Owner-provided Action response, run `a248d6f13876`, 1/1; two completed contenders, peak active 1, 10 s hold, 10.001 s waiter time, no errors; elapsed 10.004 s. |
+| Live E2E all | PASS | Private TraceLog run `556e092029dc`, 12:12:21.147677–12:19:48.497193 UTC (447.350 s wall interval), 14/14 PASS; sixteen distinct fixture cleanup verifications. |
+| Frontend response for full E2E | Accepted limitation | Owner reported `Failed to perform the action entity_history_migrator.run_e2e. undefined` after several minutes. Server-side trace continued and ended DONE PASS passed=14/14. Timeout/transport failure suspected, not independently established. The owner explicitly decided to leave the diagnostic implementation unchanged and use TraceLog to verify long runs. Do not interpret the stale lock-test response as the E2E response. |
+
+| E2E scenario | Result | Elapsed (s) |
+|---|---|---:|
+| `migration_rename` | PASS | 15.332 |
+| `migration_repeated_rename` | PASS | 26.570 |
+| `migration_rename_back` | PASS | 39.585 |
+| `migration_rapid_rename` | PASS | 14.144 |
+| `migration_delete` | PASS | 6.356 |
+| `migration_keep` | PASS | 12.692 |
+| `migration_restore` | PASS | 12.733 |
+| `migration_restore_rename` | PASS | 19.652 |
+| `orphanic_scan` | PASS | 39.374 |
+| `orphanic_ignore` | PASS | 46.720 |
+| `orphanic_clear` | PASS | 49.449 |
+| `orphanic_clear_selected` | PASS | 59.450 |
+| `orphanic_restore` | PASS | 48.473 |
+| `orphanic_invalidation` | PASS | 56.816 |
+
+The full suite includes the rename smoke scenario; a separate standalone smoke invocation, independent backup confirmation, and a complete before/after comparison of retained production metadata and Ignore List were not separately evidenced in this report. Native Repair UI confirmation, tracked foreign conflict resolution, actual Orphanic deletion, cross-generation/bucket identity mismatch, and full interrupted-write/crash recovery remain outside these acceptance results. The owner accepted 0.9.5.6 as the starting point for the new OA design. No release, reset or new build is implied. Private raw logs and fixture identities are not committed.

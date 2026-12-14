@@ -42,7 +42,7 @@ In the 23.071957-second monitoring gap, the counter continued incrementing. The 
 
 ## Next session — prepare 0.9.4
 
-The governing design is [ROADMAP](../../ROADMAP.md#094--ownership--conflict-resolution-planned) and the [planned architecture](../DEVELOPER_GUIDE.md#planned-architecture-changes). Owner reconfirmed the simple rule: migrate proven own history automatically only when safe; present relevant Unknown or Foreign history for an explicit decision; no actual records means no gap Repair. The gap test validates the need for that rule. A compatible Unknown gap may be offered Merge, Archive or Delete, without treating temporal continuity as proof of ownership. Resolve precise action semantics, evidence, revalidation, priority, durable checked/adoption state and collision safety before implementation.
+The governing design is [ROADMAP](../../ROADMAP.md#095--ownership--conflict-resolution-staged-implementation) [^roadmap-link] and the [planned architecture](../DEVELOPER_GUIDE.md#planned-architecture-changes). Owner reconfirmed the simple rule: migrate proven own history automatically only when safe; present relevant Unknown or Foreign history for an explicit decision; no actual records means no gap Repair. The gap test validates the need for that rule. A compatible Unknown gap may be offered Merge, Archive or Delete, without treating temporal continuity as proof of ownership. Resolve precise action semantics, evidence, revalidation, priority, durable checked/adoption state and collision safety before implementation.
 
 Owner also requested trace messages including the actual Ledger measurement name:
 
@@ -61,3 +61,5 @@ This logging change is planned for 0.9.4; not implemented. Do not publish actual
 ## Handover verification addendum — 2026-12-06
 
 The corrected source/test baseline CI [47712602797](https://github.com/Combinatix/entity-history-migrator/actions/runs/47712602797) was subsequently observed complete: validate PASS and native-ha-compatibility PASS. The initial checkpoint commit `2bd30cf7326d7b5c6e480326ddcb0ac1eea3be00` changes only documentation relative to that passing test commit. Its workflow [47712778050](https://github.com/Combinatix/entity-history-migrator/actions/runs/47712778050) was still in progress at verification. All integration files are identical to the runtime-tested commit; verify the latest documentation HEAD workflow on resumption. Full database content verification remains outstanding.
+
+[^roadmap-link]: Link maintenance, 2026-12-14: the original `#094--ownership--conflict-resolution-planned` heading was superseded by the staged ownership milestone; the link now points to its current successor. The historical decisions and evidence above are unchanged.

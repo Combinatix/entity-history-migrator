@@ -1,76 +1,42 @@
 # Entity History Migrator
 
-A [Home Assistant](https://www.home-assistant.io/) integration that automatically renames historical data in InfluxDB when an Entity ID changes, keeping its history under the new ID.
+A [Home Assistant](https://www.home-assistant.io/) integration that migrates InfluxDB history when an Entity ID changes.
 
-**Current source version: 0.9.5.6 (restored 0.9.4.3 baseline, not a public release).**
+**Current version: 0.9.5.6 — development baseline, not a public release.**
 
 ## Features
 
-### Migrator
+- **Migrator:** automatic migration of proven owned history after a rename, native Repairs for detected conflicts (Delete, Archive or Ignore), and optional Keep/Delete decisions for deleted entities.
+- **Orphanic:** read-only detection of history without a corresponding Registry or State Machine entity, manual Scan, aggregated Repairs and a persistent Ignore List.
 
-- Migrates history within recorded ownership intervals after a rename.
-- Records Create, Rename, Delete, Restore and initial observations of existing entities. Monitoring sessions and a persistent heartbeat delimit unobserved gaps; only Known intervals enter automatic migration plans. Unknown intervals are retained for later conflict resolution, not automatically migrated or deleted. Pre-baseline history is not automatically owned; broader conflicts remain under development.
-- Uses native Home Assistant Repairs to resolve history conflicts: Delete, Rename historical data (archive), or Ignore. Merge is disabled in this development build; the new ownership decision policy remains deferred.
-- Offers a Keep/Delete decision for historical data when an entity is deleted, if enabled.
+Merge and Orphanic history deletion are disabled. History conflicts outside the analyzed migration windows may go undetected ([Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2)).
 
-Current conflict detection is limited to the analyzed migration windows. Foreign or unknown target history outside these windows can escape detection. See [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2).
+## Installation and configuration
 
-### Orphanic
+Requires one enabled Home Assistant InfluxDB v2 config entry at setup, with suitable access to its organization and bucket. EHM reuses the linked connection.
 
-- Detects stored history whose Entity ID is absent from both the Entity Registry and State Machine.
-- Provides a manual scan, an aggregated Repairs issue and a persistent Ignore List.
-- **Read-only:** actual Orphanic history deletion is not implemented.
-
-Open **Settings → Devices & services → Devices → Orphanic → Scan**. Review findings in Repairs. **Recheck again** rescans; **Clear Scan** clears only the scan results. Migrator work or unresolved Repairs can block scans. Reload or restart clears results but retains the Ignore List.
-
-## Requirements
-
-- At installation, exactly one enabled Home Assistant InfluxDB v2 config entry with URL, organization, bucket and token.
-- Credentials permitting access to the configured organization and bucket, including the operations you intend to use.
-
-EHM links to the existing InfluxDB config entry and reuses its token. Home Assistant installs the declared Python dependency.
-
-## Installation
-
-1. Copy the `custom_components/entity_history_migrator` directory into `/config/custom_components/` in Home Assistant.
+1. Copy `custom_components/entity_history_migrator` into `/config/custom_components/`.
 2. Restart Home Assistant.
-3. Open **Settings → Devices & services → Add Integration**.
-4. Search for **Entity History Migrator** and follow the setup flow.
+3. Open **Settings → Devices & services → Add Integration → Entity History Migrator**.
 
-Manual installation is supported. The repository has not been submitted to or independently validated by HACS.
+Manual installation only; HACS publication and compatibility have not been independently validated. For replacement installations, back up first and ensure there is no interrupted operation. Replace the integration directory, not HA storage or history.
 
-For an upgrade involving a changed module layout, remove the previous integration directory before copying the replacement. Do not remove Home Assistant `.storage` files. The development-only 0.9.3 cutover requires the explicitly approved manual reset of EHM Timeline, Journal and Monitoring, with the old active Ledger ignored, as described in the [Developer Guide](docs/DEVELOPER_GUIDE.md#093--instance-ledger-cutover). Preserve entity history, archived Ledger measurements, HA instance ID and Orphanic Ignore List. This is not a general upgrade procedure.
-
-**The current build requires Journal schema 4 and Ledger schema 2.** The restored 0.9.4.3 baseline and 0.9.5.5 use the same persistent schemas. No routine metadata reset is expected for a compatible, idle installation; back up history and metadata and resolve any interrupted operations before replacing the integration. Timeline, Monitoring and Orphanic retain schema 1. Incompatible older metadata blocks setup and exposes a native EHM Reset Repair where a safe reset can be established. Review the exact scope, make an independent database backup, then explicitly confirm backup/reset. The affected metadata is backed up under `/config/ehm_metadata_backups/`; the active instance Ledger only may be removed, never entity history or other Ledgers. The coordinated ownership reset preserves the Orphanic Ignore List. Future schemas, unresolved operations and missing/corrupt ownership evidence require manual recovery. Development acceptance in an isolated environment is still required; no production upgrade is implied.
-
-## Configuration
-
-- **Configure → Settings → General** — inherited connection information and optional Trace logging to `/config/entity_history_migrator.log`.
-- **Configure → Settings → Migrator** — rename settling delay (0–3600 seconds, default 60) and optional deletion Repairs.
-- **Configure → Orphanic — Manage Ignore List** — remove ignored Entity IDs; a scan is requested subject to the gate.
-
-See the [Developer Guide](docs/DEVELOPER_GUIDE.md) for [diagnostic Actions](docs/DEVELOPER_GUIDE.md#diagnostic-tests) and [Orphanic](docs/DEVELOPER_GUIDE.md#orphanic) behavior.
+Use **Configure → Settings** for migration delay, deletion Repairs and Trace logging. Use the **Orphanic** device's **Scan** button to inspect orphaned history; review findings in Repairs. Clear Scan does not delete history.
 
 ## Data safety
 
-**Migrator can modify and delete historical records in InfluxDB.**
+**Migrator modifies and can delete history in InfluxDB.** Test in a disposable bucket and make an independent backup before enabling writes. Review the approved scope and counts before confirming a Repair. Displayed first/last timestamps describe the alias's history, not necessarily the affected write intervals.
 
-- Back up the target bucket before using migration actions.
-- Test first against a dedicated disposable bucket.
-- Review Entity IDs, counts, units and time ranges in Repairs before confirming an operation.
+Compatible metadata is retained. Incompatible metadata blocks setup; never reset stores merely to upgrade. See [storage admission and reset](docs/DEVELOPER_GUIDE.md#094--shared-journal-and-storage-schema-validation) before any explicitly approved reset. Migration count verification is not proof of exact data equality.
 
-Merge is disabled in this build. Delete and archive require confirmation. Migration verifies record counts, not full data equality. Validation does not guarantee database-operation safety. See [TESTS.md](TESTS.md) for verified behavior, known failures and outstanding runtime checks.
+See [TESTS.md](TESTS.md) for verified behavior and remaining limitations.
 
-## Project documentation
+## Documentation
 
-- [Developer Guide](docs/DEVELOPER_GUIDE.md) — source structure, architecture, Migrator, Orphanic, backend and planned design.
-- [ROADMAP.md](ROADMAP.md) — planned milestones.
-- [CONTRIBUTING.md](CONTRIBUTING.md) — development and validation.
-- [AGENTS.md](AGENTS.md) — AI development entry point.
-- [CHANGELOG.md](CHANGELOG.md) — version history.
-- [TESTS.md](TESTS.md) — test register.
-- [Development checkpoints](docs/checkpoints/) — historical handovers.
-- [GitHub Issues](https://github.com/Combinatix/entity-history-migrator/issues) — bugs and ideas.
+- [Developer Guide](docs/DEVELOPER_GUIDE.md) — technical reference and [diagnostic Actions](docs/DEVELOPER_GUIDE.md#diagnostic-tests).
+- [CONTRIBUTING.md](CONTRIBUTING.md) — development policy; [AGENTS.md](AGENTS.md) — AI entry point.
+- [ROADMAP.md](ROADMAP.md) — milestones; [CHANGELOG.md](CHANGELOG.md) — version history.
+- [TESTS.md](TESTS.md) — test evidence; [GitHub Issues](https://github.com/Combinatix/entity-history-migrator/issues) — known issues.
 
 ## License
 
