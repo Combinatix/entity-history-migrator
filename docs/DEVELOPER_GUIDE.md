@@ -1,12 +1,12 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.5.7 · **Updated:** 2026-12-14
+**Source candidate:** 0.9.5.8 · **Updated:** 2026-12-14
 
 Technical reference for the current source, architectural constraints and planned design. [ROADMAP](../ROADMAP.md) owns milestone status; [TESTS](../TESTS.md) owns evidence; [CONTRIBUTING](../CONTRIBUTING.md) owns development policy. The three parts below distinguish implemented behavior, architectural rules and planned or open work.
 
 ## Current Architecture
 
-This part describes the implemented 0.9.5.7 source. Design constraints and future behavior are documented separately below.
+This part describes the implemented 0.9.5.8 source. Design constraints and future behavior are documented separately below.
 
 ### Architecture
 
@@ -15,12 +15,12 @@ EHM contains two Home Assistant devices/modules: Migrator and Orphanic, with a s
 ```mermaid
 flowchart TD
     EHM[Entity History Migrator]
-    EHM --> M[Migrator: history ownership management]
+    EHM --> M[MigratorManager: history ownership management]
     EHM --> O[Orphanic: orphaned history detection]
     M --- T[Timeline]
     M --- MC[Monitoring coverage]
     MC --- T
-    M --- J[Journal]
+    M --> J[Journal: persistent work queue]
     M --- L[Ledger logic]
     M --- OW[Ownership]
     M --- R[Migrator Repairs]
@@ -28,7 +28,8 @@ flowchart TD
     O --- C[Scan cache]
     O --- I[Ignore List]
     O --- OR[Orphanic Repairs]
-    M --> W[Worker: history operation execution]
+    J --> W[Worker: history operation execution]
+    W --> J
     W --> B[History Backend]
     S --> B
     B --> DB[(InfluxDB)]
@@ -52,6 +53,7 @@ entity_history_migrator/
 ├── repairs.py
 ├── sensor.py, button.py, binary_sensor.py
 ├── migrator/
+│   ├── manager.py
 │   ├── timeline.py
 │   ├── monitoring.py
 │   ├── journal.py
@@ -91,7 +93,7 @@ Home Assistant entry points and shared execution helpers reside at the integrati
 
 Startup snapshots current active Registry entries through HA interfaces and batches Baseline events for identities absent from Timeline. A listener captures entry snapshots and buffers notifications during reconciliation. Known identities missing from the snapshot or using a different alias are recorded with explicitly estimated observation boundaries; no dependency on deleted Registry entries or direct reading of HA internal files. Global monitoring coverage delimits the gaps even if the alias appears unchanged. Intermediate aliases cannot be reconstructed. Failed lifecycle processing invalidates coverage and pauses new Worker jobs and scans until reload.
 
-Setup and unload are handled in `__init__.py`; see [TraceLog](#tracelog) for callback timing.
+The listener records Timeline facts before calling `MigratorManager` for the existing Rename, Delete and Restore responses. Setup reconciliation uses the same manager for existing Journal and deletion metadata actions, without changing startup order. Ordinary Create still records only a lifecycle fact. Setup and unload are handled in `__init__.py`; see [TraceLog](#tracelog) for callback timing.
 
 #### Configuration and HA platforms
 
@@ -101,11 +103,23 @@ Setup and unload are handled in `__init__.py`; see [TraceLog](#tracelog) for cal
 - `repairs.py`: HA Repairs entry point dispatches to Migrator conflict/deletion flows or Orphanic.
 - `strings.json`, `translations/en.json`: English UI text. See [CONTRIBUTING](../CONTRIBUTING.md#7-repairs-text-and-translations) for translation rules.
 
-#### Worker
+#### Migrator Manager and Worker
 
-**Location:** `worker.py`
+**Locations:** `migrator/manager.py` and `worker.py`
 
-Worker claims Journal jobs, analyzes history, executes writes and verifies counts. Priority:
+```mermaid
+flowchart TD
+    M[MigratorManager] -->|Register and analyze requests| J[Journal: persistent work queue]
+    J -->|Claimed approved plan| W[Worker]
+    W -->|Execution result| J
+    W --> B[HistoryBackend]
+```
+
+Journal is the authoritative persistent queue, including approval, immutable write scope and operation identity. MigratorManager coordinates the existing single sequential processing loop, claims Journal jobs and hands admitted write requests to Worker. Worker validates, executes and verifies the plan and records the outcome through Journal and Ledger. There is no independent second processing loop.
+
+Manager public methods: `async_on_rename(event, reconciled=False)`, `async_on_delete(event, reconciled=False)`, `async_on_restore(event)`, `async_reconcile_deletions()`, `async_run()` and `blocking_reason(registry_changes_in_progress)`. The first two preserve the separate startup and live paths. The manager owns no additional persistent data. It delegates to the existing Timeline, Journal, backend and Repairs; analysis and classification retain the existing algorithms.
+
+Worker public execution functions are `async_execute_claimed_write(...)` and `async_execute_deletion(...)`. The latter runs under the manager's existing history lock and propagates errors for the unchanged deletion decision handling. Neither chooses a conflict resolution. Shared claim/Registry checks reside in helpers. The existing reload-stable lifetime lock now surrounds the manager loop. Priority:
 
 1. Approved archival.
 2. Approved removal of conflicting history.
@@ -121,7 +135,7 @@ See [Migrator](#migrator) for analysis and write rules. Orphanic deletion is not
 
 #### Synchronization and shared helpers
 
-Worker, Registry Listener, startup reconciliation and Repairs share a reload-stable `history_lock` for history operations, including verification and Ledger writes. Executor mutations drain before lock release on cancellation. Timeline and Journal have separate locks; lifecycle recording can continue during history work. `worker_lock` protects Worker lifetime. No lock is held merely while waiting for the next job. This does not protect against external writers or replace crash recovery.
+MigratorManager, Worker, startup reconciliation and Repairs share a reload-stable `history_lock` for history operations, including verification and Ledger writes. Executor mutations drain before lock release on cancellation. Timeline and Journal have separate locks; lifecycle recording can continue during history work. `worker_lock` protects the single processing loop across reloads. No lock is held merely while waiting for the next job. This does not protect against external writers or replace crash recovery.
 
 `helpers.py` provides `async_history_operation()`, `async_run_write()`, `unit_classes()` and `format_timestamp()`. The history operation and executor helpers enforce the synchronization described above; unit and timestamp helpers centralize HA-specific formatting and compatibility checks.
 
@@ -250,7 +264,7 @@ Intervals are half-open `[start, stop)`; observed Delete–Restore gaps are unow
 
 #### Automatic migration
 
-Worker derives Known closed intervals for the current identity and resolves physical locations through Ledger. It skips removed segments and treats segments already stored under the target alias as trusted. Unknown candidates are logged as `UNKNOWN WINDOW action=deferred` and stored in Journal; no Unknown source record queries or revised ownership Conflict Repair are enabled in the current baseline. Persisted write windows must match a derived Known interval and may not expand their approved scope. Missing write plans are rejected rather than reconstructed.
+MigratorManager derives Known closed intervals for the current identity and resolves physical locations through Ledger. It skips removed segments and treats segments already stored under the target alias as trusted. Unknown candidates are logged as `UNKNOWN WINDOW action=deferred` and stored in Journal; no Unknown source record queries or revised ownership Conflict Repair are enabled in the current baseline. Persisted write windows must match a derived Known interval and may not expand their approved scope. Missing write plans are rejected rather than reconstructed.
 
 | Analysis result | Decision |
 |---|---|
@@ -297,7 +311,7 @@ Respect already admitted approvals within their pre-deletion scope; restoration 
 
 Diagnostics in `migrator/status.py` count revisions, not windows: Queued and Failed count current revisions; Completed and Skipped count retained terminal entries (Skipped = ignored + no_source). Queued excludes unresolved conflicts.
 
-`blocking_reason()` evaluates current migration states, open Migrator Repairs and storage-scoped deletion requests; the integration also blocks scans during lifecycle processing. See [Manual scan and Recheck again](#manual-scan-and-recheck-again).
+`migrator/status.py::blocking_reason()` evaluates current migration states, open Migrator Repairs and storage-scoped deletion requests; `MigratorManager.blocking_reason()` also blocks scans during lifecycle processing or unreliable monitoring. See [Manual scan and Recheck again](#manual-scan-and-recheck-again).
 
 ### Orphanic
 
@@ -444,7 +458,7 @@ Pre-baseline and monitoring-gap history follow the same Unknown rules. Unknown h
 
 Journal primarily controls Worker admission, scheduling, persisted approvals, precise write plans, progress and recovery; it is not primarily an operation archive or a second ownership authority. Use a distinct operation UUID, shared across Journal and associated Ledger snapshots. Timeline event ID identifies the lifecycle event, not the operation: one event may require several independent operations. A single operation may affect many segments; a segment may be affected by many operations.
 
-Worker obtains current segment states, verifies the physical scope, persists the approved plan and IDs in Journal before writes, performs and verifies the operation, appends the resulting snapshots, then marks completion in Journal. Retry must reuse the persisted identifiers and plan. Do not assume database writes and local storage saves are atomic together. Retain sufficient operation/segment provenance for eventual Operation History and safe Undo eligibility; those UIs and reverse operations remain deferred.
+Journal persists the claimed approved plan and IDs before writes; MigratorManager dispatches the admitted job. Worker obtains current segment states, verifies the physical scope, performs and verifies the operation, appends the resulting snapshots, then marks completion in Journal. Retry must reuse the persisted identifiers and plan. Do not assume database writes and local storage saves are atomic together. Retain sufficient operation/segment provenance for eventual Operation History and safe Undo eligibility; those UIs and reverse operations remain deferred.
 
 #### Whole-segment operation safety
 

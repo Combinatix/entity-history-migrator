@@ -125,13 +125,15 @@ def main() -> int:
     base_text = (COMPONENT / "backends" / "base.py").read_text(encoding="utf-8")
     flux_text = (COMPONENT / "backends" / "influxdb_flux.py").read_text(encoding="utf-8")
     integration_text = (COMPONENT / "__init__.py").read_text(encoding="utf-8")
+    migrator_text = (COMPONENT / "migrator" / "manager.py").read_text(encoding="utf-8")
     check(
         "def list_physical_history(" in base_text
         and "def list_physical_history(" in flux_text
         and "self._backend.list_physical_history" in orphanic_text
         and "scan_gate=_orphanic_scan_gate" in integration_text
-        and "return blocking_reason(hass, journal, timeline, backend.storage_identity)" in integration_text
-        and "if registry_changes_in_progress:" in integration_text
+        and "return migrator.blocking_reason(registry_changes_in_progress)" in integration_text
+        and "return blocking_reason(" in migrator_text
+        and "if registry_changes_in_progress:" in migrator_text
         and "self._storage_identity = backend.storage_identity" in orphanic_text
         and "InfluxDBClient" not in orphanic_text
         and "query_api" not in orphanic_text
@@ -265,7 +267,7 @@ def main() -> int:
     )
     check(
         'module: str = "Migrator"' in trace_text
-        and 'module="EHM"' in worker_text
+        and 'module="EHM"' in migrator_text
         and '[{module}] {message}' in trace_text
         and 'self._trace.async_write(message, module="Orphanic")' in orphanic_text
         and 'await self._async_trace("SCAN START")' in orphanic_text
@@ -311,7 +313,7 @@ def main() -> int:
         and not (COMPONENT / "orphanic.py").exists()
         and not (COMPONENT / "migrator_status.py").exists()
         and all((COMPONENT / "migrator" / name).is_file()
-                for name in ("__init__.py", "timeline.py", "journal.py", "ledger.py", "ownership.py", "monitoring.py", "status.py", "repairs.py"))
+                for name in ("__init__.py", "manager.py", "timeline.py", "journal.py", "ledger.py", "ownership.py", "monitoring.py", "status.py", "repairs.py"))
         and all((COMPONENT / "orphanic" / name).is_file()
                 for name in ("__init__.py", "manager.py", "repairs.py")),
         "Module layout separates Migrator and Orphanic without legacy files",
@@ -336,10 +338,11 @@ def main() -> int:
         "async_close_restored_deletion" in repairs_text
         and "timeline.restoration_for_deletion(event)" in repairs_text
         and "allow_new=lambda:" in repairs_text
-        and "restored_closed = await _async_resolve_restoration(deletion_event)" in integration_text
-        and "await _async_resolve_restoration(latest)" in integration_text
-        and "not await _async_resolve_restoration(timeline_event)" in integration_text
-        and "ENTITY RESTORATION" in integration_text,
+        and "restored_closed = await self._async_resolve_restoration(deletion_event)" in migrator_text
+        and "await self._async_resolve_restoration(latest)" in migrator_text
+        and "not await self._async_resolve_restoration(timeline_event)" in migrator_text
+        and "ENTITY RESTORATION" in migrator_text
+        and "await migrator.async_on_restore(recorded)" in integration_text,
         "Restoration reconciles old, live and late deletion issues; stale approvals guarded",
     )
     for key, title in (
@@ -349,6 +352,18 @@ def main() -> int:
     ):
         check(strings["issues"][key]["fix_flow"]["step"]["init"]["title"] == title,
               f"Consistent Repair dialog title: {key}")
+
+    check(
+        "class MigratorManager:" in migrator_text
+        and "async def _async_processing_loop(" in migrator_text
+        and "async def _async_processing_loop(" not in worker_text
+        and "def _classify(" in migrator_text
+        and "def _classify(" not in worker_text
+        and "async def async_execute_claimed_write(" in worker_text
+        and "async def async_execute_deletion(" in worker_text
+        and "migrator.async_run()" in integration_text,
+        "Migrator coordinates one Journal loop; Worker executes admitted operations",
+    )
 
     navigation_tests = runpy.run_path(str(ROOT / "scripts" / "test_entity_navigation.py"))
     navigation_tests["run_tests"](COMPONENT)

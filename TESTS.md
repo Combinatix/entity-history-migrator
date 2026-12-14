@@ -1,8 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-14 (0.9.5.7 single integration version source)  
+**Last updated:** 2026-12-14 (0.9.5.8 Migrator architecture refactoring)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.7` (single manifest version source; exact-source CI and installed acceptance pending)
+**Feature-branch candidate:** `0.9.5.8` (architecture refactoring; exact-source CI and installed acceptance pending)
+**Previous candidate:** `0.9.5.7` (single manifest version source; installed acceptance not recorded)
 **Previous verified development baseline:** `0.9.5.6` (exact-source CI PASS, installed lock probe PASS and live E2E 14/14 PASS)
 **Previous experimental analysis build:** `0.9.5.5` (CI PASS; two installed aggregate verification probes PASS; monolithic OA implementation discontinued)
 **Previous candidate:** `0.9.4.3` (CI PASS; live HA E2E 14/14 PASS; scope and limitations below)  
@@ -683,3 +684,7 @@ The full suite includes the rename smoke scenario; a separate standalone smoke i
 ### 0.9.5.7 — Single integration version source
 
 ST-036: **NOT TESTED at source commit.** Static validation executes the production `const.py` with its HA Platform dependency stubbed and requires VERSION to equal the repository manifest. It also executes an unchanged copy against two different temporary manifests and requires both values to follow the changed manifest. Native HA compatibility imports the real module, verifies equality with its neighboring manifest and retains native four-component version ordering and diagnostic Action selector tests. Run existing CI regressions and package the exact validated source; the workflow and all existing E2E scenarios are unchanged. No schema or history-write change. Installed acceptance: confirm HA displays 0.9.5.7, TraceLog SETUP DONE reports the same version, and a diagnostic export reports 0.9.5.7. Reuse the existing read-only lock probe if desired. Do not claim a new installed E2E pass from the earlier 0.9.5.6 evidence. No automatic reset or new live write test is required by this change.
+
+### 0.9.5.8 — Migrator architecture refactoring
+
+ST-037: **NOT TESTED at source commit.** Preserve all existing static, isolated, native HA and disposable InfluxDB tests, adapting references to the moved orchestration. The write-plan and physical segment execution bodies remain unchanged. The shared claim guards move to helpers; the manager retains the existing reload-stable lifetime lock, shared history lock, retry/priority rules and failure handling. Isolated recovery tests cover an interrupted source DELETE, ambiguous unverified COPY, deletion intent with remaining data, completed operation replay, approved conflict Delete/Archive and deletion Repair recovery. Additional manager dispatch and interruption assertions are required to establish orchestration equivalence. Exact-source CI/package and installed acceptance must be recorded separately. Installed acceptance: startup/reload, existing read-only lock probe, all fourteen E2E scenarios in a disposable bucket, and controlled interruption/restart scenarios (analysis, verified COPY, DELETE before Ledger commit, Ledger completion before Journal completion, Archive, deletion Repair and reload during write). Do not interrupt or perform destructive tests on production history. No schema change or reset required for compatible metadata.

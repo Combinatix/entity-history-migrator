@@ -236,6 +236,43 @@ def run_tests(component: Path):
         assert backend.count_all_history("sensor.a") == 10
         assert all(mutation[0] != "delete" for mutation in backend.mutations)
 
+        # Interrupt at durable checkpoints, then resume with the identical plan.
+        original_append = Backend.append_ledger_entry
+        for action, checkpoint in (
+            ("ready", "copy_count_verified:"),
+            ("ready", "migration_complete"),
+            ("custom_target", "archive_copy_count_verified:"),
+            ("custom_target", "target_cleared:"),
+        ):
+            backend = Backend()
+            sid = seed(backend)
+            plan = job(sid, conflict=3 if action == "custom_target" else 0)
+            if action == "custom_target":
+                backend.data["sensor.b", start, stop] = 3
+            def append_then_interrupt(row):
+                original_append(backend, row)
+                if row["marker"].startswith(checkpoint):
+                    backend.append_ledger_entry = lambda row: original_append(backend, row)
+                    raise Interrupted()
+            backend.append_ledger_entry = append_then_interrupt
+            try:
+                await process(backend, plan, Journal(), action)
+            except Interrupted:
+                pass
+            else:
+                raise AssertionError(f"Expected interruption at {checkpoint}")
+            resumed = Journal()
+            await process(backend, plan, resumed, action)
+            assert resumed.completed and not resumed.error, resumed.error
+            assert latest(backend, sid)["segment_revision"] == 2
+            assert latest(backend, sid)["operation_id"] == plan["operation_id"]
+            assert backend.count_all_history("sensor.a") == 0
+            assert backend.count_all_history("sensor.b") == 10
+            assert backend.count_all_history("sensor.archive") == (3 if action == "custom_target" else 0)
+            assert backend.mutations.count(("copy", "sensor.a", "sensor.b")) == 1
+            if action == "custom_target":
+                assert backend.mutations.count(("copy", "sensor.b", "sensor.archive")) == 1
+
         # A crash with durable deletion intent but still-populated source
         # is ambiguous: the source might have been recreated. Do not retry DELETE.
         backend = Backend()

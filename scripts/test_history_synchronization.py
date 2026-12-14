@@ -239,21 +239,26 @@ def run_tests(component: Path):
     asyncio.run(asyncio.wait_for(exercise(), 20))
 
     worker = component / "worker.py"
-    source = worker.read_text(encoding="utf-8")
-    assert source.count("await _async_process_claimed_write(") == 1
+    source = (component / "migrator" / "manager.py").read_text(encoding="utf-8")
+    worker_source = worker.read_text(encoding="utf-8")
+    assert source.count("await async_execute_claimed_write(") == 1
     assert source.index("journal.async_claim_custom_target_for_write") < source.index("journal.async_claim_delete_for_write") < source.index("journal.async_claim_ready_for_write")
     assert "async with async_history_operation(" in source
-    assert "_async_process_analysis(hass, entry, timeline, journal, trace, backend, job)" in source
+    assert "await self._async_process_analysis(job)" in source
+    assert "async with async_history_operation(" in worker_source
+    assert 'self._hass.data.setdefault(f"{DOMAIN}.worker_lock", asyncio.Lock())' in source
     assert "async with lock:" in source  # lifetime lock retained
     integration = (component / "__init__.py").read_text(encoding="utf-8")
-    assert integration.count("async with async_history_operation(") == 3
+    assert integration.count("async with async_history_operation(") == 1
+    assert source.count("async with async_history_operation(") == 4
+    assert integration.index("await migrator.async_reconcile_deletions()") < integration.index("await _async_drain_registry_events()")
     assert integration.index("backend.initialize_ledger") < integration.index("await timeline.async_append_baselines(")
     assert 'source=Startup action=initialize_ledger' in integration
     # Setup timer starts before any backend or store work; Worker retains its
     # independent lifecycle markers, without a second session separator.
     assert integration.index("started = monotonic()") < integration.index("backend = create_backend(")
     assert integration.index("*** SETUP START ***") < integration.index("backend = create_backend(")
-    assert integration.index("*** SETUP DONE ***") > integration.index("entry.async_create_background_task(\n        hass,\n        async_worker(")
+    assert integration.index("*** SETUP DONE ***") > integration.index("entry.async_create_background_task(\n        hass,\n        migrator.async_run()")
     assert 'trace.async_write("_" * 78' not in source
     # Execute the real unload callback with isolated HA stubs.
     async def verify_unload():
@@ -317,15 +322,15 @@ def run_tests(component: Path):
             raise AssertionError("claimed archive target accepted")
         occupied.clear()
 
-    scope = extract(worker, {"_claimed_job_current"}, {
-        "_registry_target_is_current": lambda hass, reg, alias: alias == "sensor.current"
+    scope = extract(component / "helpers.py", {"claimed_job_current"}, {
+        "registry_target_is_current": lambda hass, reg, alias: alias == "sensor.current"
     })
     claim = {"registry_entry_id": "id", "timeline_event_id": "revision",
              "new_entity_id": "sensor.current", "status": "migrating"}
     latest = ["revision"]
     timeline = SimpleNamespace(latest_rename_revision=lambda _: latest[0])
     journal = SimpleNamespace(current_entries=lambda _: [claim])
-    check = scope["_claimed_job_current"]
+    check = scope["claimed_job_current"]
     assert check(None, timeline, journal, claim, "migrating")
     latest[0] = "new_revision"
     assert not check(None, timeline, journal, claim, "migrating")

@@ -2,6 +2,12 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.8 — 2026-12-14 — Migrator architecture refactoring
+
+- Add MigratorManager for lifecycle responses, existing history analysis, classification, sequential Journal dispatch and deletion decision coordination. Keep the Registry Listener responsible for capture, ordering, Timeline and Monitoring.
+- Retain Worker as the executor of persisted approved plans, including existing validation, COPY/DELETE, Ledger evidence and recovery; share claim validation without duplicating algorithms. Keep the same reload-stable locks, ordering, error handling and storage schemas.
+- Update architecture and regression references. No new ownership logic, Create/Restore analysis, Merge, Orphanic deletion or reset. Exact-source CI and installed acceptance are tracked separately in TESTS.
+
 ## 0.9.5.7 — 2026-12-14 — Single integration version source
 
 - Use `manifest.json` as the sole manually maintained integration version. `const.VERSION` reads the neighboring manifest at import, preserving existing consumers in TraceLog and diagnostics; packaging already uses the manifest. No fallback or second version literal.

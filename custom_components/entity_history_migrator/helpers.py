@@ -12,6 +12,8 @@ from .const import DOMAIN
 from .trace import HISTORY_TRACE
 
 from homeassistant.components.sensor import UNIT_CONVERTERS
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 
@@ -117,3 +119,26 @@ async def async_run_write(hass, action, *args):
         if not work.cancelled():
             work.exception()  # Retrieve a late failure before propagating cancellation.
         raise
+
+
+def registry_target_is_current(
+    hass: HomeAssistant,
+    registry_entry_id: str,
+    target_entity_id: str,
+) -> bool:
+    """Confirm the target still names the same Entity Registry entry."""
+    registry = er.async_get(hass)
+    registry_entry = registry.async_get(target_entity_id)
+    return registry_entry is not None and registry_entry.id == registry_entry_id
+
+
+def claimed_job_current(hass, timeline, journal, job, status: str) -> bool:
+    """Revalidate a detached claim after waiting for another operation."""
+    registry_id = job["registry_entry_id"]
+    revision = job["timeline_event_id"]
+    return (
+        timeline.latest_rename_revision(registry_id) == revision
+        and registry_target_is_current(hass, registry_id, job["new_entity_id"])
+        and any(item["timeline_event_id"] == revision and item["status"] == status
+                for item in journal.current_entries(timeline))
+    )

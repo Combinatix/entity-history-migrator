@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.5.7 (single integration version source, not released)  
+**Current source:** 0.9.5.8 (Migrator architecture refactoring, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-14
 
@@ -9,7 +9,7 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | Baseline accepted; end-to-end safety tests pending |
-| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.5.6 verified development baseline; 0.9.5.7 version-source cleanup awaiting acceptance; new OA design pending |
+| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.5.6 verified development baseline; 0.9.5.8 architecture refactoring awaiting acceptance; new OA design pending |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -70,6 +70,10 @@ Owner-approved return to the tested 0.9.4.3 integration and active regression co
 ### 0.9.5.7 — Single integration version source
 
 Owner-approved service build: derive runtime version from manifest, update validation and establish the Build Checklist. No ownership or migration changes. CI and installed acceptance: ST-036 in TESTS.
+
+### 0.9.5.8 — Migrator architecture refactoring
+
+Owner-approved separation of lifecycle detection, Migrator coordination and Journal-driven Worker execution. Preserve the existing single processing loop, priority, locks, recovery, schemas and all functional behavior. See the [Developer Guide](docs/DEVELOPER_GUIDE.md#migrator-manager-and-worker) and ST-037 in TESTS. New ownership analysis and decision rules remain deferred.
 
 ### Next ownership design (version not yet approved)
 
