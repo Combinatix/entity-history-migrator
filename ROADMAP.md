@@ -75,6 +75,12 @@ Owner-approved service build: derive runtime version from manifest, update valid
 
 Owner-approved separation of lifecycle detection, Migrator coordination and Journal-driven Worker execution. Preserve the existing single processing loop, priority, locks, recovery, schemas and all functional behavior. See the [Developer Guide](docs/DEVELOPER_GUIDE.md#migrator-manager-and-worker) and ST-037 in TESTS. New ownership analysis and decision rules remain deferred.
 
+### Ownership exception cleanup (planned; version not yet approved)
+
+- Remove the redundant Worker-defined `TimelineError` and use the existing `OwnershipTimelineError` from `migrator/ownership.py` directly in MigratorManager and Worker, including rejection of a lifecycle ending with a deleted registry entry.
+- Preserve permanent analysis failure handling, Journal outcomes, write admission and safety checks. The exception name in newly recorded error messages may change. Leave `EntityTimeline`, persistent schemas and migration behavior unchanged.
+- Verify invalid lifecycle and deleted-entry failure paths with regression tests. Obtain approval of implementation scope and build version before changing source.
+
 ### Next ownership design (version not yet approved)
 
 Design the replacement OA from actual callers; see [ownership analysis design](docs/DEVELOPER_GUIDE.md#ownership-analysis-design--open) for the agreed boundaries and open interface decisions. Review exact timestamp comparison improvements separately. Obtain approval of the concrete design, scope and version before any implementation.
