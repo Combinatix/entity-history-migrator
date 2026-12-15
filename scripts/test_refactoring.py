@@ -511,7 +511,7 @@ async def test_deletion_review():
     async def executor(fn, *args):
         return fn(*args)
     async def changed(*args):
-        raise migrator_manager.DeletionPlanChanged("approved count changed")
+        raise worker.DeletionPlanChanged("approved count changed")
     async def failed(*args):
         raise OSError("backend failure")
     hass = SimpleNamespace(async_add_executor_job=executor)
@@ -520,20 +520,16 @@ async def test_deletion_review():
         backend = SimpleNamespace(list_ledger_entries_by_operation=lambda _: evidence)
         j = SimpleNamespace(async_finish_deletion_request=AsyncMock())
         with patch.object(worker, "_async_run_write", changed), \
-             patch.object(migrator_manager, "deletion_decision_state", return_value=state), \
-             patch.object(migrator_manager, "async_create_deletion_issue") as issue:
-            await migrator_manager.MigratorManager(
-                hass, entry, timeline_model, j, backend, trace_log, create_deletion_repair=True,
-            )._async_process_deletion_request(request)
+             patch.object(worker, "deletion_decision_state", return_value=state), \
+             patch.object(worker, "async_create_deletion_issue") as issue:
+            await worker._async_process_deletion_request(hass, entry, timeline_model, j, backend, trace_log, request)
             j.async_finish_deletion_request.assert_awaited_once_with(request, status)
             issue.assert_called_once()
     request = {**request, "decision": "keep"}
     j = SimpleNamespace(async_finish_deletion_request=AsyncMock())
     with patch.object(worker, "_async_run_write", failed), \
-         patch.object(migrator_manager, "async_create_deletion_issue") as issue:
-        await migrator_manager.MigratorManager(
-                hass, entry, timeline_model, j, backend, trace_log, create_deletion_repair=True,
-            )._async_process_deletion_request(request)
+         patch.object(worker, "async_create_deletion_issue") as issue:
+        await worker._async_process_deletion_request(hass, entry, timeline_model, j, backend, trace_log, request)
         j.async_finish_deletion_request.assert_awaited_once_with(request, "failed")
         issue.assert_called_once()
     print("PASS  Unstarted Delete re-review, interrupted approval protection and failed Keep Repair")
@@ -615,25 +611,22 @@ async def test_component_interfaces():
                 raise AssertionError("Invalid or mismatched deletion instruction executed")
         write.assert_not_awaited()
 
-    # Manager turns each approved deletion decision into an explicit instruction.
+    # Worker maps each previously approved deletion decision to an execution instruction.
     timeline_model = SimpleNamespace(lifecycle_events_through=lambda *args: [event])
     entry = SimpleNamespace(options={})
     journal_model = SimpleNamespace(async_finish_deletion_request=AsyncMock())
     trace_log = SimpleNamespace(async_write=AsyncMock())
-    coordinator = migrator_manager.MigratorManager(
-        hass, entry, timeline_model, journal_model, backend, trace_log, create_deletion_repair=False,
-    )
-    with patch.object(migrator_manager, "async_execute_deletion", AsyncMock()) as execute, \
-         patch.object(migrator_manager, "async_remove_deletion_issue"):
+    with patch.object(worker, "async_execute_deletion", AsyncMock()) as execute, \
+         patch.object(worker, "async_remove_deletion_issue"):
         for decision, instruction in (("delete", WorkerInstruction.DELETE_HISTORY),
                                       ("keep", WorkerInstruction.KEEP_HISTORY)):
             admitted = {**request, "decision": decision}
-            await coordinator._async_process_deletion_request(admitted)
+            await worker._async_process_deletion_request(hass, entry, timeline_model, journal_model, backend, trace_log, admitted)
             execute.assert_awaited_with(hass, backend, event, admitted, instruction)
             journal_model.async_finish_deletion_request.assert_awaited_with(admitted)
         execute.reset_mock()
         admitted = {**request, "decision": "unknown"}
-        await coordinator._async_process_deletion_request(admitted)
+        await worker._async_process_deletion_request(hass, entry, timeline_model, journal_model, backend, trace_log, admitted)
         execute.assert_not_awaited()
         journal_model.async_finish_deletion_request.assert_awaited_with(admitted, "failed")
 
@@ -695,8 +688,7 @@ async def test_component_interfaces():
 
 
 async def test_migrator_manager_dispatch():
-    """Exercise the real sequential loop and its reload-stable lifetime lock."""
-    from contextlib import asynccontextmanager
+    """Exercise independent loops, existing write priority and real shared locking."""
     from unittest.mock import AsyncMock, patch
 
     calls = []
@@ -712,11 +704,17 @@ async def test_migrator_manager_dispatch():
     pending = {"timeline_event_id": "analysis"}
     selected = list(jobs)
     deletion_pending = True
+    active_write = False
+    analysis_done = asyncio.Event()
+    entered_write = asyncio.Event()
+    release_write = asyncio.Event()
 
     async def claim(action, timeline_model):
+        nonlocal active_write
         assert timeline_model is model
         if selected and selected[0] == action:
             selected.pop(0)
+            active_write = True
             return jobs[action]
         return None
 
@@ -725,8 +723,9 @@ async def test_migrator_manager_dispatch():
         return decision if deletion_pending else None
 
     async def claim_analysis(delay, timeline_model):
-        assert not selected and not deletion_pending and timeline_model is model
-        return pending
+        assert not selected and not deletion_pending and not active_write
+        assert timeline_model is model
+        return pending if not analysis_done.is_set() else None
 
     j = SimpleNamespace(
         healthy=True,
@@ -735,6 +734,7 @@ async def test_migrator_manager_dispatch():
         async_claim_ready_for_write=lambda t: claim("ready", t),
         next_deletion_request=next_deletion,
         deletion_request=lambda identity, event: decision,
+        has_write_work=lambda *args: bool(selected or deletion_pending or active_write),
         async_claim_next=claim_analysis,
     )
     first = migrator_manager.MigratorManager(
@@ -743,59 +743,102 @@ async def test_migrator_manager_dispatch():
     second = migrator_manager.MigratorManager(
         hass, entry, model, j, backend, trace_log, create_deletion_repair=False,
     )
+
     async def execute(h, t, journal_model, trace_model, b, job, action):
+        nonlocal active_write
         assert h is hass and t is model and journal_model is j and b is backend
         assert hass.data[f"{const.DOMAIN}.worker_lock"].locked()
         assert job is jobs[action]
-        calls.append(action)
+        async with helpers.async_history_operation(hass, trace_log, "test write"):
+            calls.append(action)
+            if action == "archive":
+                entered_write.set()
+                await release_write.wait()
+            active_write = False
 
-    @asynccontextmanager
-    async def history_lock(*args):
-        yield
-
-    async def deletion(request):
+    async def deletion(h, e, t, journal_model, b, tr, request):
         nonlocal deletion_pending
         assert request is decision
+        assert hass.data[f"{const.DOMAIN}.history_lock"].locked()
         deletion_pending = False
         calls.append("delete")
 
     async def analysis(job):
         assert job is pending
+        assert hass.data[f"{const.DOMAIN}.history_lock"].locked()
+        assert hass.data[f"{const.DOMAIN}.manager_lock"].locked()
         calls.append("analysis")
-        raise asyncio.CancelledError
+        analysis_done.set()
 
-    with patch.object(migrator_manager, "async_execute_claimed_write", execute), \
-         patch.object(migrator_manager, "async_history_operation", history_lock), \
-         patch.object(migrator_manager, "async_sync_conflict_issues"), \
+    with patch.object(worker, "async_execute_claimed_write", execute), \
+         patch.object(worker, "_async_process_deletion_request", deletion), \
+         patch.object(worker, "async_sync_conflict_issues"), \
+         patch.object(worker, "INTER_JOB_DELAY", 0), \
+         patch.object(worker, "WORKER_POLL_INTERVAL", 0), \
          patch.object(migrator_manager, "INTER_JOB_DELAY", 0), \
-         patch.object(first, "_async_process_deletion_request", deletion), \
+         patch.object(migrator_manager, "WORKER_POLL_INTERVAL", 0), \
          patch.object(first, "_async_process_analysis", analysis):
+        w = asyncio.create_task(worker.async_worker(hass, entry, model, j, backend, trace_log))
+        a = asyncio.create_task(first.async_run())
         try:
-            await first.async_run()
-        except asyncio.CancelledError:
-            pass
-        else:
-            raise AssertionError("Expected simulated cancellation during analysis")
-    assert calls == ["archive", "conflict_delete", "ready", "delete", "analysis"]
-    lock = hass.data[f"{const.DOMAIN}.worker_lock"]
-    assert not lock.locked() and model.monitoring_healthy
-    # Another manager must wait for the same lock, rather than starting in parallel.
-    entered = asyncio.Event()
-    async def loop():
-        entered.set()
-    with patch.object(second, "_async_processing_loop", loop):
-        async with lock:
-            task = asyncio.create_task(second.async_run())
+            await asyncio.wait_for(entered_write.wait(), 2)
             await asyncio.sleep(0)
-            assert not entered.is_set()
-        await task
-        assert entered.is_set() and hass.data[f"{const.DOMAIN}.worker_lock"] is lock
+            assert calls == ["archive"] and not analysis_done.is_set()
+            release_write.set()
+            await asyncio.wait_for(analysis_done.wait(), 2)
+            assert calls == ["archive", "conflict_delete", "ready", "delete", "analysis"]
+        finally:
+            for task in (w, a):
+                task.cancel()
+            await asyncio.gather(w, a, return_exceptions=True)
+
+    for name in ("worker_lock", "manager_lock", "history_lock"):
+        assert not hass.data[f"{const.DOMAIN}.{name}"].locked()
+    assert model.monitoring_healthy
+
+    # Reload must not start another instance of either loop while its predecessor holds the lock.
+    for name, run, module, method in (
+        ("manager_lock", second.async_run, second, "_async_processing_loop"),
+        ("worker_lock", lambda: worker.async_worker(hass, entry, model, j, backend, trace_log),
+         worker, "_async_worker"),
+    ):
+        entered = asyncio.Event()
+        async def loop(*args):
+            entered.set()
+        lock = hass.data[f"{const.DOMAIN}.{name}"]
+        with patch.object(module, method, loop):
+            async with lock:
+                task = asyncio.create_task(run())
+                await asyncio.sleep(0)
+                assert not entered.is_set()
+            await asyncio.wait_for(task, 2)
+            assert entered.is_set() and hass.data[f"{const.DOMAIN}.{name}"] is lock
+
+    # The real admission predicate must not defer on non-executable conflicts,
+    # disabled Merge, no-source or obsolete revisions.
+    j_real = journal.ProcessingJournal.__new__(journal.ProcessingJournal)
+    j_real._deletion_requests = []
+    latest = SimpleNamespace(latest_rename_revision=lambda owner: "current")
+    row = {"registry_entry_id": "owner", "timeline_event_id": "current",
+           "source_records": 1, "unknown_target_records": 1, "custom_target_entity_id": "sensor.archive"}
+    for status in (const.STATUS_READY, const.STATUS_APPROVED_DELETE, const.STATUS_APPROVED_CUSTOM_TARGET,
+                   const.STATUS_MIGRATING, const.STATUS_CONFLICT, const.STATUS_PENDING,
+                   const.STATUS_APPROVED_MERGE, const.STATUS_NO_SOURCE):
+        j_real._entries = [{**row, "status": status}]
+        expected = status in (const.STATUS_READY, const.STATUS_APPROVED_DELETE,
+                              const.STATUS_APPROVED_CUSTOM_TARGET, const.STATUS_MIGRATING)
+        assert j_real.has_write_work(latest, True, "test") == expected
+        assert not j_real.has_write_work(latest, False, "test")
+    j_real._entries = [{**row, "status": const.STATUS_READY, "timeline_event_id": "old"}]
+    assert not j_real.has_write_work(latest, True, "test")
+    j_real._deletion_requests = [{"storage_identity": "test", "status": "queued"}]
+    assert j_real.has_write_work(latest, False, "test")
 
     classify = migrator_manager.MigratorManager._classify
     assert classify({"source_records": 1, "unknown_target_records": 0}) == const.STATUS_READY
     assert classify({"source_records": 0, "unknown_target_records": 1}) == const.STATUS_CONFLICT
     assert classify({"source_records": 0, "unknown_target_records": 0}) == const.STATUS_NO_SOURCE
-    print("PASS  Migrator Journal priority, classification, cancellation and reload-stable manager lock")
+    print("PASS  Independent Manager and Worker loops, write priority, shared history lock and reload guards")
 
 
 async def test_live_e2e_admission():

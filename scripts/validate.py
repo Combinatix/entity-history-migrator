@@ -356,13 +356,18 @@ def main() -> int:
     check(
         "class MigratorManager:" in migrator_text
         and "async def _async_processing_loop(" in migrator_text
-        and "async def _async_processing_loop(" not in worker_text
+        and "async def async_worker(" in worker_text
+        and "async def _async_worker(" in worker_text
+        and "async_worker(hass, entry, timeline, journal, backend, trace)" in integration_text
+        and "await async_execute_claimed_write(" not in migrator_text
+        and "journal.async_claim_next(" not in worker_text
+        and "journal.has_write_work(" in migrator_text
         and "def _classify(" in migrator_text
         and "def _classify(" not in worker_text
         and "async def async_execute_claimed_write(" in worker_text
         and "async def async_execute_deletion(" in worker_text
         and "migrator.async_run()" in integration_text,
-        "Migrator coordinates one Journal loop; Worker executes admitted operations",
+        "Independent Manager analysis and Worker execution loops share durable Journal admission",
     )
 
     navigation_tests = runpy.run_path(str(ROOT / "scripts" / "test_entity_navigation.py"))

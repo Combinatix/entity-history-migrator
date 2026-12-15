@@ -2,7 +2,7 @@
 
 A [Home Assistant](https://www.home-assistant.io/) integration that migrates InfluxDB history when an Entity ID changes.
 
-**Current version: 0.9.5.10 — development build, not a public release.**
+**Current version: 0.9.5.11 — development build, not a public release.**
 
 ## Features
 

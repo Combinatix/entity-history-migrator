@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.5.10 (E2E diagnostics refactoring, not released)  
+**Current source:** 0.9.5.11 (Independent Worker refactoring, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-15
 
@@ -86,6 +86,10 @@ Owner-approved service build: remove redundant TimelineError, separate Manager/W
 Owner-approved 2026-12-15: seven selectable groups cover all fourteen existing scenarios plus All. See [Developer Guide](docs/DEVELOPER_GUIDE.md#live-end-to-end-diagnostics) and ST-039 in TESTS. Preserve the awaited Action response and existing safety, fail-stop, cleanup and cancellation behavior. Keep independent fixtures within each group rather than risk shared lifecycle state or reduced coverage. No new diagnostic sensor, persistence or asynchronous result retrieval. Exact-source CI/package and all seven installed groups passed (14/14 scenarios, verified cleanup; ST-039). No frontend timeout reported for grouped calls. All was not separately invoked on the installed instance.
 
 The owner deferred frontend timeout redesign because separate group invocations should shorten runs; this supersedes the earlier background-task proposal. Long groups and All may still time out. Revisit only if the grouped runtime evidence warrants it. Orphanic rename/deletion groups are not implemented. New OA remains a separate approved scope.
+
+### 0.9.5.11 — Independent Worker refactoring
+
+Owner-approved isolated service build: restore the independent Worker task, move approved deletion dispatch and outcome handling with it, retain Manager analysis and classification. Preserve Worker priority, existing shared history lock and whole-plan approval/recovery; maintain write-before-analysis admission for already eligible operations using the Journal's existing candidate predicate. Separate task lifetime locks and explicitly cancel/drain both tasks on unload. No new per-segment lock, sole Ledger writer, listener refactor, class rename, ownership policy or schema change. CI and installed acceptance: ST-040 in TESTS. The diagrams below remain the dated 0.9.5.10 architectural review, not a claim that the full target is implemented.
 
 ### Next ownership design (version not yet approved)
 

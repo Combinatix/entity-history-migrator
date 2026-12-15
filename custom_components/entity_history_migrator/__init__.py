@@ -33,6 +33,7 @@ from .helpers import async_history_operation, async_run_write
 from .diagnostics_tests import async_register_diagnostics
 from .migrator.journal import ProcessingJournal
 from .migrator.manager import MigratorManager
+from .worker import async_worker
 from .migrator.timeline import EntityTimeline
 from .migrator.monitoring import MonitoringCoverage
 from .trace import TraceLog
@@ -478,11 +479,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             async_register_diagnostics(hass, trace, entry=entry)
         )
 
-    entry.async_create_background_task(
+    worker_task = entry.async_create_background_task(
         hass,
-        migrator.async_run(),
+        async_worker(hass, entry, timeline, journal, backend, trace),
         "Entity History Migrator worker",
     )
+    manager_task = entry.async_create_background_task(
+        hass,
+        migrator.async_run(),
+        "Entity History Migrator manager",
+    )
+    hass.data[DOMAIN][entry.entry_id]["processing_tasks"] = (worker_task, manager_task)
 
     _LOGGER.info(
         "Entity History Migrator loaded: backend=%s target=%s events=%d "
@@ -530,6 +537,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await entry_data["unregister_diagnostics"]()
     if entry_data is not None and (stop_monitoring := entry_data.get("stop_monitoring")):
         await stop_monitoring()
+    if entry_data is not None:
+        tasks = entry_data.get("processing_tasks", ())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
     entry_data = domain_data.pop(entry.entry_id, None)
 
     if entry_data is not None:

@@ -1,12 +1,12 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.5.10 · **Updated:** 2026-12-15
+**Source candidate:** 0.9.5.11 · **Updated:** 2026-12-15
 
 Technical reference for the current source, architectural constraints and planned design. [ROADMAP](../ROADMAP.md) owns milestone status; [TESTS](../TESTS.md) owns evidence; [CONTRIBUTING](../CONTRIBUTING.md) owns development policy. The three parts below distinguish implemented behavior, architectural rules and planned or open work.
 
 ## Current Architecture
 
-This part describes the implemented 0.9.5.10 source. Design constraints and future behavior are documented separately below.
+This part describes the implemented 0.9.5.11 source. Design constraints and future behavior are documented separately below.
 
 ### Architecture
 
@@ -110,26 +110,24 @@ The listener records Timeline facts before calling `MigratorManager` for the exi
 ```mermaid
 flowchart TD
     M[MigratorManager] -->|Register and analyze requests| J[Journal: persistent work queue]
-    J -->|Claimed approved plan| W[Worker]
+    W[Worker] -->|Claim approved plan| J
     W -->|Execution result| J
     W --> B[HistoryBackend]
 ```
 
-Journal is the authoritative persistent queue, including approval, immutable write scope and operation identity. MigratorManager coordinates the existing single sequential processing loop, claims Journal jobs and hands admitted write requests to Worker. Worker validates, executes and verifies the plan and records the outcome through Journal and Ledger. There is no independent second processing loop.
+Journal is the authoritative persistent queue, including approval, immutable write scope and operation identity. MigratorManager independently claims analysis requests and publishes classified findings. Worker independently claims approved writes and queued deletion decisions, validates, executes and verifies the plan, and records the outcome through Journal and Ledger. Both are tracked HA background tasks.
 
 Manager public methods: `async_on_rename(event, reconciled=False)`, `async_on_delete(event, reconciled=False)`, `async_on_restore(event)`, `async_reconcile_deletions()`, `async_run()` and `blocking_reason(registry_changes_in_progress)`. The first two preserve the separate startup and live paths. The manager owns no additional persistent data. It delegates to the existing Timeline, Journal, backend and Repairs; analysis and classification retain the existing algorithms.
 
-Worker public execution functions are `async_execute_claimed_write(...)` and `async_execute_deletion(..., instruction)`. The latter runs under the manager's existing history lock and propagates errors for the unchanged deletion decision handling. Neither chooses a conflict resolution. Shared claim/Registry checks reside in helpers. The existing reload-stable lifetime lock now surrounds the manager loop. Priority:
+Worker entry point is `async_worker(...)`. The existing execution functions `async_execute_claimed_write(...)` and `async_execute_deletion(..., instruction)` retain the approved operation validation. The latter runs under the Worker's shared history lock and propagates errors to the unchanged deletion decision outcome handler now located in Worker. Neither chooses a conflict resolution. Shared claim/Registry checks reside in helpers. Worker priority:
 
 1. Approved archival.
 2. Approved removal of conflicting history.
 3. Automatic migration in Ready state.
 4. Approved resolution of deleted entity history.
-5. Analysis of new requests.
+Manager admits analysis under the shared history lock only when no currently executable write or queued deletion decision takes precedence. The read-only Journal admission check reuses the actual write candidate predicate. This preserves existing priority at admission, not a globally atomic scheduling snapshot: newly approved work during analysis waits and is revalidated. Merge is disabled in UI, admission and execution for this candidate.
 
-Merge is disabled in UI, admission and execution for this candidate.
-
-Shared interface enums live in `enums.py`. `RepairDecision` represents Migrator user choices (`KEEP`, `DELETE`, `ARCHIVE`, `IGNORE`, `MERGE`); each Repair accepts only its supported subset. Conflict decisions still map to the existing Journal resolution statuses at the Repair boundary; future centralized decision policies remain deferred. `WorkerInstruction` represents admitted execution: `MIGRATE` (`ready`), `DELETE_CONFLICT_AND_MIGRATE` (`delete`), `ARCHIVE_AND_MIGRATE` (`custom_target`), `KEEP_HISTORY` (`keep`), `DELETE_HISTORY` (`delete_history`, runtime-only), and disabled `MERGE` (`merge`). The existing `DeletionRequest.decision` remains a plain `keep` or `delete` value; Manager maps that approved decision to a separate instruction and Worker checks the pair before invoking Ledger execution. `JournalEntry.write_operation` remains the original plain string, with context-specific admission and restart recovery. No new persistent fields or status enums. Invalid stored deletion decisions block Journal load; invalid interrupted migration instructions retain the failed outcome. Manager and Worker share `OwnershipTimelineError` from `migrator/ownership.py`; Timeline storage and failure handling are unchanged. Standard HA engine logger categories are `.engine.manager` and `.engine.worker`; Registry logging and TraceLog retain their existing categories and formats.
+Shared interface enums live in `enums.py`. `RepairDecision` represents Migrator user choices (`KEEP`, `DELETE`, `ARCHIVE`, `IGNORE`, `MERGE`); each Repair accepts only its supported subset. Conflict decisions still map to the existing Journal resolution statuses at the Repair boundary; future centralized decision policies remain deferred. `WorkerInstruction` represents admitted execution: `MIGRATE` (`ready`), `DELETE_CONFLICT_AND_MIGRATE` (`delete`), `ARCHIVE_AND_MIGRATE` (`custom_target`), `KEEP_HISTORY` (`keep`), `DELETE_HISTORY` (`delete_history`, runtime-only), and disabled `MERGE` (`merge`). The existing `DeletionRequest.decision` remains a plain `keep` or `delete` value; Worker maps that approved decision to a separate instruction and validates the pair before invoking Ledger execution. `JournalEntry.write_operation` remains the original plain string, with context-specific admission and restart recovery. No new persistent fields or status enums. Invalid stored deletion decisions block Journal load; invalid interrupted migration instructions retain the failed outcome. Manager and Worker share `OwnershipTimelineError` from `migrator/ownership.py`; Timeline storage and failure handling are unchanged. Standard HA engine logger categories are `.engine.manager` and `.engine.worker`; Registry logging and TraceLog retain their existing categories and formats.
 
 Idle poll: 5 s; inter-job delay: 1 s; rename settling delay: 0–3600 s (default 60).
 
@@ -137,7 +135,7 @@ See [Migrator](#migrator) for analysis and write rules. Orphanic deletion is not
 
 #### Synchronization and shared helpers
 
-MigratorManager, Worker, startup reconciliation and Repairs share a reload-stable `history_lock` for history operations, including verification and Ledger writes. Executor mutations drain before lock release on cancellation. Timeline and Journal have separate locks; lifecycle recording can continue during history work. `worker_lock` protects the single processing loop across reloads. No lock is held merely while waiting for the next job. This does not protect against external writers or replace crash recovery.
+MigratorManager, Worker, startup reconciliation and Repairs share a reload-stable `history_lock` for history operations, including verification and Ledger writes. Executor mutations drain before lock release on cancellation. Timeline and Journal have separate locks; lifecycle recording can continue during history work. `worker_lock` and `manager_lock` independently protect their processing loops across reloads. Both tasks are cancelled and drained after stopping monitoring and before removing integration data on successful unload; failed platform unload leaves them running. No history lock is held during idle polling. This does not protect against external writers or replace crash recovery.
 
 `helpers.py` provides `async_history_operation()`, `async_run_write()`, `unit_classes()` and `format_timestamp()`. The history operation and executor helpers enforce the synchronization described above; unit and timestamp helpers centralize HA-specific formatting and compatibility checks.
 
@@ -473,7 +471,7 @@ Pre-baseline and monitoring-gap history follow the same Unknown rules. Unknown h
 
 Journal primarily controls Worker admission, scheduling, persisted approvals, precise write plans, progress and recovery; it is not primarily an operation archive or a second ownership authority. Use a distinct operation UUID, shared across Journal and associated Ledger snapshots. Timeline event ID identifies the lifecycle event, not the operation: one event may require several independent operations. A single operation may affect many segments; a segment may be affected by many operations.
 
-Journal persists the claimed approved plan and IDs before writes; MigratorManager dispatches the admitted job. Worker obtains current segment states, verifies the physical scope, performs and verifies the operation, appends the resulting snapshots, then marks completion in Journal. Retry must reuse the persisted identifiers and plan. Do not assume database writes and local storage saves are atomic together. Retain sufficient operation/segment provenance for eventual Operation History and safe Undo eligibility; those UIs and reverse operations remain deferred.
+Journal persists the claimed approved plan and IDs before writes; the independent Worker claims and executes the admitted job. Worker obtains current segment states, verifies the physical scope, performs and verifies the operation, appends the resulting snapshots, then marks completion in Journal. Retry must reuse the persisted identifiers and plan. Do not assume database writes and local storage saves are atomic together. Retain sufficient operation/segment provenance for eventual Operation History and safe Undo eligibility; those UIs and reverse operations remain deferred.
 
 #### Whole-segment operation safety
 

@@ -326,6 +326,35 @@ class ProcessingJournal:
             await self._async_save_locked(entries=entries)
             return deepcopy(entry)
 
+    def _write_candidates(
+        self, timeline: EntityTimeline, status: str, operation: WorkerInstruction,
+    ) -> list[JournalEntry]:
+        """Select eligible current writes without mutating the Journal."""
+        conflict = operation in (
+            WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE,
+            WorkerInstruction.ARCHIVE_AND_MIGRATE,
+        )
+        return [
+            entry for entry in self._entries
+            if entry["status"] == status
+            and int(entry.get("unknown_target_records" if conflict else "source_records", 0)) > 0
+            and (operation != WorkerInstruction.ARCHIVE_AND_MIGRATE or bool(entry.get("custom_target_entity_id")))
+            and timeline.latest_rename_revision(entry["registry_entry_id"]) == entry["timeline_event_id"]
+        ]
+
+    def has_write_work(self, timeline: EntityTimeline, write_enabled: bool, storage_identity: str) -> bool:
+        """Preserve write-before-analysis admission without claiming a Worker job."""
+        if write_enabled and (
+            any(entry["status"] == STATUS_MIGRATING for entry in self.current_entries(timeline))
+            or any(self._write_candidates(timeline, status, operation) for status, operation in (
+                (STATUS_APPROVED_CUSTOM_TARGET, WorkerInstruction.ARCHIVE_AND_MIGRATE),
+                (STATUS_APPROVED_DELETE, WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE),
+                (STATUS_READY, WorkerInstruction.MIGRATE),
+            ))
+        ):
+            return True
+        return self.next_deletion_request(storage_identity) is not None
+
     async def _async_claim_write(
         self, timeline: EntityTimeline, status: str, operation: WorkerInstruction,
     ) -> JournalEntry | None:
@@ -345,13 +374,7 @@ class ProcessingJournal:
                 WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE,
                 WorkerInstruction.ARCHIVE_AND_MIGRATE,
             )
-            candidates = [
-                entry for entry in self._entries
-                if entry["status"] == status
-                and int(entry.get("unknown_target_records" if conflict else "source_records", 0)) > 0
-                and (operation != WorkerInstruction.ARCHIVE_AND_MIGRATE or bool(entry.get("custom_target_entity_id")))
-                and timeline.latest_rename_revision(entry["registry_entry_id"]) == entry["timeline_event_id"]
-            ]
+            candidates = self._write_candidates(timeline, status, operation)
             if not candidates:
                 return None
             selected = min(candidates, key=lambda item: item["rename_timestamp"])

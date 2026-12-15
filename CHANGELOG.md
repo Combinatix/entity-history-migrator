@@ -2,6 +2,12 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.11 — 2026-12-15 — Independent Worker refactoring
+
+- Restore the independent Worker background task for approved Archive, conflict Delete, migration and Keep/Delete requests. MigratorManager retains lifecycle handling, analysis and classification. Preserve existing write bodies, approval formats, ownership and recovery rules.
+- Retain the shared history lock and write priority; reuse the Journal candidate selection for a read-only analysis admission check. Separate reload-stable loop locks and drain both tasks on unload before removing integration data.
+- Preserve the existing metadata writers, schemas, Repair decisions, diagnostics and Orphanic behavior. No new OA, listener workflow, Merge, class rename or schema change. Regression and installation evidence is tracked in TESTS.
+
 ## 0.9.5.10 — 2026-12-15 — E2E diagnostics refactoring
 
 - Replace fourteen individual E2E Action selections with seven related test groups plus All. Preserve all fourteen scenarios, independent fixture allocation, verification, cleanup, per-scenario results and fail-stop behavior; All traverses the groups in selector order.

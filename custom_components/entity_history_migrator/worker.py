@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .backends.base import HistoryBackend
-from .const import STATUS_MIGRATING
+from .const import (
+    CONF_CREATE_DELETION_REPAIR, CONF_TRACE_LOG_ENABLED,
+    DEFAULT_CREATE_DELETION_REPAIR, DEFAULT_TRACE_LOG_ENABLED,
+    DOMAIN, INTER_JOB_DELAY, MIGRATION_TIMEOUT, STATUS_MIGRATING,
+    VERSION, WORKER_POLL_INTERVAL,
+)
 from .enums import RepairDecision, WorkerInstruction
 from .migrator.journal import DeletionRequest, JournalEntry, ProcessingJournal
 from .migrator.ownership import (
@@ -17,8 +24,12 @@ from .migrator.ownership import (
 from .migrator.ledger import (
     append_segment_state, delete_deletion_history, keep_deletion_history,
     latest_segment_states, assert_exclusive_scope, append_operation_marker,
+    DeletionPlanChanged, deletion_decision_state,
 )
 from .migrator.timeline import EntityTimeline, TimelineEvent
+from .migrator.repairs import (
+    async_create_deletion_issue, async_remove_deletion_issue, async_sync_conflict_issues,
+)
 from .helpers import (
     async_history_operation, async_run_write as _async_run_write,
     claimed_job_current as _claimed_job_current,
@@ -361,6 +372,8 @@ async def async_execute_claimed_write(
     async with async_history_operation(
         hass, trace, f"source=Worker action={action} revision={job['timeline_event_id']}"
     ):
+        if timeline.monitoring_closing:
+            return  # Keep the durable claim for restart reconciliation.
         if not timeline.monitoring_healthy:
             await journal.async_mark_write_failed(job["timeline_event_id"], "Monitoring coverage interrupted")
             return
@@ -387,3 +400,154 @@ async def async_execute_deletion(
         await _async_run_write(hass, keep_deletion_history, backend, event, request["operation_id"])
     else:
         raise WriteVerificationError("Unsupported or mismatched deletion instruction")
+
+
+async def _async_process_deletion_request(
+    hass: HomeAssistant, entry: ConfigEntry, timeline: EntityTimeline,
+    journal: ProcessingJournal, backend: HistoryBackend, trace: TraceLog,
+    request: DeletionRequest,
+) -> None:
+    """Execute a persisted Repair decision under the shared history lock."""
+    event_id = request["event_id"]
+    decision = request["decision"]
+    label = f"event={event_id} decision={decision}"
+    await trace.async_write(f"DELETION DECISION START {label}")
+    event: TimelineEvent | None = None
+    try:
+        candidate = timeline.lifecycle_events_through(
+            request["registry_entry_id"], event_id
+        )[-1]
+        if candidate["event_type"] != "delete":
+            raise ValueError("Deletion request does not reference a delete event")
+        event = candidate
+        if decision == RepairDecision.DELETE:
+            instruction = WorkerInstruction.DELETE_HISTORY
+        elif decision == RepairDecision.KEEP:
+            instruction = WorkerInstruction.KEEP_HISTORY
+        else:
+            raise ValueError(f"Unsupported deletion decision: {decision!r}")
+        await async_execute_deletion(hass, backend, event, request, instruction)
+    except DeletionPlanChanged as err:
+        # Only an unstarted approval can be discarded for a fresh review.
+        # The shared history lock is held; any recorded operation evidence
+        # keeps the original approval immutable for recovery.
+        unstarted = False
+        if event is not None:
+            try:
+                evidence = await hass.async_add_executor_job(
+                    backend.list_ledger_entries_by_operation, request["operation_id"])
+                state = await hass.async_add_executor_job(deletion_decision_state, backend, event)
+                unstarted = not evidence and state is None
+            except Exception:
+                _LOGGER.exception("Could not establish whether the deletion approval started")
+        await journal.async_finish_deletion_request(request, None if unstarted else "review")
+        await trace.async_write(f"DELETION DECISION REVIEW {label} unstarted={unstarted} reason={err}")
+        if unstarted and timeline.restoration_for_deletion(event) is not None:
+            async_remove_deletion_issue(hass, event)
+            return
+    except Exception:  # noqa: BLE001
+        await journal.async_finish_deletion_request(request, "failed")
+        _LOGGER.exception("Deletion decision failed for %s", event_id)
+        await trace.async_write(f"DELETION DECISION FAILED {label}")
+    else:
+        await journal.async_finish_deletion_request(request)
+        async_remove_deletion_issue(hass, event)
+        await trace.async_write(f"DELETION DECISION DONE {label}")
+        return
+
+    if event is not None and entry.options.get(
+        CONF_CREATE_DELETION_REPAIR, DEFAULT_CREATE_DELETION_REPAIR
+    ):
+        async_create_deletion_issue(hass, entry, event)
+
+
+async def async_worker(
+    hass: HomeAssistant, entry: ConfigEntry, timeline: EntityTimeline,
+    journal: ProcessingJournal, backend: HistoryBackend, trace: TraceLog | None = None,
+) -> None:
+    """Process approved Journal operations independently of analysis."""
+    lock = hass.data.setdefault(f"{DOMAIN}.worker_lock", asyncio.Lock())
+    async with lock:
+        await _async_worker(hass, entry, timeline, journal, backend, trace)
+
+
+async def _async_worker(
+    hass: HomeAssistant, entry: ConfigEntry, timeline: EntityTimeline,
+    journal: ProcessingJournal, backend: HistoryBackend, trace: TraceLog | None,
+) -> None:
+    trace_file_enabled = bool(
+        entry.options.get(CONF_TRACE_LOG_ENABLED, DEFAULT_TRACE_LOG_ENABLED)
+    )
+    if trace is None:
+        trace = TraceLog(hass, write_file=trace_file_enabled)
+
+    await trace.async_write(
+        "*** WORKER START *** "
+        f"version={VERSION} "
+        f"backend={backend.backend_type} "
+        f"target={backend.target_name} "
+        f"poll={WORKER_POLL_INTERVAL}s "
+        f"inter_job_delay={INTER_JOB_DELAY}s "
+        f"query_timeout={MIGRATION_TIMEOUT}s "
+        f"write_enabled={backend.write_enabled} "
+        f"trace_file={trace_file_enabled} "
+        "mode=approved-journal-ledger-repair-write",
+        module="EHM",
+    )
+
+    try:
+        while True:
+            if not journal.healthy:
+                raise RuntimeError("Journal storage failed; reload EHM before further work")
+            if not timeline.monitoring_healthy or timeline.monitoring_closing:
+                await asyncio.sleep(WORKER_POLL_INTERVAL)
+                continue
+            if backend.write_enabled:
+                # Preserve the existing priority within the independent Worker.
+                write_job = None
+                for claim, action in (
+                    (journal.async_claim_custom_target_for_write, "archive"),
+                    (journal.async_claim_delete_for_write, "conflict_delete"),
+                    (journal.async_claim_ready_for_write, "ready"),
+                ):
+                    write_job = await claim(timeline)
+                    if write_job is not None:
+                        await async_execute_claimed_write(
+                            hass, timeline, journal, trace, backend, write_job, action,
+                        )
+                        break
+                if write_job is not None:
+                    async_sync_conflict_issues(hass, entry, journal, timeline)
+                    await asyncio.sleep(INTER_JOB_DELAY)
+                    continue
+
+            # Finish any persisted migration write first so a Repair checks
+            # the final physical location after migration recovery.
+            deletion_request = journal.next_deletion_request(backend.storage_identity)
+            if deletion_request is not None:
+                async with async_history_operation(
+                    hass, trace,
+                    f"source=Worker action=deletion_decision event={deletion_request['event_id']}",
+                ):
+                    request = journal.deletion_request(
+                        backend.storage_identity, deletion_request["event_id"]
+                    )
+                    if (timeline.monitoring_healthy and not timeline.monitoring_closing
+                            and request is not None and request["status"] == "queued"):
+                        await _async_process_deletion_request(
+                            hass, entry, timeline, journal, backend, trace, request,
+                        )
+                await asyncio.sleep(INTER_JOB_DELAY)
+                continue
+
+            await asyncio.sleep(WORKER_POLL_INTERVAL)
+    except Exception:
+        _LOGGER.exception("Worker stopped after an unhandled processing error; reload EHM")
+        timeline.monitoring_healthy = False
+        raise
+    finally:
+        await trace.async_write(
+            "*** WORKER STOP *** "
+            f"version={VERSION} backend={backend.backend_type} target={backend.target_name}",
+            module="EHM",
+        )

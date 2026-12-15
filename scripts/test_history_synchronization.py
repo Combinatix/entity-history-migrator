@@ -241,16 +241,19 @@ def run_tests(component: Path):
     worker = component / "worker.py"
     source = (component / "migrator" / "manager.py").read_text(encoding="utf-8")
     worker_source = worker.read_text(encoding="utf-8")
-    assert source.count("await async_execute_claimed_write(") == 1
-    assert source.index("journal.async_claim_custom_target_for_write") < source.index("journal.async_claim_delete_for_write") < source.index("journal.async_claim_ready_for_write")
+    assert source.count("await async_execute_claimed_write(") == 0
+    assert worker_source.count("await async_execute_claimed_write(") == 1
+    assert worker_source.index("journal.async_claim_custom_target_for_write") < worker_source.index("journal.async_claim_delete_for_write") < worker_source.index("journal.async_claim_ready_for_write")
     assert "async with async_history_operation(" in source
     assert "await self._async_process_analysis(job)" in source
     assert "async with async_history_operation(" in worker_source
-    assert 'self._hass.data.setdefault(f"{DOMAIN}.worker_lock", asyncio.Lock())' in source
+    assert 'hass.data.setdefault(f"{DOMAIN}.worker_lock", asyncio.Lock())' in worker_source
+    assert 'self._hass.data.setdefault(f"{DOMAIN}.manager_lock", asyncio.Lock())' in source
     assert "async with lock:" in source  # lifetime lock retained
     integration = (component / "__init__.py").read_text(encoding="utf-8")
     assert integration.count("async with async_history_operation(") == 1
-    assert source.count("async with async_history_operation(") == 4
+    assert source.count("async with async_history_operation(") == 3
+    assert worker_source.count("async with async_history_operation(") == 2
     assert integration.index("await migrator.async_reconcile_deletions()") < integration.index("await _async_drain_registry_events()")
     assert integration.index("backend.initialize_ledger") < integration.index("await timeline.async_append_baselines(")
     assert 'source=Startup action=initialize_ledger' in integration
@@ -259,6 +262,7 @@ def run_tests(component: Path):
     assert integration.index("started = monotonic()") < integration.index("backend = create_backend(")
     assert integration.index("*** SETUP START ***") < integration.index("backend = create_backend(")
     assert integration.index("*** SETUP DONE ***") > integration.index("entry.async_create_background_task(\n        hass,\n        migrator.async_run()")
+    assert integration.index("*** SETUP DONE ***") > integration.index("entry.async_create_background_task(\n        hass,\n        async_worker(")
     assert 'trace.async_write("_" * 78' not in source
     # Execute the real unload callback with isolated HA stubs.
     async def verify_unload():
@@ -274,16 +278,24 @@ def run_tests(component: Path):
                 events.append("diagnostics")
             async def stop_monitoring():
                 events.append("monitoring_stop")
+            async def processing(name):
+                try:
+                    await asyncio.Future()
+                finally:
+                    events.append(name)
+            tasks = [asyncio.create_task(processing(name)) for name in ("worker_stop", "manager_stop")]
+            await asyncio.sleep(0)
             fake_trace = SimpleNamespace(async_write=emit)
             data = {"entry": {"trace": fake_trace, "unregister_diagnostics": unregister,
                               "stop_monitoring": stop_monitoring,
+                              "processing_tasks": tasks,
                               "unsubscribe_registry": lambda: events.append("registry"),
                               "unsubscribe_update": lambda: events.append("update")}}
             fake_hass = SimpleNamespace(data={"test": data},
                                        config_entries=SimpleNamespace(async_unload_platforms=platforms))
             scope = extract(component / "__init__.py", {"async_unload_entry"}, {
                 "HomeAssistant": object, "ConfigEntry": object, "monotonic": monotonic,
-                "DOMAIN": "test", "VERSION": "test", "PLATFORMS": (),
+                "DOMAIN": "test", "VERSION": "test", "PLATFORMS": (), "asyncio": asyncio,
                 "async_remove_conflict_issues": lambda hass: events.append("issues"),
             })
             assert await scope["async_unload_entry"](fake_hass, SimpleNamespace(entry_id="entry")) is success
@@ -291,12 +303,18 @@ def run_tests(component: Path):
             assert events[1] == "platforms"
             assert "duration=" in events[-1]
             if success:
-                assert events[2:-1] == ["diagnostics", "monitoring_stop", "registry", "update", "issues"]
+                assert events[2:4] == ["diagnostics", "monitoring_stop"]
+                assert set(events[4:6]) == {"worker_stop", "manager_stop"}
+                assert events[6:-1] == ["registry", "update", "issues"]
+                assert all(task.done() for task in tasks)
                 assert events[-1].startswith("*** UNLOAD DONE ***")
                 assert "test" not in fake_hass.data
             else:
                 assert len(events) == 3 and events[-1].startswith("*** UNLOAD FAILED ***")
-                assert "entry" in data
+                assert "entry" in data and not any(task.done() for task in tasks)
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
     asyncio.run(verify_unload())
     repairs = (component / "migrator" / "repairs.py").read_text(encoding="utf-8")
     assert repairs.count("async with async_history_operation(") == 1
