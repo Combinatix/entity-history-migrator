@@ -91,6 +91,66 @@ The owner deferred frontend timeout redesign because separate group invocations 
 
 Design the replacement OA from actual callers; see [ownership analysis design](docs/DEVELOPER_GUIDE.md#ownership-analysis-design--open) for the agreed boundaries and open interface decisions. Review exact timestamp comparison improvements separately. Obtain approval of the concrete design, scope and version before any implementation.
 
+#### Migrator workflow review — current and target (2026-12-15)
+
+Next session priority: compare the actual 0.9.5.10 workflow with the simplified target before planning any source changes. The diagrams deliberately omit Orphanic, Worker internals, monitoring, startup reconciliation and crash recovery; they describe the principal lifecycle-to-approval path, not a complete component dependency graph. Multiple Journal boxes represent stages in the same persistent store, not separate stores.
+
+**AS-IS — current Rename workflow (0.9.5.10)**
+
+```mermaid
+flowchart TD
+    E["Registry Event"] --> L["Registry Listener"]
+    L --> T["Timeline"]
+    T --> EA["Event Analysis"]
+    EA --> JP["Journal: pending"]
+    JP --> HA["History Analysis"]
+    HA --> LG["Logic / Classification"]
+    LG --> JA["Journal: analysis result + status"]
+    JA -->|ready| R["Ready"]
+    JA -->|no_source| N["No source — finished"]
+    JA -->|conflict| P["Repair / Decision"]
+    P --> JD["Journal: resolution"]
+    classDef store fill:#e8f1ff,stroke:#3b82f6,color:#172554
+    class T,JP,JA,JD store
+```
+
+This is a logical workflow: the Registry Listener durably records the Timeline event and then calls Manager, rather than Timeline emitting a notification. Event handling, polling, History Analysis and classification are currently in `migrator/manager.py`. Manager persists the analysis result together with its classified status. Repairs records the user's resolution directly in Journal. The current conflict path does not generally reanalyze after resolving a conflict.
+
+| Lifecycle event | Current processing |
+|---|---|
+| Create | Timeline only. |
+| Rename | Register pending Journal revision, claim and analyze, classify, persist result and synchronize conflict Repair. |
+| Delete | Supersede active rename work, reconcile deletion ownership metadata in Ledger and optionally create a Keep/Delete Repair. Approved deletion requests are persisted separately in Journal. |
+| Restore | Evaluate whether the preceding Deletion Repair can be closed; no new general history-analysis job. |
+
+**TO-BE — simplified target workflow (design draft)**
+
+```mermaid
+flowchart TD
+    E["Registry Event"] --> L["Registry Listener"]
+    L --> T["Timeline"]
+    T --> A["Analyze"]
+    A --> J["Journal: analysis results"]
+    J --> G["Logic"]
+    G -->|Automatic| AP["Automatic Process"]
+    G -->|User decision| P["Repair / Decision"]
+    AP --> I["Journal: approved instructions"]
+    P --> I
+    I --> W["Worker"]
+    classDef store fill:#e8f1ff,stroke:#3b82f6,color:#172554
+    class T,J,I store
+```
+
+The target diagram records the agreed conceptual flow. In the latest discussion the owner also agreed that the Registry Listener should register a durable pending analysis request in Journal after Timeline persistence, rather than introducing a separate Event Analysis stage solely for that registration. Analyze will consume that request; the pending stage is implicit in the simplified diagram above. No claim is made that Timeline itself dispatches an event. Logic evaluates persisted analysis findings and selects an automatic operation, a Repair or a terminal no-work outcome. Preserve the direct Repairs-to-Journal path for decisions that fully authorize the reviewed operation; decisions requiring additional analysis or planning must return to the appropriate processing stage.
+
+**Review agenda for the next session**
+
+- Map existing functions and actual data/event paths before moving code. Separate lifecycle admission, History Analysis and decision logic; aim for a common workflow without duplicating algorithms.
+- Preserve the existing Rename recovery mechanism (`ProcessingJournal.async_reconcile()`): reconstruct missing Journal rows from Timeline, mark obsolete revisions superseded and recover interrupted analysis. Extend reconciliation for any newly admitted lifecycle event types; do not assume two Store writes are atomic.
+- Define the durable analysis-result and approval boundaries, stale-scope revalidation and blocking conditions. Preserve existing segment identity/revision, operation IDs, recovery evidence and shared history synchronization. No additional per-segment lock is approved.
+- Review the previously discussed independent Worker processing loop and Ledger write responsibilities separately. Current Manager/Repairs/initialization paths also initiate Ledger writes; neither a sole-writer refactor nor new Worker behavior is included in this documentation change.
+- Complete and approve the component/workflow design, exact implementation scope and version before modifying source. No source changes, schema changes or build are authorized by this roadmap entry.
+
 ### 0.9.6 — Aggregated Migrator Repairs (provisional)
 
 Aggregate by problem type while preserving individual scopes, decisions and one active problem per Registry Entry ID. Retain independent Orphanic scanning and the existing global gate; archive registration in the Orphanic Ignore List belongs to the archive implementation in 0.9.5. Final 0.9.x regression testing. Exact build scope requires approval.
