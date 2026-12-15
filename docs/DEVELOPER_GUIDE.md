@@ -513,6 +513,22 @@ Agreed with the owner on 2026-12-08; planned, not implemented. These rules super
 
 #### Ownership analysis design — open
 
+**Agreed component responsibilities (2026-12-15).** The Migrator owns all coordination of ownership queries and interpretation of their combined results. Extend the existing `migrator/ownership.py` as the home of read-only Ownership Analysis (OA), rather than introducing a second analysis module. Keep component-specific evidence readers and operations in their respective modules. OA requests the necessary facts through their interfaces; each provider remains independent of the overall analysis purpose.
+
+Paths below are relative to `custom_components/entity_history_migrator/`.
+
+| Module | Responsibility |
+|---|---|
+| `migrator/ownership.py` | Coordinate evidence queries, combine their results and determine ownership; no writes, approvals or migration decisions. |
+| `migrator/timeline.py`, `migrator/monitoring.py` | Provide lifecycle facts and monitoring coverage through their own interfaces. |
+| `migrator/ledger.py` | Provide effective segment ownership, bounds, location and state through Ledger readers. |
+| `backends/base.py` and backend implementations | Provide physical history observations, including counts, time ranges and units; encapsulate database access. |
+| `migrator/manager.py` | Request the analysis required by the lifecycle workflow, evaluate its findings against policy and decide the next action. |
+| `migrator/journal.py` | Persist workflow state, reviewed scopes, decisions and approved instructions. |
+| `worker.py` | Validate and execute approved instructions; never choose an alternative operation. |
+
+Reuse existing functions and extend the component that owns the relevant responsibility when necessary. Do not copy Timeline, Ledger or backend logic into OA. This is the agreed target architecture, not a claim that the new OA is already implemented. Exact interfaces, placement of individual helper functions and implementation scope remain subject to review.
+
 The next design starts from actual consumers and required answers, using the existing Ledger, Timeline, Monitoring and backend evidence readers. The owner favors a coherent collection of read-only functions with a single shared interpretation of ownership rather than a universal full-history computation. Separate ownership evidence from physical observation where useful. Exact function contracts, common result shape, range semantics, physical aggregation and caller integration require review and approval. Do not introduce another parallel algorithm; follow [CONTRIBUTING](../CONTRIBUTING.md#before-adding-a-new-function). Retain independent aggregate verification as a regression requirement if a complete physical-history diagnostic is introduced, not as a substitute for ownership/content/recovery checks. See the [architecture checkpoint](../docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.5_ownership_architecture_2026-12-11.md) for observations and rationale. No replacement OA is included in the current baseline.
 
 #### Lifecycle admission and issue priority
