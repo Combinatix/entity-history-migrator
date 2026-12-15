@@ -871,6 +871,53 @@ async def test_e2e_settling_scope():
     print("PASS  Fixture-only E2E settling, ordinary delay and retry protection")
 
 
+async def test_e2e_recording_barrier():
+    """Incomplete field batches must never become the immutable history prefix."""
+    from collections import Counter
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock, patch
+    from custom_components.entity_history_migrator import diagnostics_e2e as e2e
+
+    now = datetime.now(UTC)
+    ns = e2e.timestamp_ns(now.isoformat())
+    point = {"measurement": "state", "time": now,
+             "fields": {"value": 301.0, "step": 1.0, "friendly_name_str": "Fixture"}}
+    value = ("state", ns, (), "value", "float", 301.0)
+    step = ("state", ns, (), "step", "float", 1.0)
+    name = ("state", ns, (), "friendly_name_str", "str", "Fixture")
+    partial = Counter({value: 1})
+    complete = partial + Counter({step: 1, name: 1})
+    expected = e2e.point_fields(point)
+    assert not expected <= e2e.recorded_fields(partial)
+    assert expected <= e2e.recorded_fields(complete)
+    assert not expected <= e2e.recorded_fields(complete - Counter({step: 1}))
+    assert not expected <= e2e.recorded_fields(partial + Counter({step: 3}))
+    assert not expected <= e2e.recorded_fields(
+        partial + Counter({step: 1, ("state", ns + 1000, (), name[3], name[4], name[5]): 1}))
+
+    suite = e2e.LiveSuite.__new__(e2e.LiveSuite)
+    alias = "counter.fixture"
+    suite.aliases = {alias}
+    suite.influx_runtime = SimpleNamespace(event_to_json=lambda event: point)
+    suite.pending_records = {}
+    suite.recording_error = None
+    suite.capture_recording(SimpleNamespace(data={"entity_id": "counter.other", "new_state": object()}))
+    assert not suite.pending_records
+    suite.capture_recording(SimpleNamespace(data={"entity_id": alias, "new_state": None}))
+    assert not suite.pending_records
+    suite.capture_recording(SimpleNamespace(data={"entity_id": alias, "new_state": object()}))
+    assert suite.pending_records == {alias: expected}
+    suite.snapshot = AsyncMock(side_effect=[partial, complete])
+    suite.log = AsyncMock()
+    with patch.object(e2e, "E2E_POLL_INTERVAL", 0):
+        result = await suite.recorded_snapshot(alias, values={301}, required=True)
+    assert result == complete and suite.snapshot.await_count == 2
+    assert not suite.pending_records
+    assert not e2e.same_history_prefix(partial, complete)
+    assert e2e.same_history_prefix(complete, complete)
+    print("PASS  Live E2E waits for every native field record, including delayed attributes")
+
+
 async def test_live_e2e_admission():
     from collections import Counter
     from unittest.mock import patch, AsyncMock
@@ -1053,4 +1100,5 @@ if __name__ == "__main__":
     asyncio.run(test_diagnostics_service())
 
     asyncio.run(test_e2e_settling_scope())
+    asyncio.run(test_e2e_recording_barrier())
     asyncio.run(test_live_e2e_admission())

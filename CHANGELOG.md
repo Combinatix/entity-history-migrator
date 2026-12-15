@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.13 — 2026-12-15 — E2E recording synchronization
+
+- Wait for complete native InfluxDB field recording before accepting an E2E history snapshot. Observe only allocated Counter state events and derive expected field records from the linked HA writer's event converter; do not assume a fixed number of attributes.
+- Retain exact full-snapshot migration, Ledger, ownership and cleanup checks. Capture the complete intermediate alias history in Rapid Rename before admitting its final analysis, while keeping both Registry renames consecutive.
+- Preserve the single fourteen-scenario suite, fast polling, ordinary entity timing, Manager, Worker, backend and metadata formats. Release the listener and temporary timing scope on failure/cancellation.
+- Add native regression coverage for delayed attributes. Live acceptance and performance measurement remain pending; see ST-042.
+
 ## 0.9.5.12 — 2026-12-15 — E2E performance optimization
 
 - Keep one E2E suite, seven selectors and all fourteen independent scenarios, with identical data, Ledger, scope, cleanup and fail-stop assertions.

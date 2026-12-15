@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.5.12 (E2E performance optimization, not released)  
+**Current source:** 0.9.5.13 (E2E recording synchronization, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-15
 
@@ -94,6 +94,10 @@ Owner-approved isolated service build: restore the independent Worker task, move
 ### 0.9.5.12 — E2E performance optimization
 
 Owner-approved single E2E suite; target at most one quarter of the previous approximately 473 s full-suite duration on comparable resources. Shorten fixture timing and diagnostic polling without dropping scenarios or verification; retain full Orphanic scans, measure scan latency separately. No second E2E mode, no production configuration change, no schema change or ownership refactoring. See ST-041 for CI and installed performance evidence. Installed acceptance of the independent Worker remains open.
+
+### 0.9.5.13 — E2E recording synchronization
+
+Owner-approved diagnostic-only correction after the installed 0.9.5.12 Rename Back test failed before its third rename. Wait for all field records produced by observed native fixture events; keep strict content and cleanup checks and existing fast polling. No change to production engine or schemas. Verify installed Rename group first, then all fourteen scenarios and elapsed times. See ST-041 and ST-042.
 
 ### Next ownership design (version not yet approved)
 

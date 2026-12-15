@@ -18,10 +18,15 @@ import voluptuous as vol
 
 from homeassistant.components.counter.const import DATA_COMPONENT
 from homeassistant.components.counter.entity import Counter
+from homeassistant.const import EVENT_STATE_CHANGED
+from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 
-from .backends.influxdb_flux import InfluxDBFluxBackend
-from .const import DOMAIN, E2E_POLL_INTERVAL, E2E_RAPID_SETTLING_DELAY, E2E_SETTLING_DELAY, MIGRATION_TIMEOUT
+from .backends.influxdb_flux import CONF_INFLUXDB_ENTRY_ID, InfluxDBFluxBackend
+from .const import (
+    CONF_BACKEND_CONFIG, DOMAIN, E2E_POLL_INTERVAL, E2E_RAPID_SETTLING_DELAY,
+    E2E_SETTLING_DELAY, MIGRATION_TIMEOUT,
+)
 from .helpers import async_history_operation, async_run_write
 from .migrator.ledger import (
     assert_exclusive_scope, deletion_decision_state, latest_segment_states,
@@ -91,6 +96,23 @@ def same_history_prefix(expected, actual):
                                  if row[1] <= cutoff})
 
 
+def point_fields(point):
+    """Expected field records from the linked HA writer, without hard-coded attributes."""
+    timestamp = timestamp_ns(point["time"].isoformat())
+    return Multiset(
+        (point["measurement"], timestamp, name, type(value).__name__, value)
+        for name, value in point["fields"].items()
+    )
+
+
+def recorded_fields(snapshot):
+    """Project exact snapshots for the ingestion barrier; retain tags in integrity checks."""
+    records = Multiset()
+    for (measurement, timestamp, _tags, field_name, field_type, value), count in snapshot.items():
+        records[(measurement, timestamp, field_name, field_type, value)] += count
+    return records
+
+
 def snapshot_covers(snapshot, plan):
     """Every field record must belong to exactly one approved half-open scope."""
     for row in snapshot:
@@ -130,6 +152,10 @@ class LiveSuite:
         self.storage_identity = self.backend.storage_identity
         self.fixtures = []
         self.settling_delay = E2E_SETTLING_DELAY
+        self.pending_records = {}
+        self.recording_error = None
+        self.influx_entry = None
+        self.influx_runtime = None
         self.aliases = set()
         self.timeout = max(120, int(self.loaded["migration_delay"]) + 2 * MIGRATION_TIMEOUT + 60)
 
@@ -139,6 +165,10 @@ class LiveSuite:
         require(self.backend.storage_identity == self.storage_identity, "Database target changed")
         require(self.journal.healthy and self.timeline.monitoring_healthy,
                 "Journal or monitoring is unhealthy")
+        if self.influx_entry is not None:
+            require(getattr(self.influx_entry, "runtime_data", None) is self.influx_runtime,
+                    "Linked InfluxDB integration reloaded")
+        require(self.recording_error is None, self.recording_error or "")
 
     def preflight(self):
         if not isinstance(self.backend, InfluxDBFluxBackend):
@@ -152,6 +182,47 @@ class LiveSuite:
         if self.manager.blocked_reason or self.manager.scan_status == "scanning":
             raise E2ESkip("Migrator or Orphanic is busy or blocked")
         self.check()
+        connection = self.entry.data.get(CONF_BACKEND_CONFIG, {})
+        influx_entry = self.hass.config_entries.async_get_entry(connection.get(CONF_INFLUXDB_ENTRY_ID))
+        runtime = getattr(influx_entry, "runtime_data", None)
+        if not callable(getattr(runtime, "event_to_json", None)):
+            raise E2ESkip("Linked HA InfluxDB event converter is unavailable")
+        self.influx_entry, self.influx_runtime = influx_entry, runtime
+
+    @callback
+    def capture_recording(self, event):
+        """Observe only allocated native Counter events; never write to InfluxDB."""
+        alias = event.data.get("entity_id")
+        if alias not in self.aliases or event.data.get("new_state") is None:
+            return
+        try:
+            point = self.influx_runtime.event_to_json(event)
+            if point is None or not point.get("fields"):
+                raise E2EFailure("Allocated Counter state excluded by the linked writer")
+            self.pending_records.setdefault(alias, Multiset()).update(point_fields(point))
+        except Exception as err:  # noqa: BLE001 - fail the scenario, not the HA event bus
+            self.recording_error = f"Cannot establish expected recording: {type(err).__name__}"
+
+    async def recorded_snapshot(self, alias, *, values=(), required=False):
+        """Wait for every captured field, not just numeric values or a quiet period."""
+        started = monotonic()
+        deadline = started + 120
+        while True:
+            snapshot = await self.snapshot(alias)
+            pending = self.pending_records.get(alias, Multiset())
+            seen = {row[5] for row in snapshot if row[3] == "value"}
+            expected_values = {row[4] for row in pending if row[2] == "value"}
+            if ((pending or not required) and set(values) <= expected_values
+                    and set(values) <= seen and pending <= recorded_fields(snapshot)):
+                self.pending_records.pop(alias, None)
+                if pending:
+                    await self.log(f"RECORDING VERIFIED entity={alias} fields={sum(pending.values())} "
+                                   f"wait={monotonic() - started:.3f}s")
+                return snapshot
+            if monotonic() >= deadline:
+                missing = sum((pending - recorded_fields(snapshot)).values())
+                raise E2EFailure(f"Recording incomplete: {missing} missing fields; check InfluxDB filters/batching/precision")
+            await asyncio.sleep(E2E_POLL_INTERVAL)
 
     async def log(self, message):
         await self.trace.async_write(f"E2E run={self.run_id} {message}")
@@ -261,17 +332,10 @@ class LiveSuite:
                 {"entity_id": fixture.current, "value": value}, blocking=True)
             require(self.hass.states.get(fixture.current).state == str(value), "Counter state did not update")
             await asyncio.sleep(0.1)
-        deadline = monotonic() + 120
-        while True:
-            snapshot = await self.snapshot(fixture.current)
-            seen = {row[5] for row in snapshot if row[3] == "value"}
-            if values <= seen and same_history_prefix(fixture.expected, snapshot):
-                fixture.expected = snapshot
-                await self.log(f"DATA entity={fixture.current} generated={len(values)} records={sum(snapshot.values())}")
-                return
-            if monotonic() >= deadline:
-                raise E2EFailure("Generated values not recorded or earlier records missing; check InfluxDB filters/batching")
-            await asyncio.sleep(E2E_POLL_INTERVAL)
+        snapshot = await self.recorded_snapshot(fixture.current, values=values, required=True)
+        require(same_history_prefix(fixture.expected, snapshot), "Earlier history changed while generating data")
+        fixture.expected = snapshot
+        await self.log(f"DATA entity={fixture.current} generated={len(values)} records={sum(snapshot.values())}")
 
     async def rename(self, fixture, target, *, wait=True):
         self.check()
@@ -284,7 +348,7 @@ class LiveSuite:
         # For a normal rename, capture the complete source immediately before
         # the lifecycle change. Rapid Rename still retains its original prefix.
         if wait or self.timeline.latest_event(fixture.owner)["event_type"] != "rename":
-            source = await self.snapshot(old)
+            source = await self.recorded_snapshot(old)
             require(same_history_prefix(fixture.expected, source), "Source history changed before rename")
             fixture.expected = source
         self.assert_owner(fixture)
@@ -315,7 +379,7 @@ class LiveSuite:
         job = await self.wait("Worker migration completion", completed)
         await self.idle()
         self.assert_owner(fixture)
-        snapshot = await self.snapshot(fixture.current)
+        snapshot = await self.recorded_snapshot(fixture.current, required=True)
         require(same_history_prefix(fixture.expected, snapshot), "Migrated field records differ (value/type/tags/timestamp/multiplicity)")
         for alias in fixture.aliases:
             if alias != fixture.current:
@@ -334,7 +398,7 @@ class LiveSuite:
 
     async def remove(self, fixture):
         self.assert_owner(fixture)
-        snapshot = await self.snapshot(fixture.current)
+        snapshot = await self.recorded_snapshot(fixture.current)
         require(same_history_prefix(fixture.expected, snapshot) and bool(snapshot), "History changed before deletion")
         fixture.expected = snapshot
         self.assert_owner(fixture)
@@ -454,6 +518,13 @@ class LiveSuite:
 
     async def scenario(self, name):
         self.preflight()
+        unsubscribe = self.hass.bus.async_listen(EVENT_STATE_CHANGED, self.capture_recording)
+        try:
+            return await self._scenario(name)
+        finally:
+            unsubscribe()
+
+    async def _scenario(self, name):
         self.settling_delay = (E2E_RAPID_SETTLING_DELAY if name == "migration_rapid_rename"
                                else E2E_SETTLING_DELAY)
         fixture = await self.allocate()
@@ -469,16 +540,24 @@ class LiveSuite:
                     await self.generate(fixture, 300)
                     await self.rename(fixture, fixture.aliases[0])
             elif name == "migration_rapid_rename":
-                first = await self.rename(fixture, fixture.aliases[1], wait=False)
-                first_job = next((row for row in self.journal.entries()
-                                  if row["timeline_event_id"] == first["id"]), None)
-                require(first_job is not None and first_job["status"] in {"pending", "retry", "analyzing", "ready"},
-                        "Intermediate rename already executed; rapid test requires a longer settling delay")
-                intermediate = await self.snapshot(fixture.current)
-                # A partially recorded intermediate alias is not silently
-                # ignored: preserve all visible records for final verification.
-                fixture.expected += intermediate
-                final = await self.rename(fixture, fixture.aliases[2], wait=False)
+                # Keep the pair of Registry events rapid, but prevent the test's
+                # final analysis from racing the intermediate alias's async recording.
+                delays = self.journal.diagnostic_delays
+                require(delays is not None and fixture.owner in delays, "Missing fixture timing scope")
+                previous_delay = delays[fixture.owner]
+                delays[fixture.owner] = 3600
+                try:
+                    first = await self.rename(fixture, fixture.aliases[1], wait=False)
+                    first_job = next((row for row in self.journal.entries()
+                                      if row["timeline_event_id"] == first["id"]), None)
+                    require(first_job is not None and first_job["status"] in {"pending", "retry", "analyzing", "ready"},
+                            "Intermediate rename already executed")
+                    intermediate_alias = fixture.current
+                    final = await self.rename(fixture, fixture.aliases[2], wait=False)
+                    intermediate = await self.recorded_snapshot(intermediate_alias, required=True)
+                    fixture.expected += intermediate
+                finally:
+                    delays[fixture.owner] = previous_delay
                 await self.verify_migration(fixture, final)
                 prior = next(row for row in self.journal.entries() if row["timeline_event_id"] == first["id"])
                 require(prior["status"] == "superseded", "Intermediate rename was not superseded")
