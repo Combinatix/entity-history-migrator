@@ -9,7 +9,7 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | Baseline accepted; end-to-end safety tests pending |
-| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.5.6 verified development baseline; 0.9.5.8 CI and live E2E 14/14 passed; 0.9.5.9 CI and five selected installed E2E scenarios passed; 0.9.5.10 grouped E2E candidate pending validation; new OA design pending |
+| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.5.6 verified development baseline; 0.9.5.8 CI and live E2E 14/14 passed; 0.9.5.9 CI and five selected installed E2E scenarios passed; 0.9.5.10 CI and seven installed groups (14/14 scenarios) passed; new OA design pending |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -83,7 +83,7 @@ Owner-approved service build: remove redundant TimelineError, separate Manager/W
 
 ### 0.9.5.10 — E2E diagnostics refactoring
 
-Owner-approved 2026-12-15: seven selectable groups cover all fourteen existing scenarios plus All. See [Developer Guide](docs/DEVELOPER_GUIDE.md#live-end-to-end-diagnostics) and ST-039 in TESTS. Preserve the awaited Action response and existing safety, fail-stop, cleanup and cancellation behavior. Keep independent fixtures within each group rather than risk shared lifecycle state or reduced coverage. No new diagnostic sensor, persistence or asynchronous result retrieval. Exact-source CI and installed validation pending.
+Owner-approved 2026-12-15: seven selectable groups cover all fourteen existing scenarios plus All. See [Developer Guide](docs/DEVELOPER_GUIDE.md#live-end-to-end-diagnostics) and ST-039 in TESTS. Preserve the awaited Action response and existing safety, fail-stop, cleanup and cancellation behavior. Keep independent fixtures within each group rather than risk shared lifecycle state or reduced coverage. No new diagnostic sensor, persistence or asynchronous result retrieval. Exact-source CI/package and all seven installed groups passed (14/14 scenarios, verified cleanup; ST-039). No frontend timeout reported for grouped calls. All was not separately invoked on the installed instance.
 
 The owner deferred frontend timeout redesign because separate group invocations should shorten runs; this supersedes the earlier background-task proposal. Long groups and All may still time out. Revisit only if the grouped runtime evidence warrants it. Orphanic rename/deletion groups are not implemented. New OA remains a separate approved scope.
 

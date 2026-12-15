@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-15 (0.9.5.10 E2E diagnostics refactoring)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.10` (grouped E2E selectors; exact-source CI and installed acceptance pending)
+**Feature-branch candidate:** `0.9.5.10` (exact-source CI PASS; all seven installed groups PASS, 14/14 scenarios and verified cleanup)
 **Previous candidate:** `0.9.5.9` (exact-source CI PASS; installed setup/reload, lock probe and five selected E2E scenarios PASS; remaining acceptance checks open)
 **Previous candidate:** `0.9.5.8` (exact-source CI PASS, installed setup/lock probe PASS, live E2E 14/14 PASS; controlled interruption/restart pending)
 **Previous candidate:** `0.9.5.7` (single manifest version source; installed acceptance not recorded)
@@ -718,3 +718,20 @@ Five selected E2E scenarios passed; do not describe them as a new full 14/14 run
 ### 0.9.5.10 — E2E diagnostics refactoring
 
 ST-039: **PENDING at source commit.** Native isolated regression verifies seven group values, UI/schema parity, complete nonduplicated membership of all fourteen original scenarios, exact ordered dispatch for each group and All, independent scenario instances, individual cleanup evidence and aggregate counts. Exercise fail-stop with FAIL, SKIP and ERROR, retained fixture aliases, cancellation propagation/trace, explicit boolean confirmation, rejection of unknown/former single-scenario selector values, shared diagnostic admission and unload. Actual scenario implementations and fixture safety guards remain unchanged; CI mocks their execution for runner checks. Retain all other static/native/disposable InfluxDB regression tests. Installed acceptance: confirm 0.9.5.10 setup without reset and seven groups plus All in Developer Tools → Actions; use a backed-up disposable bucket and explicit confirmation. Run groups separately, verify fourteen individual results and cleanup, and record any frontend timeout and actual server-side terminal trace separately. No assumption that grouped elapsed time is below the frontend limit; All remains potentially long. No new asynchronous response API. Do not start another run until completion is established.
+
+ST-039 — **CI PASS and installed evidence (2026-12-15 UTC).** Exact source `7313b69491a21889a5c66611de0b9bc9a42077c0`, [Validate #185](https://github.com/Combinatix/entity-history-migrator/actions/runs/49619576098): static, native HA, disposable InfluxDB and package all passed. Native log explicitly confirms seven E2E groups, all 14 scenarios, fail-stop/cancellation, schema, exact half-open coverage and shared admission/unload. [Exact-source artifact](https://github.com/Combinatix/entity-history-migrator/actions/runs/49619576098/artifacts/16915744749), SHA-256 `ac746522f53f1f8541d3b48b78eb860b1147a216b16c96f458e955e80612d380`.
+
+Owner-provided Action responses and full TraceLog confirm setup 0.9.5.10 in 1.637 s, existing Ledger verification, recovered monitoring and Worker startup. All seven separately invoked groups returned PASS:
+
+| Group | Scenarios passed | Elapsed (s) |
+|---|---:|---:|
+| migrator.rename | 4/4 | 95.164 |
+| migrator.delete | 2/2 | 21.126 |
+| migrator.restore | 2/2 | 35.450 |
+| orphanic.scan | 2/2 | 97.246 |
+| orphanic.ignore | 1/1 | 52.963 |
+| orphanic.clear | 2/2 | 114.739 |
+| orphanic.restore | 1/1 | 56.618 |
+| Total | 14/14 | 473.306 |
+
+All fourteen individual results report cleanup_verified true; sixteen distinct fixture cleanup verifications in TraceLog. Seven terminal DONE PASS lines agree with the responses, zero failures, skips or errors. No frontend timeout reported for these group calls. All selector dispatch is covered in isolated CI but not separately invoked in this installation; long runs may still time out. No new live lock probe, native conflict Repair confirmation, controlled crash/restart or independent backup/bucket-isolation and unrelated-history comparison evidenced. No private raw logs or fixture identifiers committed. Grouped diagnostic acceptance passed for the observed installation; not a public release or blanket data-safety proof.
