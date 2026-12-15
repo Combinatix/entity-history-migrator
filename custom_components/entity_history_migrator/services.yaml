@@ -40,7 +40,8 @@ run_e2e:
   description: Creates temporary Counter entities and real history in the linked InfluxDB. Deletes only verified test history on success. Failed fixtures are retained. Run while idle after a database backup. Administrator only.
   fields:
     test:
-      name: Scenario
+      name: Test group
+      description: Run every scenario in the selected group and return individual results. All runs every group.
       required: true
       selector:
         select:
@@ -48,33 +49,19 @@ run_e2e:
             - label: All end-to-end tests
               value: all
             - label: "Migrator - Rename"
-              value: migration_rename
-            - label: "Migrator - Repeated Rename"
-              value: migration_repeated_rename
-            - label: "Migrator - Rename back"
-              value: migration_rename_back
-            - label: "Migrator - Rapid Rename"
-              value: migration_rapid_rename
-            - label: "Migrator - Delete history"
-              value: migration_delete
-            - label: "Migrator - Keep history"
-              value: migration_keep
+              value: migrator.rename
+            - label: "Migrator - Delete and Keep history"
+              value: migrator.delete
             - label: "Migrator - Restore"
-              value: migration_restore
-            - label: "Migrator - Restore and Rename"
-              value: migration_restore_rename
-            - label: "Orphanic - Scan"
-              value: orphanic_scan
+              value: migrator.restore
+            - label: "Orphanic - Scan and Invalidation"
+              value: orphanic.scan
             - label: "Orphanic - Ignore and Unignore"
-              value: orphanic_ignore
-            - label: "Orphanic - Clear Scan"
-              value: orphanic_clear
-            - label: "Orphanic - Clear selected"
-              value: orphanic_clear_selected
-            - label: "Orphanic - Restore orphan"
-              value: orphanic_restore
-            - label: "Orphanic - Registry invalidation"
-              value: orphanic_invalidation
+              value: orphanic.ignore
+            - label: "Orphanic - Clear"
+              value: orphanic.clear
+            - label: "Orphanic - Restore"
+              value: orphanic.restore
     confirm_test_writes:
       name: Confirm test writes and deletion
       description: Authorize creation, migration and deletion of generated test history in the linked database.

@@ -29,22 +29,24 @@ from .migrator.ledger import (
 )
 
 E2E_SERVICE = "run_e2e"
-E2E_TEST_NAMES = (
-    "migration_rename",
-    "migration_repeated_rename",
-    "migration_rename_back",
-    "migration_rapid_rename",
-    "migration_delete",
-    "migration_keep",
-    "migration_restore",
-    "migration_restore_rename",
-    "orphanic_scan",
-    "orphanic_ignore",
-    "orphanic_clear",
-    "orphanic_clear_selected",
-    "orphanic_restore",
-    "orphanic_invalidation",
-)
+# Selectable groups contain the existing independently verified scenarios.
+E2E_GROUPS = {
+    "migrator.rename": (
+        "migration_rename",
+        "migration_repeated_rename",
+        "migration_rename_back",
+        "migration_rapid_rename",
+    ),
+    "migrator.delete": ("migration_delete", "migration_keep"),
+    "migrator.restore": ("migration_restore", "migration_restore_rename"),
+    "orphanic.scan": ("orphanic_scan", "orphanic_invalidation"),
+    "orphanic.ignore": ("orphanic_ignore",),
+    "orphanic.clear": ("orphanic_clear", "orphanic_clear_selected"),
+    "orphanic.restore": ("orphanic_restore",),
+}
+E2E_TEST_NAMES = tuple(name for group in E2E_GROUPS.values() for name in group)
+
+
 def _confirm_writes(value):
     if value is not True:
         raise vol.Invalid("Explicit boolean true is required")
@@ -52,7 +54,7 @@ def _confirm_writes(value):
 
 
 E2E_SCHEMA = vol.Schema({
-    vol.Required("test"): vol.In(("all", *E2E_TEST_NAMES)),
+    vol.Required("test"): vol.In(("all", *E2E_GROUPS)),
     vol.Required("confirm_test_writes"): _confirm_writes,
 })
 
@@ -540,7 +542,8 @@ async def async_run_e2e(hass, entry, trace, test):
     results = {}
     stopped = False
     started = monotonic()
-    for name in E2E_TEST_NAMES if test == "all" else (test,):
+    names = E2E_TEST_NAMES if test == "all" else E2E_GROUPS[test]
+    for name in names:
         begin = monotonic()
         suite = None
         if stopped:

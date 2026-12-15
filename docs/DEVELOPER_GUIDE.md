@@ -1,12 +1,12 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.5.9 · **Updated:** 2026-12-14
+**Source candidate:** 0.9.5.10 · **Updated:** 2026-12-15
 
 Technical reference for the current source, architectural constraints and planned design. [ROADMAP](../ROADMAP.md) owns milestone status; [TESTS](../TESTS.md) owns evidence; [CONTRIBUTING](../CONTRIBUTING.md) owns development policy. The three parts below distinguish implemented behavior, architectural rules and planned or open work.
 
 ## Current Architecture
 
-This part describes the implemented 0.9.5.9 source. Design constraints and future behavior are documented separately below.
+This part describes the implemented 0.9.5.10 source. Design constraints and future behavior are documented separately below.
 
 ### Architecture
 
@@ -400,9 +400,22 @@ These tests do not prove physical disk durability, actual database availability,
 
 #### Live end-to-end diagnostics
 
-`diagnostics_e2e.py`: administrator-only `entity_history_migrator.run_e2e` is available with Trace logging. Set `confirm_test_writes: true` explicitly. Run after an independent database backup, with EHM idle, Counter already loaded and the linked InfluxDB recording Counters. Choose one scenario or all (fourteen; see TESTS). Start with migration_rename before running the full suite. Real registry events and normal Counter state changes drive actual Worker and Orphanic behavior; no artificial Timeline or Ledger mutations.
+`diagnostics_e2e.py`: administrator-only `entity_history_migrator.run_e2e` is available with Trace logging. Set `confirm_test_writes: true` explicitly. Run after an independent database backup, with EHM idle, Counter already loaded and the linked InfluxDB recording Counters. Choose one of seven groups or All (fourteen existing scenarios; see TESTS). Start with `migrator.rename`. Real registry events and normal Counter state changes drive actual Worker and Orphanic behavior; no artificial Timeline or Ledger mutations.
 
-Each scenario allocates random unique IDs and verifies the absence of existing Registry, State Machine, Timeline, Ledger and physical history before using them. Temporary native Counter instances are added to the existing entity component without creating entries in the persistent Helper collection. Restoration uses the same deleted Registry identity. Database verification compares exact field records (measurement, nanosecond time, non-alias tags, field, type, value and multiplicity); target may additionally receive legitimate new live records. Cleanup uses the ordinary durable deletion approval API and Worker with a reviewed plan covering only allocated aliases, exact half-open record coverage and the existing protection guard. No raw deletion fallback. Keep decisions and subsequent restore/delete retain audit evidence. The test drives the normal approval API, not the native Repair UI. Failed/cancelled scenarios retain fixtures for diagnosis; no cleanup on ambiguous ownership. Global Orphanic Scan/Clear cache and normal Repair projections may change; only fixture IDs are used for Ignore/Unignore and selected Clear. The full suite can be lengthy because configured migration settling and normal Worker scheduling are preserved. A long Action may fail to return a frontend response even though server-side execution continues; use TraceLog START/PASS/FAIL/CANCELLED/DONE to establish the actual result before rerunning. The owner accepted this UI limitation without an implementation change; see ST-035 in TESTS. No automatic startup test.
+| Action selector | Independent scenarios |
+|---|---|
+| `migrator.rename` | migration_rename, migration_repeated_rename, migration_rename_back, migration_rapid_rename |
+| `migrator.delete` | migration_delete, migration_keep |
+| `migrator.restore` | migration_restore, migration_restore_rename |
+| `orphanic.scan` | orphanic_scan, orphanic_invalidation |
+| `orphanic.ignore` | orphanic_ignore |
+| `orphanic.clear` | orphanic_clear, orphanic_clear_selected |
+| `orphanic.restore` | orphanic_restore |
+| `all` | All fourteen scenarios in group order |
+
+The Action returns the existing summary (selected group in `test`, individual scenario names in `tests`); totals count scenarios, not groups. A first non-PASS stops further execution and remaining scenarios report SKIP. Former single-scenario selector values are replaced. Fixtures remain independent, including within a group; grouping is a selector/runner change, not a change to scenario algorithms.
+
+Each scenario allocates random unique IDs and verifies the absence of existing Registry, State Machine, Timeline, Ledger and physical history before using them. Temporary native Counter instances are added to the existing entity component without creating entries in the persistent Helper collection. Restoration uses the same deleted Registry identity. Database verification compares exact field records (measurement, nanosecond time, non-alias tags, field, type, value and multiplicity); target may additionally receive legitimate new live records. Cleanup uses the ordinary durable deletion approval API and Worker with a reviewed plan covering only allocated aliases, exact half-open record coverage and the existing protection guard. No raw deletion fallback. Keep decisions and subsequent restore/delete retain audit evidence. The test drives the normal approval API, not the native Repair UI. Failed/cancelled scenarios retain fixtures for diagnosis; no cleanup on ambiguous ownership. Global Orphanic Scan/Clear cache and normal Repair projections may change; only fixture IDs are used for Ignore/Unignore and selected Clear. The full suite can be lengthy because configured migration settling and normal Worker scheduling are preserved. A long Action may fail to return a frontend response even though server-side execution continues; use TraceLog START/PASS/FAIL/CANCELLED/DONE to establish the actual result before rerunning. The owner deferred asynchronous result retrieval in 0.9.5.10; grouped calls shorten selection scope, not each scenario's execution time. Long groups as well as All may still time out; see ST-035 and ST-039 in TESTS. No automatic startup test.
 
 ## Architectural Rules
 

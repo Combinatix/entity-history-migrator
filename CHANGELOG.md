@@ -2,6 +2,12 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.10 — 2026-12-15 — E2E diagnostics refactoring
+
+- Replace fourteen individual E2E Action selections with seven related test groups plus All. Preserve all fourteen scenarios, independent fixture allocation, verification, cleanup, per-scenario results and fail-stop behavior; All traverses the groups in selector order.
+- Keep the existing awaited Action response, shared diagnostic admission, cancellation and TraceLog. No asynchronous result retrieval, new sensors, persistent state or migration/ownership changes. Long grouped runs or All may still time out in the frontend.
+- Extend native CI for group membership, selector/schema parity, exact dispatch, summary, fail-stop and cancellation. The former individual selector values are replaced by group values. No metadata reset.
+
 ## 0.9.5.9 — 2026-12-14 — Component interface refactoring
 
 - Remove redundant Worker-defined TimelineError; Manager and Worker use the existing OwnershipTimelineError. Preserve permanent analysis failure and write failure handling.

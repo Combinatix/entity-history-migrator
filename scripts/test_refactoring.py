@@ -808,12 +808,30 @@ async def test_live_e2e_admission():
 
     services = yaml.safe_load((ROOT / "custom_components/entity_history_migrator/services.yaml").read_text())
     options = services["run_e2e"]["fields"]["test"]["selector"]["select"]["options"]
-    assert [option["value"] for option in options] == ["all", *e2e.E2E_TEST_NAMES]
-    assert len(e2e.E2E_TEST_NAMES) == 14
-    assert e2e.E2E_SCHEMA({"test": "all", "confirm_test_writes": True})["confirm_test_writes"] is True
+    expected_groups = {
+        "migrator.rename": (
+            "migration_rename", "migration_repeated_rename",
+            "migration_rename_back", "migration_rapid_rename",
+        ),
+        "migrator.delete": ("migration_delete", "migration_keep"),
+        "migrator.restore": ("migration_restore", "migration_restore_rename"),
+        "orphanic.scan": ("orphanic_scan", "orphanic_invalidation"),
+        "orphanic.ignore": ("orphanic_ignore",),
+        "orphanic.clear": ("orphanic_clear", "orphanic_clear_selected"),
+        "orphanic.restore": ("orphanic_restore",),
+    }
+    assert e2e.E2E_GROUPS == expected_groups
+    assert [option["value"] for option in options] == ["all", *expected_groups]
+    all_names = tuple(name for group in expected_groups.values() for name in group)
+    assert e2e.E2E_TEST_NAMES == all_names and len(set(all_names)) == 14
+    for test in ("all", *expected_groups):
+        assert e2e.E2E_SCHEMA({"test": test, "confirm_test_writes": True}) == {
+            "test": test, "confirm_test_writes": True,
+        }
     for invalid in ({"test": "all"}, {"test": "all", "confirm_test_writes": False},
                     {"test": "all", "confirm_test_writes": 1},
                     {"test": "unknown", "confirm_test_writes": True},
+                    {"test": "migration_rename", "confirm_test_writes": True},
                     {"test": "all", "confirm_test_writes": True, "entity_id": "counter.real"}):
         try:
             e2e.E2E_SCHEMA(invalid)
@@ -840,6 +858,66 @@ async def test_live_e2e_admission():
                                     ignored_ids=["counter.b"])
     assert suite.active_ids() == {"counter.a"}
 
+    # Exercise the actual grouped runner with inert scenarios: no HA/DB writes.
+    trace = SimpleNamespace(async_write=AsyncMock())
+    calls = []
+    suites = []
+    failure = None
+
+    def fake_suite(*args):
+        aliases = {f"counter.fixture_{len(suites)}"}
+
+        async def scenario(name):
+            calls.append(name)
+            if failure is not None and name == "migration_repeated_rename":
+                raise failure
+            return {"fixtures": 1, "cleanup_verified": True, "aliases": sorted(aliases)}
+
+        stub = SimpleNamespace(scenario=scenario, aliases=aliases)
+        suites.append(stub)
+        return stub
+
+    with patch.object(e2e, "LiveSuite", side_effect=fake_suite):
+        for test, names in (*expected_groups.items(), ("all", all_names)):
+            calls.clear()
+            suites.clear()
+            result = await e2e.async_run_e2e(None, None, trace, test)
+            assert result["test"] == test and result["run_id"]
+            assert tuple(calls) == tuple(result["tests"]) == names
+            assert len(suites) == len(names)
+            assert result["result"] == "PASS" and result["total"] == result["passed"] == len(names)
+            assert result["failed"] == result["skipped"] == result["errors"] == 0
+            assert all(row["cleanup_verified"] for row in result["tests"].values())
+
+        for failure, status in (
+            (e2e.E2EFailure("fixture failure"), "FAIL"),
+            (e2e.E2ESkip("fixture skip"), "SKIP"),
+            (RuntimeError("fixture error"), "ERROR"),
+        ):
+            calls.clear()
+            suites.clear()
+            result = await e2e.async_run_e2e(None, None, trace, "migrator.rename")
+            assert result["result"] == status and result["passed"] == 1
+            assert calls == list(expected_groups["migrator.rename"][:2])
+            row = result["tests"]["migration_repeated_rename"]
+            assert row["result"] == status and row["cleanup_verified"] is False
+            assert row["retained_aliases"] == sorted(suites[1].aliases)
+            assert result["tests"]["migration_rename_back"]["result"] == "SKIP"
+            assert result["tests"]["migration_rapid_rename"]["result"] == "SKIP"
+
+        failure = asyncio.CancelledError()
+        calls.clear()
+        suites.clear()
+        try:
+            await e2e.async_run_e2e(None, None, trace, "migrator.rename")
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("Cancellation not propagated")
+        assert calls == list(expected_groups["migrator.rename"][:2])
+        assert any("CANCELLED" in call.args[0] and "fixtures_retained=True" in call.args[0]
+                   for call in trace.async_write.await_args_list)
+
     handlers = {}
     def capture(hass, domain, name, handler, **kwargs):
         handlers[name] = handler
@@ -863,7 +941,7 @@ async def test_live_e2e_admission():
         await unregister()
         outcome = await asyncio.gather(running, return_exceptions=True)
         assert isinstance(outcome[0], asyncio.CancelledError) and not handlers
-    print("PASS  Live E2E schema, exact half-open coverage and shared diagnostic admission/unload")
+    print("PASS  Seven E2E groups, all 14 scenarios, fail-stop/cancellation, schema, exact half-open coverage and shared admission/unload")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 A [Home Assistant](https://www.home-assistant.io/) integration that migrates InfluxDB history when an Entity ID changes.
 
-**Current version: 0.9.5.9 — development build, not a public release.**
+**Current version: 0.9.5.10 — development build, not a public release.**
 
 ## Features
 
@@ -29,7 +29,7 @@ Use **Configure → Settings** for migration delay, deletion Repairs and Trace l
 
 Compatible metadata is retained. Incompatible metadata blocks setup; never reset stores merely to upgrade. See [storage admission and reset](docs/DEVELOPER_GUIDE.md#094--shared-journal-and-storage-schema-validation) before any explicitly approved reset. Migration count verification is not proof of exact data equality.
 
-See [TESTS.md](TESTS.md) for verified behavior and remaining limitations.
+Administrator E2E diagnostics offer seven groups covering fourteen existing scenarios, plus All. Run them only in a backed-up disposable environment; long runs may still exceed the frontend response timeout. See [TESTS.md](TESTS.md) for verified behavior and remaining limitations.
 
 ## Documentation
 

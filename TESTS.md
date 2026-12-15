@@ -1,8 +1,9 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-14 (0.9.5.9 component interface refactoring)  
+**Last updated:** 2026-12-15 (0.9.5.10 E2E diagnostics refactoring)  
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.9` (exact-source CI PASS; installed setup/reload, lock probe and five selected E2E scenarios PASS; remaining acceptance checks open)
+**Feature-branch candidate:** `0.9.5.10` (grouped E2E selectors; exact-source CI and installed acceptance pending)
+**Previous candidate:** `0.9.5.9` (exact-source CI PASS; installed setup/reload, lock probe and five selected E2E scenarios PASS; remaining acceptance checks open)
 **Previous candidate:** `0.9.5.8` (exact-source CI PASS, installed setup/lock probe PASS, live E2E 14/14 PASS; controlled interruption/restart pending)
 **Previous candidate:** `0.9.5.7` (single manifest version source; installed acceptance not recorded)
 **Previous verified development baseline:** `0.9.5.6` (exact-source CI PASS, installed lock probe PASS and live E2E 14/14 PASS)
@@ -713,3 +714,7 @@ Owner-provided installed results (not independent access to the installed HA or 
 | migration_restore_rename | PASS | 21.712 s; cleanup verified |
 
 Five selected E2E scenarios passed; do not describe them as a new full 14/14 run. The nine other scenarios (three rename variants and six Orphanic cases) retain earlier 0.9.5.8 runtime evidence only. E2E uses the normal durable approval API, not native conflict Repair dialog confirmation. Actual Delete/Archive/Ignore conflict Repairs, native deletion Repair confirmation, installed controlled interruption/restart and independent pre/post comparison of unrelated production data remain unverified for this build. The owner did not provide independent backup/bucket-isolation confirmation for these results. No destructive test, reset, release or source change is authorized by this evidence. See [checkpoint](./docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.9_2026-12-14.md) for audit and next steps.
+
+### 0.9.5.10 — E2E diagnostics refactoring
+
+ST-039: **PENDING at source commit.** Native isolated regression verifies seven group values, UI/schema parity, complete nonduplicated membership of all fourteen original scenarios, exact ordered dispatch for each group and All, independent scenario instances, individual cleanup evidence and aggregate counts. Exercise fail-stop with FAIL, SKIP and ERROR, retained fixture aliases, cancellation propagation/trace, explicit boolean confirmation, rejection of unknown/former single-scenario selector values, shared diagnostic admission and unload. Actual scenario implementations and fixture safety guards remain unchanged; CI mocks their execution for runner checks. Retain all other static/native/disposable InfluxDB regression tests. Installed acceptance: confirm 0.9.5.10 setup without reset and seven groups plus All in Developer Tools → Actions; use a backed-up disposable bucket and explicit confirmation. Run groups separately, verify fourteen individual results and cleanup, and record any frontend timeout and actual server-side terminal trace separately. No assumption that grouped elapsed time is below the frontend limit; All remains potentially long. No new asynchronous response API. Do not start another run until completion is established.
