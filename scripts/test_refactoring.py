@@ -698,10 +698,10 @@ async def test_migrator_manager_dispatch():
     backend = SimpleNamespace(write_enabled=True, backend_type="fake",
                               target_name="isolated", storage_identity="test")
     trace_log = SimpleNamespace(async_write=AsyncMock())
-    jobs = {action: {"timeline_event_id": action, "write_operation": action}
+    jobs = {action: {"timeline_event_id": action, "write_operation": action, "registry_entry_id": "owner"}
             for action in ("archive", "conflict_delete", "ready")}
-    decision = {"event_id": "delete", "status": "queued"}
-    pending = {"timeline_event_id": "analysis"}
+    decision = {"event_id": "delete", "status": "queued", "registry_entry_id": "owner"}
+    pending = {"timeline_event_id": "analysis", "registry_entry_id": "owner"}
     selected = list(jobs)
     deletion_pending = True
     active_write = False
@@ -729,6 +729,7 @@ async def test_migrator_manager_dispatch():
 
     j = SimpleNamespace(
         healthy=True,
+        diagnostic_delays=None,
         async_claim_custom_target_for_write=lambda t: claim("archive", t),
         async_claim_delete_for_write=lambda t: claim("conflict_delete", t),
         async_claim_ready_for_write=lambda t: claim("ready", t),
@@ -841,6 +842,35 @@ async def test_migrator_manager_dispatch():
     print("PASS  Independent Manager and Worker loops, write priority, shared history lock and reload guards")
 
 
+async def test_e2e_settling_scope():
+    """Only allocated test identities get shorter settling; normal retry gates remain."""
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import AsyncMock
+
+    j = journal.ProcessingJournal.__new__(journal.ProcessingJournal)
+    j._lock = asyncio.Lock()
+    j._gap_checks = {}
+    j._deletion_requests = []
+    j._async_save_locked = AsyncMock()
+    now = datetime.now(UTC)
+    timeline_model = SimpleNamespace(latest_rename_revision=lambda owner: owner)
+    def row(owner, age, status=const.STATUS_PENDING, retry_at=None):
+        return {"registry_entry_id": owner, "timeline_event_id": owner,
+                "rename_timestamp": (now - timedelta(seconds=age)).isoformat(),
+                "status": status, "attempts": 0, "last_error": None, "next_retry_at": retry_at}
+    j._entries = [row("ordinary", 10), row("rapid", 1.5), row("fixture", 1.5),
+                  row("retry", 10, const.STATUS_RETRY, (now + timedelta(seconds=60)).isoformat())]
+    j.diagnostic_delays = {"rapid": const.E2E_RAPID_SETTLING_DELAY,
+                           "fixture": const.E2E_SETTLING_DELAY, "retry": const.E2E_SETTLING_DELAY}
+    claimed = await j.async_claim_next(60, timeline_model)
+    assert claimed["registry_entry_id"] == "fixture"
+    j._entries = [entry for entry in j._entries if entry["registry_entry_id"] != "fixture"]
+    assert await j.async_claim_next(60, timeline_model) is None
+    j.diagnostic_delays = None
+    assert await j.async_claim_next(60, timeline_model) is None
+    print("PASS  Fixture-only E2E settling, ordinary delay and retry protection")
+
+
 async def test_live_e2e_admission():
     from collections import Counter
     from unittest.mock import patch, AsyncMock
@@ -906,11 +936,16 @@ async def test_live_e2e_admission():
     calls = []
     suites = []
     failure = None
+    timing_journal = SimpleNamespace(diagnostic_delays=None)
+    timing_entry = SimpleNamespace(entry_id="fixture")
+    timing_hass = SimpleNamespace(data={const.DOMAIN: {"fixture": {"journal": timing_journal}}})
 
     def fake_suite(*args):
         aliases = {f"counter.fixture_{len(suites)}"}
 
         async def scenario(name):
+            assert timing_journal.diagnostic_delays is not None
+            timing_journal.diagnostic_delays[name] = 1
             calls.append(name)
             if failure is not None and name == "migration_repeated_rename":
                 raise failure
@@ -924,7 +959,8 @@ async def test_live_e2e_admission():
         for test, names in (*expected_groups.items(), ("all", all_names)):
             calls.clear()
             suites.clear()
-            result = await e2e.async_run_e2e(None, None, trace, test)
+            result = await e2e.async_run_e2e(timing_hass, timing_entry, trace, test)
+            assert timing_journal.diagnostic_delays is None
             assert result["test"] == test and result["run_id"]
             assert tuple(calls) == tuple(result["tests"]) == names
             assert len(suites) == len(names)
@@ -939,7 +975,8 @@ async def test_live_e2e_admission():
         ):
             calls.clear()
             suites.clear()
-            result = await e2e.async_run_e2e(None, None, trace, "migrator.rename")
+            result = await e2e.async_run_e2e(timing_hass, timing_entry, trace, "migrator.rename")
+            assert timing_journal.diagnostic_delays is None
             assert result["result"] == status and result["passed"] == 1
             assert calls == list(expected_groups["migrator.rename"][:2])
             row = result["tests"]["migration_repeated_rename"]
@@ -952,11 +989,12 @@ async def test_live_e2e_admission():
         calls.clear()
         suites.clear()
         try:
-            await e2e.async_run_e2e(None, None, trace, "migrator.rename")
+            await e2e.async_run_e2e(timing_hass, timing_entry, trace, "migrator.rename")
         except asyncio.CancelledError:
             pass
         else:
             raise AssertionError("Cancellation not propagated")
+        assert timing_journal.diagnostic_delays is None
         assert calls == list(expected_groups["migrator.rename"][:2])
         assert any("CANCELLED" in call.args[0] and "fixtures_retained=True" in call.args[0]
                    for call in trace.async_write.await_args_list)
@@ -1014,4 +1052,5 @@ if __name__ == "__main__":
 
     asyncio.run(test_diagnostics_service())
 
+    asyncio.run(test_e2e_settling_scope())
     asyncio.run(test_live_e2e_admission())

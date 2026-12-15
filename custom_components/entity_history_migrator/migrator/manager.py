@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from ..backends.base import HistoryBackend, LedgerEntry
 from ..const import (
     CONF_MIGRATION_DELAY, DEFAULT_MIGRATION_DELAY,
-    DOMAIN, INTER_JOB_DELAY, STATUS_ANALYZING,
+    DOMAIN, E2E_POLL_INTERVAL, INTER_JOB_DELAY, STATUS_ANALYZING,
     STATUS_CONFLICT, STATUS_NO_SOURCE, STATUS_READY, VERSION, WORKER_POLL_INTERVAL,
 )
 from ..helpers import (
@@ -663,7 +663,14 @@ class MigratorManager:
                         job = await journal.async_claim_next(settling_delay, timeline)
                         if job is not None and not timeline.monitoring_closing:
                             await self._async_process_analysis(job)
-                await asyncio.sleep(INTER_JOB_DELAY if job is not None else WORKER_POLL_INTERVAL)
+                test_delays = journal.diagnostic_delays
+                if job is not None:
+                    # Do not shorten the inter-job delay of ordinary entities.
+                    pause = (E2E_POLL_INTERVAL if job["registry_entry_id"] in (test_delays or {})
+                             else INTER_JOB_DELAY)
+                else:
+                    pause = E2E_POLL_INTERVAL if test_delays is not None else WORKER_POLL_INTERVAL
+                await asyncio.sleep(pause)
         except Exception:
             _LOGGER.exception("Manager stopped after an unhandled processing error; reload EHM")
             timeline.monitoring_healthy = False

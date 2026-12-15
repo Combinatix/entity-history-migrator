@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.12 — 2026-12-15 — E2E performance optimization
+
+- Keep one E2E suite, seven selectors and all fourteen independent scenarios, with identical data, Ledger, scope, cleanup and fail-stop assertions.
+- During an explicitly invoked E2E run, use 100 ms idle polling and fixture-only inter-job delays; override rename settling only for allocated Registry Entry IDs (1 s, 2 s for Rapid Rename). Preserve ordinary entity settling, retry and inter-job delays. Clear the non-persistent overrides on success, failure and cancellation.
+- Poll diagnostic predicates and generated data at 100 ms. Retain the five actual state changes and their 100 ms separation. Retain all full Orphanic scans and report their wait time. Database work and ingestion latency remain environment-dependent.
+- No change to production timing outside E2E, ownership, write algorithms, schema or Lock diagnostic. Performance acceptance requires installed timing evidence, not merely CI.
+
 ## 0.9.5.11 — 2026-12-15 — Independent Worker refactoring
 
 - Restore the independent Worker background task for approved Archive, conflict Delete, migration and Keep/Delete requests. MigratorManager retains lifecycle handling, analysis and classification. Preserve existing write bodies, approval formats, ownership and recovery rules.

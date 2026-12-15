@@ -13,7 +13,7 @@ from .backends.base import HistoryBackend
 from .const import (
     CONF_CREATE_DELETION_REPAIR, CONF_TRACE_LOG_ENABLED,
     DEFAULT_CREATE_DELETION_REPAIR, DEFAULT_TRACE_LOG_ENABLED,
-    DOMAIN, INTER_JOB_DELAY, MIGRATION_TIMEOUT, STATUS_MIGRATING,
+    DOMAIN, E2E_POLL_INTERVAL, INTER_JOB_DELAY, MIGRATION_TIMEOUT, STATUS_MIGRATING,
     VERSION, WORKER_POLL_INTERVAL,
 )
 from .enums import RepairDecision, WorkerInstruction
@@ -518,7 +518,10 @@ async def _async_worker(
                         break
                 if write_job is not None:
                     async_sync_conflict_issues(hass, entry, journal, timeline)
-                    await asyncio.sleep(INTER_JOB_DELAY)
+                    await asyncio.sleep(
+                        E2E_POLL_INTERVAL if write_job["registry_entry_id"] in (journal.diagnostic_delays or {})
+                        else INTER_JOB_DELAY
+                    )
                     continue
 
             # Finish any persisted migration write first so a Repair checks
@@ -537,10 +540,15 @@ async def _async_worker(
                         await _async_process_deletion_request(
                             hass, entry, timeline, journal, backend, trace, request,
                         )
-                await asyncio.sleep(INTER_JOB_DELAY)
+                await asyncio.sleep(
+                    E2E_POLL_INTERVAL if deletion_request["registry_entry_id"] in (journal.diagnostic_delays or {})
+                    else INTER_JOB_DELAY
+                )
                 continue
 
-            await asyncio.sleep(WORKER_POLL_INTERVAL)
+            await asyncio.sleep(
+                E2E_POLL_INTERVAL if journal.diagnostic_delays is not None else WORKER_POLL_INTERVAL
+            )
     except Exception:
         _LOGGER.exception("Worker stopped after an unhandled processing error; reload EHM")
         timeline.monitoring_healthy = False

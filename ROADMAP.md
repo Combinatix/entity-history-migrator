@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.5.11 (Independent Worker refactoring, not released)  
+**Current source:** 0.9.5.12 (E2E performance optimization, not released)  
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-15
 
@@ -90,6 +90,10 @@ The owner deferred frontend timeout redesign because separate group invocations 
 ### 0.9.5.11 — Independent Worker refactoring
 
 Owner-approved isolated service build: restore the independent Worker task, move approved deletion dispatch and outcome handling with it, retain Manager analysis and classification. Preserve Worker priority, existing shared history lock and whole-plan approval/recovery; maintain write-before-analysis admission for already eligible operations using the Journal's existing candidate predicate. Separate task lifetime locks and explicitly cancel/drain both tasks on unload. No new per-segment lock, sole Ledger writer, listener refactor, class rename, ownership policy or schema change. CI and installed acceptance: ST-040 in TESTS. The diagrams below remain the dated 0.9.5.10 architectural review, not a claim that the full target is implemented.
+
+### 0.9.5.12 — E2E performance optimization
+
+Owner-approved single E2E suite; target at most one quarter of the previous approximately 473 s full-suite duration on comparable resources. Shorten fixture timing and diagnostic polling without dropping scenarios or verification; retain full Orphanic scans, measure scan latency separately. No second E2E mode, no production configuration change, no schema change or ownership refactoring. See ST-041 for CI and installed performance evidence. Installed acceptance of the independent Worker remains open.
 
 ### Next ownership design (version not yet approved)
 

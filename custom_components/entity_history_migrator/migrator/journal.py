@@ -149,6 +149,8 @@ class ProcessingJournal:
         self._deletion_requests: list[DeletionRequest] = []
         self._gap_checks: dict[str, GapCheck] = {}
         self._lock = asyncio.Lock()
+        # Session-only E2E timing overrides, keyed by allocated Registry Entry ID.
+        self.diagnostic_delays: dict[str, int] | None = None
 
     async def async_load(self) -> None:
         """Load current-format processing state; reject old or invalid metadata."""
@@ -288,7 +290,6 @@ class ProcessingJournal:
     ) -> JournalEntry | None:
         """Atomically claim the oldest eligible current revision."""
         now = datetime.now(UTC)
-        eligible_before = now - timedelta(seconds=settling_delay_seconds)
 
         async with self._lock:
             candidates: list[JournalEntry] = []
@@ -303,7 +304,10 @@ class ProcessingJournal:
                 if entry["status"] not in {STATUS_PENDING, STATUS_RETRY}:
                     continue
 
-                if datetime.fromisoformat(entry["rename_timestamp"]) > eligible_before:
+                delay = (self.diagnostic_delays or {}).get(
+                    entry["registry_entry_id"], settling_delay_seconds,
+                )
+                if datetime.fromisoformat(entry["rename_timestamp"]) > now - timedelta(seconds=delay):
                     continue
 
                 if entry["status"] == STATUS_RETRY:

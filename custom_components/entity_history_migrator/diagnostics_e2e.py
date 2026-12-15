@@ -21,7 +21,7 @@ from homeassistant.components.counter.entity import Counter
 from homeassistant.helpers import entity_registry as er
 
 from .backends.influxdb_flux import InfluxDBFluxBackend
-from .const import DOMAIN, MIGRATION_TIMEOUT
+from .const import DOMAIN, E2E_POLL_INTERVAL, E2E_RAPID_SETTLING_DELAY, E2E_SETTLING_DELAY, MIGRATION_TIMEOUT
 from .helpers import async_history_operation, async_run_write
 from .migrator.ledger import (
     assert_exclusive_scope, deletion_decision_state, latest_segment_states,
@@ -129,6 +129,7 @@ class LiveSuite:
         self.registry = er.async_get(hass)
         self.storage_identity = self.backend.storage_identity
         self.fixtures = []
+        self.settling_delay = E2E_SETTLING_DELAY
         self.aliases = set()
         self.timeout = max(120, int(self.loaded["migration_delay"]) + 2 * MIGRATION_TIMEOUT + 60)
 
@@ -164,7 +165,7 @@ class LiveSuite:
                 return value
             if monotonic() >= deadline:
                 raise E2EFailure(f"Timeout: {label}")
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(E2E_POLL_INTERVAL)
 
     async def read(self, fn, *args):
         self.check()
@@ -239,6 +240,9 @@ class LiveSuite:
         fixture.owner = row.id
         if restore:
             require(row.id == old_owner, "Restore allocated a different Registry Entry ID")
+        # Only a successfully allocated native fixture receives the shorter settling delay.
+        require(self.journal.diagnostic_delays is not None, "E2E timing scope is not active")
+        self.journal.diagnostic_delays[row.id] = self.settling_delay
         await self.wait("Counter state", lambda: self.hass.states.get(fixture.current) is not None)
         event_type = "restore" if restore else "create"
         await self.wait(event_type, lambda: (event := self.timeline.latest_event(fixture.owner))
@@ -267,7 +271,7 @@ class LiveSuite:
                 return
             if monotonic() >= deadline:
                 raise E2EFailure("Generated values not recorded or earlier records missing; check InfluxDB filters/batching")
-            await asyncio.sleep(1)
+            await asyncio.sleep(E2E_POLL_INTERVAL)
 
     async def rename(self, fixture, target, *, wait=True):
         self.check()
@@ -398,7 +402,7 @@ class LiveSuite:
                 break
             if monotonic() >= deadline:
                 raise E2EFailure(f"Timeout: {decision} decision")
-            await asyncio.sleep(1)
+            await asyncio.sleep(E2E_POLL_INTERVAL)
         await self.idle()
         for alias in fixture.aliases:
             actual = await self.snapshot(alias)
@@ -437,8 +441,10 @@ class LiveSuite:
         if not already_requested:
             await self.idle()
             require(self.manager.request_scan(), "Orphanic scan rejected")
+        started = monotonic()
         await self.wait("Orphanic scan completion", lambda: self.manager.scan_status != "scanning")
         require(self.manager.scan_status == "complete", f"Orphanic scan status: {self.manager.scan_status}")
+        await self.log(f"SCAN VERIFIED wait={monotonic() - started:.3f}s")
 
     async def verify_orphan(self, fixture):
         await self.scan()
@@ -448,6 +454,8 @@ class LiveSuite:
 
     async def scenario(self, name):
         self.preflight()
+        self.settling_delay = (E2E_RAPID_SETTLING_DELAY if name == "migration_rapid_rename"
+                               else E2E_SETTLING_DELAY)
         fixture = await self.allocate()
         await self.create(fixture)
         await self.generate(fixture, 100)
@@ -538,6 +546,20 @@ class LiveSuite:
 
 
 async def async_run_e2e(hass, entry, trace, test):
+    """Run the single E2E suite with temporary, fixture-specific timing."""
+    loaded = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    journal = loaded["journal"] if loaded else None
+    if journal is None:
+        return await _async_run_e2e(hass, entry, trace, test)
+    require(journal.diagnostic_delays is None, "E2E timing scope already active")
+    journal.diagnostic_delays = {}
+    try:
+        return await _async_run_e2e(hass, entry, trace, test)
+    finally:
+        journal.diagnostic_delays = None
+
+
+async def _async_run_e2e(hass, entry, trace, test):
     run_id = uuid4().hex[:12]
     results = {}
     stopped = False
