@@ -99,6 +99,8 @@ Owner-approved single E2E suite; target at most one quarter of the previous appr
 
 Owner-approved diagnostic-only correction after the installed 0.9.5.12 Rename Back test failed before its third rename. Wait for all field records produced by observed native fixture events; keep strict content and cleanup checks and existing fast polling. No change to production engine or schemas. Verify installed Rename group first, then all fourteen scenarios and elapsed times. See ST-041 and ST-042.
 
+**Audit 2026-12-16:** CI PASS, all fourteen installed E2E scenarios PASS in seven groups; 16 cleanups verified. 347.603 s total (26.6% improvement), versus the target <=118.327 s. Full scans and asynchronous native recording dominate; polling is no longer the meaningful bottleneck. Retain one suite and all verification. Further full-inventory query profiling/optimization is a proposal only, subject to owner approval and exact count/bounds equivalence tests; no new build is approved by this audit. Preserve the existing Manager/ownership roadmap. See [audit checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.13_2026-12-16.md) and ST-042 for findings and unverified cases.
+
 ### Next ownership design (version not yet approved)
 
 Design the replacement OA from actual callers; see [ownership analysis design](docs/DEVELOPER_GUIDE.md#ownership-analysis-design--open) for the agreed boundaries and open interface decisions. Review exact timestamp comparison improvements separately. Obtain approval of the concrete design, scope and version before any implementation.
@@ -196,7 +198,8 @@ Separate module and HA device to detect broken Entity ID references after lifecy
 
 ## Related documents
 
-- [Current development checkpoint — 0.9.5.9](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.9_2026-12-14.md) — source audit, verified CI and installed evidence, limitations and next steps.
+- [Current development checkpoint — 0.9.5.13](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.13_2026-12-16.md) — E2E optimization rationale, exact-source CI and installed audit, remaining performance and safety limitations.
+- [Historical development checkpoint — 0.9.5.9](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.9_2026-12-14.md) — source audit, verified CI and installed evidence, limitations and next steps.
 - [Developer Guide](docs/DEVELOPER_GUIDE.md)
 - [Historical handover — ownership architecture review](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.5_ownership_architecture_2026-12-11.md) — reasons for the abandoned implementation, verified 0.9.5.5 evidence and design questions; the 0.9.5.6 restoration above supersedes its previously open baseline decision.
 - [0.9.3 handover checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.3_handover_2026-12-06.md) — historical handover and preparation for 0.9.4.
