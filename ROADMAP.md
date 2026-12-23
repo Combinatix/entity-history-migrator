@@ -90,28 +90,35 @@ The Listener saves the Timeline event and calls the Manager. The Manager registe
 ```mermaid
 flowchart TD
     subgraph BG[" "]
-        RE[Registry Event] --> RL[Registry Listener]
-        RL -. Write event .-> TL[Timeline]
-        RL -. Create pending request .-> J[Journal]
+        RE[Registry Event]
+
+        subgraph RL[Registry Listener]
+            EC[Event Capture]
+            ER[Event Registration]
+            EC --> ER
+        end
 
         subgraph M[Manager]
+            PL[Processing Loop]
             A[Analyze]
             L[Logic]
             AP[Automatic Process]
             RD[Repair / Decision]
 
+            PL --> A
             A --> L
             L -->|Automatic| AP
             L -->|User decision| RD
         end
 
-        RL -->|Notify| A
+        RE --> EC
+        EC -. Write event .-> TL[Timeline]
+        ER -. Create pending request .-> J[Journal]
+        J -. Poll pending requests .-> PL
         TL -. Read history .-> A
-        J -. Read pending request .-> A
-        J -. Startup recovery .-> A
         A -. Write analysis results .-> J
         J -. Read analysis results .-> L
-        L -. Close if no action required .-> J
+        L -. No action required .-> J
         AP -. Write approved instructions .-> J
         RD -. Write approved instructions .-> J
         J -. Read approved instructions .-> W[Worker]
@@ -119,6 +126,7 @@ flowchart TD
     end
 
     style BG fill:#b8b8b8,stroke:#888888,stroke-width:1px
+    style RL fill:#fff0d6,stroke:#ad7924,stroke-width:2px,color:#49320e
     style M fill:#eaf2fc,stroke:#37689c,stroke-width:2px,color:#172b45
     style TL fill:#111111,color:#ffffff,stroke:#000000
     style J fill:#111111,color:#ffffff,stroke:#000000
@@ -126,19 +134,17 @@ flowchart TD
     linkStyle default stroke:#202020,stroke-width:2.5px,color:#111111
 ```
 
-Solid arrows show control flow. Dashed arrows show reads and writes. Timeline and Journal are separate persistent stores outside the Manager.
+Solid arrows show control flow. Dashed arrows show reads and writes. **Timeline records what happened. Journal tracks how each event is processed.** The Listener, Manager and Worker pass work through Journal without calling one another directly.
 
-1. **Registry Event.** Home Assistant reports an Entity Registry change.
-2. **Registry Listener.** The Listener first saves the event in Timeline, then creates a `pending` request in Journal referencing the Timeline event ID. Only after both writes succeed does it notify the Manager.
-3. **Analyze.** The Manager reads the request from Journal, checks the event against Timeline, compares Ledger evidence with the actual database records and saves its findings in Journal.
-4. **Logic.** The Manager reads the saved findings and chooses automatic processing, a user decision or **no action required**. For example, if there is no history to migrate and no conflict to resolve, the Manager closes the request in Journal without involving the Worker.
-5. **Automatic Process / Repair Decision.** Both paths record approved instructions in Journal. If a user decision requires further analysis or planning, the Manager completes that work before authorizing execution.
-6. **Manager handoff.** The Manager's work ends when it saves the approved instructions. It neither starts the Worker directly nor waits for it to finish.
-7. **Worker.** The independent Worker claims approved instructions from Journal, executes the operations, verifies the result, updates the Ledger and records the outcome in Journal.
+1. **Event Capture.** The Registry Listener captures Entity Registry changes in order, identifies Create, Rename, Delete or Restore, and saves the event in Timeline. It also invalidates cached Orphanic scan results.
+2. **Event Registration.** Once the Timeline write succeeds, the Listener creates one `pending` request in Journal for the Migrator module, linked by `timeline_event_id`. This completes the handoff to the Manager.
+3. **Processing Loop.** The Manager polls Journal and claims eligible requests. The existing loop handles the Rename settling delay and analysis retries without additional timers or background tasks.
+4. **Analyze.** The Manager reads the event and its history from Timeline, compares Ledger evidence with the actual database records and saves its findings in the same Journal entry.
+5. **Logic.** The Manager evaluates the saved findings and chooses automatic processing, a user decision or **no action required**. If there is no history to migrate and no conflict to resolve, for example, it closes the request in Journal without involving the Worker.
+6. **Automatic Process / Repair Decision.** Both paths save approved instructions in Journal. If a user decision requires further analysis or planning, the Manager completes that work before authorizing execution. Its role ends once the instructions are saved.
+7. **Worker.** The independent Worker claims approved instructions from Journal, executes the operation, verifies the result, updates the Ledger and records the outcome in Journal.
 
-**Startup recovery.** On startup the Manager checks Journal once for unfinished work assigned to it and resumes from the recorded stage. During normal operation it responds to Listener notifications without polling Journal.
-
-**Known limitation.** An interruption after the Timeline write but before the Journal write can leave an event without a pending request. A Journal-only startup check cannot discover that event. The draft does not add a general Timeline-to-Journal reconciliation pass. Preserve the existing Rename recovery in `ProcessingJournal.async_reconcile()`.
+**Startup recovery.** The two writes are separate. If Home Assistant stops after the Timeline write but before registration, polling alone cannot discover the missing request. The target design extends `ProcessingJournal.async_reconcile()` from Rename to all four lifecycle event types. At startup it compares Timeline event IDs with Journal entries, restores missing requests and preserves completed or superseded work without replaying it. The Manager then picks up eligible work through its normal loop.
 
 **Open design work**
 
