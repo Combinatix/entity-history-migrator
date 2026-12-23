@@ -9,7 +9,7 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator, read-only Orphanic, shared history lock and diagnostics | Baseline accepted. Full safety validation remains open. |
-| 0.9.x | History ownership and aggregated Migrator Repairs | 0.9.5.15 validation pending (ST-044). Ownership redesign pending. |
+| 0.9.x | History ownership and aggregated Migrator Repairs | 0.9.5.15 CI #197 passed. Installed acceptance pending (ST-044). Ownership redesign pending. |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
