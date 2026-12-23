@@ -697,7 +697,7 @@ class InfluxDBFluxBackend(HistoryBackend):
         finally:
             client.close()
 
-    def assert_ledger_reset_safe(self) -> None:
+    def assert_ledger_reset_safe(self, *, reviewed: tuple[tuple[str, str, str], ...] = ()) -> None:
         """Check intent/completion pairs even for the previous marker format."""
         client = self._new_client()
         try:
@@ -710,7 +710,11 @@ class InfluxDBFluxBackend(HistoryBackend):
             client.close()
         starts, completions, required, seen = set(), set(), set(), set()
         deletion_operations = {}
+        by_operation = {op: (owner, event) for owner, event, op in reviewed}
         for row in records:
+            identity = by_operation.get(row.get("operation_id"))
+            if identity and identity != (row.get("registry_entry_id"), row.get("timeline_event_id")):
+                raise ValueError("Reviewed migration identity conflicts with Ledger evidence")
             current = row.get("record_type") == "marker"
             marker = row.get("marker") if current else row.get("kind")
             if not isinstance(marker, str):
@@ -742,6 +746,8 @@ class InfluxDBFluxBackend(HistoryBackend):
                     "operation_id" if action == "migration" else "timeline_event_id"))
             if not all(isinstance(item, str) and item for item in key):
                 raise ValueError("Invalid Ledger operation identity; reset is blocked")
+            if identity and action != "migration":
+                raise ValueError("Reviewed migration conflicts with a deletion operation")
             if current and action.startswith("deleted_"):
                 deletion = key[1:3]
                 operation = (action, key[3])
@@ -757,14 +763,17 @@ class InfluxDBFluxBackend(HistoryBackend):
                 starts.add(key)
             else:
                 completions.add(key)
-        if starts != completions or not required <= starts:
-            raise ValueError("Ledger contains an unresolved operation; reset is blocked")
+        # Only exact current migration starts may be abandoned. Orphan steps,
+        # missing starts, pending deletions and legacy ambiguity remain fatal.
+        allowed = {("migration", *identity) for identity in reviewed}
+        if not required <= starts or not completions <= starts or not (starts - completions) <= allowed:
+            raise ValueError("Ledger contains an unresolved operation outside the review; reset is blocked")
 
-    def reset_ledger(self, expected_export: str) -> None:
+    def reset_ledger(self, expected_export: str, *, reviewed: tuple[tuple[str, str, str], ...] = ()) -> None:
         """Delete the exact instance measurement only, never entity history."""
         if not self.write_enabled:
             raise PermissionError("Backend writes are disabled")
-        self.assert_ledger_reset_safe()
+        self.assert_ledger_reset_safe(reviewed=reviewed)
         if not self.ledger_export_matches(expected_export):
             raise ValueError("Ledger changed after backup; reset is blocked")
         client = self._new_client()

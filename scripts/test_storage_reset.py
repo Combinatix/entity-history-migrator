@@ -34,7 +34,7 @@ class Backend:
     def has_ledger_records(self):
         return self.version is not None
 
-    def assert_ledger_reset_safe(self):
+    def assert_ledger_reset_safe(self, *, reviewed=()):
         if self.pending:
             raise ValueError("unfinished Ledger operation")
 
@@ -44,9 +44,9 @@ class Backend:
     def ledger_export_matches(self, expected):
         return expected == self.data
 
-    def reset_ledger(self, expected):
+    def reset_ledger(self, expected, *, reviewed=()):
         assert self.ledger_export_matches(expected)
-        self.assert_ledger_reset_safe()
+        self.assert_ledger_reset_safe(reviewed=reviewed)
         self.resets += 1
         self.version, self.data = None, ""
 
@@ -147,12 +147,34 @@ def test_plans():
         print("PASS independent schemas, reset dependencies, missing/future/pending guards, stale plan, backup failure, verified backup and unrelated-file preservation")
 
 
-async def test_flow():
+async def test_flow(advanced=False):
     with TemporaryDirectory() as temp:
         root = Path(temp)
         directory = root / ".storage"
         directory.mkdir()
         backend, states = make_fixture(directory)
+        if advanced:
+            # One failed custom archive after a protected-segment refusal.
+            row = dict(status="failed", module="migrator", operation_id="operation",
+                       write_attempts=1, write_started_at="2026-12-09T13:12:50+00:00",
+                       timeline_event_id="event", registry_entry_id="owner",
+                       old_entity_id="counter.before", new_entity_id="counter.after",
+                       write_operation="custom_target", custom_target_entity_id="counter.archive",
+                       last_error="Write failed: ValueError: Write intersects a protected Ledger segment")
+            states["Journal"] = envelope(directory, "Journal", 4,
+                                         {"entries": [row], "deletion_requests": []})
+            reject(lambda: reset.inspect_storage(directory, backend))
+            states["Timeline"] = envelope(directory, "Timeline", 1, [
+                dict(event_type="rename", id="event", registry_entry_id="owner",
+                     previous_entity_id="counter.before", entity_id="counter.after")])
+            plan = reset.inspect_storage(directory, backend)
+            assert plan.migrations == (("owner", "event", "operation"),)
+            reject(lambda: reset.execute_reset(directory, root / "backup", backend, plan, backend.data))
+            reject(lambda: reset.execute_reset(directory, root / "backup", backend, plan, "changed", plan.fingerprint))
+            with patch.object(reset, "_write_backup", side_effect=OSError("backup failed")):
+                reject(lambda: reset.execute_reset(directory, root / "backup", backend, plan,
+                                                   backend.data, plan.fingerprint))
+            assert not backend.resets
         entry = SimpleNamespace(entry_id="fixture", domain=reset.DOMAIN,
                                 state=ConfigEntryState.SETUP_ERROR)
         reloaded = []
@@ -180,12 +202,36 @@ async def test_flow():
             flow.hass = hass
             flow.data = {"entry_id": entry.entry_id}
             with patch.object(flow, "async_show_menu", side_effect=lambda **kw: kw), \
+                 patch.object(flow, "async_show_form", side_effect=lambda **kw: kw), \
+                 patch.object(flow, "async_abort", side_effect=lambda **kw: kw), \
                  patch.object(flow, "async_create_entry", side_effect=lambda *, data: {"data": data}):
                 preview = await flow.async_step_init()
-                assert preview["menu_options"] == ["confirm_reset"]
+                if advanced:
+                    assert preview["step_id"] == "advanced_reset"
+                    assert "counter.before" in preview["description_placeholders"]["details"]
+                    assert (await flow.async_step_confirm_reset())["reason"] == "storage_reset_stale"
+                    assert (await flow.async_step_advanced_reset({"accept_risk": False}))["errors"]
+                    assert (await flow.async_step_reset_metadata())["reason"] == "storage_reset_stale"
+                    menu = await flow.async_step_advanced_reset({"accept_risk": True})
+                    assert menu["menu_options"] == ["cancel_reset", "reset_metadata"]
+                    assert (await flow.async_step_cancel_reset())["reason"] == "storage_reset_cancelled"
+                    assert (await flow.async_step_reset_metadata())["reason"] == "storage_reset_stale"
+                    await flow.async_step_advanced_reset({"accept_risk": True})
+                    hass.data[reset.DOMAIN] = {"fixture": {"processing_tasks": [asyncio.current_task()]}}
+                    assert (await flow.async_step_reset_metadata())["reason"] == "storage_reset_not_stopped"
+                    hass.data.clear()
+                    await flow.async_step_init()
+                    await flow.async_step_advanced_reset({"accept_risk": True})
+                else:
+                    assert preview["menu_options"] == ["confirm_reset"]
                 assert backend.resets == 0 and not reloaded
                 assert all(path.read_bytes() == raw for path, raw in states.values())
-                await flow.async_step_confirm_reset()
+                if advanced:
+                    await flow.async_step_reset_metadata()
+                    manifest = next((root / reset.BACKUP_DIR).glob("*/manifest.json"))
+                    assert json.loads(manifest.read_text())["abandoned_migrations"] == [["owner", "event", "operation"]]
+                else:
+                    await flow.async_step_confirm_reset()
             assert backend.resets == 1 and reloaded == [entry.entry_id]
             assert states["Orphanic"][0].read_bytes() == states["Orphanic"][1]
             assert await reset.async_storage_preflight(hass, entry, backend)
@@ -195,3 +241,4 @@ async def test_flow():
 if __name__ == "__main__":
     test_plans()
     asyncio.run(test_flow())
+    asyncio.run(test_flow(advanced=True))

@@ -197,15 +197,34 @@ def main():
             pass
         else:
             raise RuntimeError("Reset accepted unfinished migration")
+        try:
+            backend.assert_ledger_reset_safe(reviewed=(("owner-a", "fixture", pending_id),))
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("Review of a different owner accepted")
+        backend.assert_ledger_reset_safe(reviewed=(("owner-b", "fixture", pending_id),))
         append_operation_marker(**marker, marker="migration_complete")
         export = backend.export_ledger()
         require(backend.ledger_export_matches(export), "Ledger export does not match stored metadata")
         require(sum(backend._ledger_csv_records(export).values()) == 5,
                 "Ledger export is missing initialization, revisions or operation markers")
+        # Abandon only an explicitly reviewed unresolved migration.
+        extra_id = str(uuid4())
+        append_operation_marker(**{**marker, "operation_id": extra_id},
+                                marker="migration_started", record_count=1)
+        reviewed = (("owner-b", "fixture", extra_id),)
+        try:
+            backend.reset_ledger(export, reviewed=reviewed)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("Stale export accepted for advanced reset")
+        export = backend.export_ledger()
         before_reset = snapshot(client, settings)
         wanted_after_reset = Counter({row: count for row, count in before_reset.items()
                                       if row[0] != backend.ledger_measurement})
-        backend.reset_ledger(export)
+        backend.reset_ledger(export, reviewed=reviewed)
         require(snapshot(client, settings) == wanted_after_reset,
                 "Scoped Ledger reset changed entity history or other Ledger")
         require(backend.ledger_schema_version() is None, "Ledger remains after reset")

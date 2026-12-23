@@ -169,11 +169,11 @@ class HistoryBackend(ABC):
     def ledger_export_matches(self, expected_export: str) -> bool:
         return self.export_ledger() == expected_export
 
-    def assert_ledger_reset_safe(self) -> None:
-        """Reject unresolved operation evidence before a metadata reset."""
+    def assert_ledger_reset_safe(self, *, reviewed: tuple[tuple[str, str, str], ...] = ()) -> None:
+        """Reject unresolved evidence except reviewed migration (owner, event, operation) keys."""
         raise NotImplementedError("Backend cannot verify Ledger reset safety")
 
-    def reset_ledger(self, expected_export: str) -> None:
+    def reset_ledger(self, expected_export: str, *, reviewed: tuple[tuple[str, str, str], ...] = ()) -> None:
         """Remove only the active Ledger after validating its reviewed export."""
         raise NotImplementedError("Backend cannot reset Ledger")
 

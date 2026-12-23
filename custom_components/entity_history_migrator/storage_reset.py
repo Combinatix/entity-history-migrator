@@ -17,6 +17,8 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
+import voluptuous as vol
+
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.helpers import issue_registry as ir
@@ -61,6 +63,17 @@ class ResetPlan:
     local: dict[str, LocalState]
     storage_identity: str
     ledger_measurement: str
+    migrations: tuple[tuple[str, str, str], ...] = ()
+
+    @property
+    def migration_summary(self) -> str:
+        rows = {r.get("operation_id"): r for r in self.local["Journal"].data["entries"]
+                if isinstance(r.get("operation_id"), str)}
+        return "\n".join(
+            f"- `{rows[op]['old_entity_id']}` → `{rows[op]['new_entity_id']}` "
+            f"({rows[op]['status']}, `{op}`)"
+            for _, _, op in self.migrations
+        )
 
     @property
     def version_summary(self) -> str:
@@ -73,7 +86,7 @@ class ResetPlan:
     @property
     def fingerprint(self) -> str:
         info = {
-            "versions": self.versions, "scope": self.scope,
+            "migrations": self.migrations, "versions": self.versions, "scope": self.scope,
             "storage_identity": self.storage_identity, "ledger": self.ledger_measurement,
             "local": {name: hashlib.sha256(state.raw).hexdigest()
                       for name, state in self.local.items()},
@@ -121,7 +134,7 @@ def reset_scope(versions: dict[str, int | None]) -> tuple[str, ...]:
     return tuple(name for name in _REQUIRED if name in older)
 
 
-def assert_journal_reset_safe(local: dict[str, LocalState]) -> None:
+def inspect_journal_reset(local: dict[str, LocalState]) -> tuple[tuple[str, str, str], ...]:
     """Inspect raw old metadata only for evidence of unfinished operations.
 
     This is not a legacy loader. Unknown or incomplete evidence is a blocker.
@@ -132,13 +145,15 @@ def assert_journal_reset_safe(local: dict[str, LocalState]) -> None:
                 isinstance(event, dict) and event.get("event_type") == "rename"
                 for event in timeline.data):
             raise ValueError("Timeline has renames without Journal; restore matching metadata")
-        return
+        return ()
     data = local["Journal"].data
     if (not isinstance(data, dict) or not isinstance(data.get("entries"), list)
             or not isinstance(data.get("deletion_requests"), list)):
         raise ValueError("Cannot establish that the old Journal has no unfinished operations")
     if data["deletion_requests"]:
         raise ValueError("Journal contains unfinished deletion requests; resolve them before reset")
+    migrations = []
+    timeline = local.get("Timeline")
     for row in data["entries"]:
         if not isinstance(row, dict):
             raise ValueError("Invalid Journal operation evidence")
@@ -147,7 +162,26 @@ def assert_journal_reset_safe(local: dict[str, LocalState]) -> None:
             raise ValueError("Invalid Journal write attempts")
         if row.get("status") == "migrating" or (
                 (attempts or row.get("write_started_at")) and row.get("status") != "completed"):
-            raise ValueError("Journal contains an unfinished or ambiguous write; reset is blocked")
+            identity = tuple(row.get(k) for k in ("registry_entry_id", "timeline_event_id", "operation_id"))
+            if (row.get("module") != "migrator" or row.get("status") not in
+                    ("failed", "migrating", "superseded") or not attempts
+                    or not all(isinstance(v, str) and v.strip() for v in identity)
+                    or not timeline or not isinstance(timeline.data, list)
+                    or not all(isinstance(row.get(k), str) and row[k].strip()
+                               for k in ("old_entity_id", "new_entity_id", "write_started_at"))):
+                raise ValueError("Incomplete migration identity or state; reset is blocked")
+            owner, event_id, op = identity
+            matches = [e for e in timeline.data if isinstance(e, dict) and e.get("id") == event_id]
+            if (len(matches) != 1 or matches[0].get("event_type") != "rename"
+                    or matches[0].get("registry_entry_id") != owner
+                    or matches[0].get("previous_entity_id") != row["old_entity_id"]
+                    or matches[0].get("entity_id") != row["new_entity_id"]
+                    or any(other is not row and isinstance(other, dict) and
+                           (other.get("operation_id") == op or other.get("timeline_event_id") == event_id)
+                           for other in data["entries"])):
+                raise ValueError("Migration does not match a unique Timeline rename; reset is blocked")
+            migrations.append(identity)
+    return tuple(migrations)
 
 
 def inspect_storage(directory: Path, backend) -> ResetPlan:
@@ -163,10 +197,11 @@ def inspect_storage(directory: Path, backend) -> ResetPlan:
             "Journal" in local or "Monitoring" in local or
             (ledger is not None and backend.has_ledger_records())):
         raise ValueError("Timeline is missing while dependent ownership metadata exists")
+    migrations = ()
     if set(scope) & {"Timeline", "Journal", "Ledger"}:
-        assert_journal_reset_safe(local)
-        backend.assert_ledger_reset_safe()
-    return ResetPlan(versions, scope, local, backend.storage_identity, backend.ledger_measurement)
+        migrations = inspect_journal_reset(local)
+        backend.assert_ledger_reset_safe(reviewed=migrations)
+    return ResetPlan(versions, scope, local, backend.storage_identity, backend.ledger_measurement, migrations)
 
 
 def _write_backup(path: Path, raw: bytes) -> None:
@@ -189,13 +224,15 @@ def _sync_directory(path: Path) -> None:
 
 
 def execute_reset(directory: Path, backup_root: Path, backend,
-                  plan: ResetPlan, ledger_export: str | None) -> Path:
+                  plan: ResetPlan, ledger_export: str | None, accepted: str | None = None) -> Path:
     """Backup all affected metadata before changing anything.
 
     The caller holds the shared admission lock while EHM is not loaded.
     A partially completed reset is a manual recovery situation, not permission
     to initialize over surviving metadata.
     """
+    if plan.migrations and accepted != plan.fingerprint:
+        raise ValueError("Advanced reset requires acceptance of this exact plan")
     current = inspect_storage(directory, backend)
     if not plan.scope or current.fingerprint != plan.fingerprint:
         raise ValueError("Storage reset plan changed; review again")
@@ -215,7 +252,7 @@ def execute_reset(directory: Path, backup_root: Path, backend,
     if ledger_export is not None:
         _write_backup(backup / (plan.ledger_measurement + ".csv"), ledger_export.encode("utf-8"))
     _write_backup(backup / "manifest.json", json.dumps({
-        "scope": plan.scope, "versions": plan.versions,
+        "scope": plan.scope, "versions": plan.versions, "abandoned_migrations": plan.migrations,
         "storage_identity": plan.storage_identity, "ledger_measurement": plan.ledger_measurement,
         "fingerprint": plan.fingerprint, "target": backend.target_name,
         "ledger_export_format": "InfluxDB annotated CSV; retain original tags, types and timestamps",
@@ -226,7 +263,7 @@ def execute_reset(directory: Path, backup_root: Path, backend,
     if inspect_storage(directory, backend).fingerprint != plan.fingerprint:
         raise ValueError("Local metadata changed during backup; reset is blocked")
     if "Ledger" in plan.scope:
-        backend.reset_ledger(ledger_export)
+        backend.reset_ledger(ledger_export, reviewed=plan.migrations)
     for name in plan.scope:
         state = current.local.get(name)
         if state is not None:
@@ -285,6 +322,9 @@ class StorageResetRepairFlow(RepairsFlow):
         if (entry is None or entry.domain != DOMAIN
                 or entry.state is not ConfigEntryState.SETUP_ERROR):
             return None
+        runtime = self.hass.data.get(DOMAIN, {}).get(entry.entry_id, {})
+        if any(not task.done() for task in runtime.get("processing_tasks", ())):
+            return None
         return entry
 
     async def _backend(self, entry):
@@ -313,8 +353,12 @@ class StorageResetRepairFlow(RepairsFlow):
             except Exception:
                 _LOGGER.exception("Cannot prepare EHM storage reset")
                 return self.async_abort(reason="storage_reset_failed")
+            self._accepted = None
             self._plan = plan
             self._export = export
+        if plan.migrations:
+            self._target = backend.target_name
+            return await self.async_step_advanced_reset()
         return self.async_show_menu(
             step_id="init", menu_options=["confirm_reset"],
             description_placeholders={
@@ -324,16 +368,51 @@ class StorageResetRepairFlow(RepairsFlow):
             },
         )
 
+    async def async_step_advanced_reset(self, user_input=None) -> RepairsFlowResult:
+        plan = getattr(self, "_plan", None)
+        if not plan or not plan.migrations:
+            return self.async_abort(reason="storage_reset_stale")
+        self._accepted = None
+        if user_input and user_input.get("accept_risk") is True:
+            self._accepted = plan.fingerprint
+            return self.async_show_menu(step_id="advanced_confirm",
+                                        menu_options=["cancel_reset", "reset_metadata"])
+        return self.async_show_form(
+            step_id="advanced_reset",
+            data_schema=vol.Schema({vol.Required("accept_risk", default=False): bool}),
+            errors={"accept_risk": "risk_required"} if user_input is not None else {},
+            description_placeholders={
+                "count": str(len(plan.migrations)), "details": plan.migration_summary,
+                "scope": ", ".join(plan.scope), "versions": plan.version_summary,
+                "target": self._target, "ledger": plan.ledger_measurement, "backup": BACKUP_DIR,
+            },
+        )
+
+    async def async_step_cancel_reset(self, user_input=None) -> RepairsFlowResult:
+        self._accepted = None
+        return self.async_abort(reason="storage_reset_cancelled")
+
+    async def async_step_reset_metadata(self, user_input=None) -> RepairsFlowResult:
+        return await self._async_reset(advanced=True)
+
     async def async_step_confirm_reset(self, user_input=None) -> RepairsFlowResult:
+        return await self._async_reset(advanced=False)
+
+    async def _async_reset(self, *, advanced: bool) -> RepairsFlowResult:
         async with _lock(self.hass):
             entry = self._entry()
             if entry is None or not hasattr(self, "_plan"):
                 return self.async_abort(reason="storage_reset_not_stopped")
+            accepted = self._accepted
+            self._accepted = None
+            if (advanced != bool(self._plan.migrations)
+                    or (advanced and accepted != self._plan.fingerprint)):
+                return self.async_abort(reason="storage_reset_stale")
             try:
                 backend = await self._backend(entry)
                 backup = await async_run_write(
                     self.hass, execute_reset, _directory(self.hass),
-                    Path(self.hass.config.path(BACKUP_DIR)), backend, self._plan, self._export,
+                    Path(self.hass.config.path(BACKUP_DIR)), backend, self._plan, self._export, accepted,
                 )
             except Exception:
                 _LOGGER.exception("EHM metadata reset failed; inspect backups before retrying")

@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-23 (0.9.5.14 lifecycle registration)
+**Last updated:** 2026-12-23 (0.9.5.15 Advanced Reset Repair)
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.14` (ST-043)
+**Feature-branch candidate:** `0.9.5.15` (ST-044)
 
 **Previous installed candidate:** `0.9.5.13` (ST-042, grouped E2E 14/14 PASS)
 
@@ -761,3 +761,9 @@ ST-042 follow-up (2026-12-16): **CI PASS; installed grouped E2E PASS 14/14; perf
 ST-043 (2026-12-23). **Local validation and CI PASS. Installed acceptance pending.** Python 3.12 `scripts/validate.py` exercised registration order, duplicate delivery, detached publication, recovery of each missing event, interrupted claims, delayed Rename and same-alias Restore blocking stale writes. Manager dispatch ran with isolated handlers. Existing synchronization, segment, deletion recovery and restoration tests passed. [CI #195](https://github.com/Combinatix/entity-history-migrator/actions/runs/51447616244) passed all three jobs for `7439a769f5952c1d15b8dad97c400f00914b07ce`, including native HA compatibility, isolated reset and failed-setup Repair checks, and disposable InfluxDB content and Ledger persistence tests. The [build artifact](https://github.com/Combinatix/entity-history-migrator/actions/runs/51447616244/artifacts/17710652932) contains `entity_history_migrator-0.9.5.14.zip` from that commit.
 
 For installed acceptance use a fresh isolated HA instance with Journal v5 and a disposable bucket. Check setup/reload, Lock Contention, all seven E2E groups (14 scenarios) and cleanup. Verify rapid changes, the optional Repair lifecycle and controlled restarts between saves. A v4 installation must block without silently changing metadata. No installed reset, database write or power-loss test was performed during this build.
+
+### 0.9.5.15 — Advanced Reset Repair
+
+ST-044 (2026-12-23). **CI and installed acceptance pending.** Installed 0.9.5.14 stopped at the v4 Journal guard before reset (ST-043). A read-only local replay with a simulated Ledger found one failed custom archive in 119 entries. The new review selected exactly that rename and rejected execution without consent. The original Ledger was unavailable.
+
+Exercise Standard Reset, Advanced Reset, missing consent, cancellation, active processing, invalid Timeline, changed export, backup failure, exact pending marker identity, backup manifest, scoped removal and reload. For installed acceptance verify the independent database backup, inspect the displayed target and affected stores, cancel first and check preservation. Only after explicit owner acceptance, verify backup, reload, compatible Ignore List and unchanged measurements. Lock Contention and 14 grouped scenarios remain pending.

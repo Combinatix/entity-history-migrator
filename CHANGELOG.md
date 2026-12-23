@@ -2,6 +2,11 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.15 — 2026-12-23 — Advanced Reset Repair
+
+- Offer a separate risk acknowledgement and confirmation for identifiable unresolved migrations during an older-schema reset. Include the reviewed identities in the backup manifest.
+- Keep exact Ledger scope, stale-review checks, verified backup and hard blocks on unresolved deletions or inconsistent evidence. No storage schema or history processing changes.
+
 ## 0.9.5.14 — 2026-12-23 — Registry Listener and Journal refactoring
 
 - Register each persisted Create, Rename, Delete and Restore once through the same Listener-to-Journal interface. Registration preserves prior requests.
