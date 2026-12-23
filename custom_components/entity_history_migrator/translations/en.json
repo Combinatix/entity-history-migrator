@@ -275,17 +275,9 @@
           },
           "advanced_reset": {
             "title": "Advanced Reset — unresolved migrations",
-            "description": "**Unresolved migrations: {count}**\n\n{details}\n\n**Reset scope:** {scope}\n\n{versions}\n\n**Database:** `{target}`\n\n**Active Ledger:** `{ledger}`\n\nThis abandons unresolved work and removes active ownership evidence. Earlier history becomes Unknown. Partially migrated, duplicate or orphaned records may remain. Reset does not delete historical measurements or undo earlier writes.\n\nAffected metadata will be backed up in `/config/{backup}/` before removal. Verify your independent database backup before continuing. Close this dialog to leave everything unchanged.",
+            "description": "**Unresolved migrations: {count}**\n\n{details}\n\n**Reset scope:** {scope}\n\n{versions}\n\n**Database:** `{target}`\n\n**Active Ledger:** `{ledger}`\n\nThis abandons unresolved work and removes active ownership evidence. Earlier history becomes Unknown. Partially migrated, duplicate or orphaned records may remain. Reset does not delete historical measurements or undo earlier writes.\n\nAffected metadata will be backed up in `/config/{backup}/` before removal. Verify your independent database backup before continuing. **Submit starts the backup and reset immediately.** Close this dialog to leave everything unchanged.",
             "data": {
               "accept_risk": "I understand the consequences and accept the risk of abandoning these migrations."
-            }
-          },
-          "advanced_confirm": {
-            "title": "Confirm Advanced Reset",
-            "description": "Back up and remove the reviewed metadata and abandon the listed migrations? This cannot be undone from this dialog.",
-            "menu_options": {
-              "cancel_reset": "Cancel",
-              "reset_metadata": "Reset metadata"
             }
           }
         },
@@ -293,8 +285,7 @@
           "storage_reset_not_stopped": "EHM is not in the expected stopped setup-error state. No reset was performed.",
           "storage_reset_stale": "The schema incompatibility is no longer present. Reload EHM.",
           "storage_reset_failed": "The reset could not be completed safely. Review the system log and metadata backups before retrying.",
-          "storage_reset_reload_failed": "The metadata reset finished, but EHM could not reload. Review the system log and backup before proceeding.",
-          "storage_reset_cancelled": "Reset cancelled. No metadata was changed."
+          "storage_reset_reload_failed": "The metadata reset finished, but EHM could not reload. Review the system log and backup before proceeding."
         },
         "error": {
           "risk_required": "Accept the risk to continue, or close this dialog to cancel."

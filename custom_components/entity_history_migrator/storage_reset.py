@@ -353,7 +353,6 @@ class StorageResetRepairFlow(RepairsFlow):
             except Exception:
                 _LOGGER.exception("Cannot prepare EHM storage reset")
                 return self.async_abort(reason="storage_reset_failed")
-            self._accepted = None
             self._plan = plan
             self._export = export
         if plan.migrations:
@@ -372,13 +371,10 @@ class StorageResetRepairFlow(RepairsFlow):
         plan = getattr(self, "_plan", None)
         if not plan or not plan.migrations:
             return self.async_abort(reason="storage_reset_stale")
-        self._accepted = None
         if user_input and user_input.get("accept_risk") is True:
-            self._accepted = plan.fingerprint
-            return self.async_show_menu(step_id="advanced_confirm",
-                                        menu_options=["cancel_reset", "reset_metadata"])
+            return await self._async_reset(accepted=plan.fingerprint)
         return self.async_show_form(
-            step_id="advanced_reset",
+            step_id="advanced_reset", last_step=True,
             data_schema=vol.Schema({vol.Required("accept_risk", default=False): bool}),
             errors={"accept_risk": "risk_required"} if user_input is not None else {},
             description_placeholders={
@@ -388,31 +384,25 @@ class StorageResetRepairFlow(RepairsFlow):
             },
         )
 
-    async def async_step_cancel_reset(self, user_input=None) -> RepairsFlowResult:
-        self._accepted = None
-        return self.async_abort(reason="storage_reset_cancelled")
-
-    async def async_step_reset_metadata(self, user_input=None) -> RepairsFlowResult:
-        return await self._async_reset(advanced=True)
-
     async def async_step_confirm_reset(self, user_input=None) -> RepairsFlowResult:
-        return await self._async_reset(advanced=False)
+        return await self._async_reset()
 
-    async def _async_reset(self, *, advanced: bool) -> RepairsFlowResult:
+    async def _async_reset(self, *, accepted: str | None = None) -> RepairsFlowResult:
         async with _lock(self.hass):
             entry = self._entry()
-            if entry is None or not hasattr(self, "_plan"):
+            if entry is None:
                 return self.async_abort(reason="storage_reset_not_stopped")
-            accepted = self._accepted
-            self._accepted = None
-            if (advanced != bool(self._plan.migrations)
-                    or (advanced and accepted != self._plan.fingerprint)):
+            plan = getattr(self, "_plan", None)
+            if plan is None or accepted != (plan.fingerprint if plan.migrations else None):
                 return self.async_abort(reason="storage_reset_stale")
+            # Consume the preview before the first await, including on failure.
+            export = self._export
+            del self._plan, self._export
             try:
                 backend = await self._backend(entry)
                 backup = await async_run_write(
                     self.hass, execute_reset, _directory(self.hass),
-                    Path(self.hass.config.path(BACKUP_DIR)), backend, self._plan, self._export, accepted,
+                    Path(self.hass.config.path(BACKUP_DIR)), backend, plan, export, accepted,
                 )
             except Exception:
                 _LOGGER.exception("EHM metadata reset failed; inspect backups before retrying")

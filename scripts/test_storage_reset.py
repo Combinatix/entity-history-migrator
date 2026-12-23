@@ -197,37 +197,49 @@ async def test_flow(advanced=False):
             flow = await async_create_fix_flow(hass, reset.ISSUE_ID,
                                               {"repair_type": "storage_schema", "entry_id": entry.entry_id})
             assert isinstance(flow, reset.StorageResetRepairFlow)
-            # Verify actual native method contract before mocking the flow result.
+            # Verify the native completion method before isolating the result.
             signature(flow.async_create_entry).bind(data={})
             flow.hass = hass
             flow.data = {"entry_id": entry.entry_id}
-            with patch.object(flow, "async_show_menu", side_effect=lambda **kw: kw), \
-                 patch.object(flow, "async_show_form", side_effect=lambda **kw: kw), \
-                 patch.object(flow, "async_abort", side_effect=lambda **kw: kw), \
+            flow.handler = reset.ISSUE_ID
+            flow.flow_id = "fixture"
+            # Exercise HA's real menu and form builders. The flow manager
+            # requires a callable handler even for a menu's own step ID.
+            def check_step(result):
+                for step in (result["step_id"], *result.get("menu_options", ())):
+                    assert callable(getattr(flow, "async_step_" + step, None)), step
+                return getattr(flow, "async_step_" + result["step_id"])
+
+            with patch.object(flow, "async_abort", side_effect=lambda **kw: kw), \
                  patch.object(flow, "async_create_entry", side_effect=lambda *, data: {"data": data}):
                 preview = await flow.async_step_init()
+                submit = check_step(preview)
                 if advanced:
-                    assert preview["step_id"] == "advanced_reset"
+                    assert preview["step_id"] == "advanced_reset" and preview["last_step"]
                     assert "counter.before" in preview["description_placeholders"]["details"]
                     assert (await flow.async_step_confirm_reset())["reason"] == "storage_reset_stale"
-                    assert (await flow.async_step_advanced_reset({"accept_risk": False}))["errors"]
-                    assert (await flow.async_step_reset_metadata())["reason"] == "storage_reset_stale"
-                    menu = await flow.async_step_advanced_reset({"accept_risk": True})
-                    assert menu["menu_options"] == ["cancel_reset", "reset_metadata"]
-                    assert (await flow.async_step_cancel_reset())["reason"] == "storage_reset_cancelled"
-                    assert (await flow.async_step_reset_metadata())["reason"] == "storage_reset_stale"
-                    await flow.async_step_advanced_reset({"accept_risk": True})
+                    for payload in ({}, {"accept_risk": False}):
+                        retry = await submit(payload)
+                        check_step(retry)
+                        assert retry["errors"] == {"accept_risk": "risk_required"}
                     hass.data[reset.DOMAIN] = {"fixture": {"processing_tasks": [asyncio.current_task()]}}
-                    assert (await flow.async_step_reset_metadata())["reason"] == "storage_reset_not_stopped"
+                    blocked = await submit({"accept_risk": True})
+                    if "step_id" in blocked:
+                        check_step(blocked)
+                    assert blocked["reason"] == "storage_reset_not_stopped"
                     hass.data.clear()
-                    await flow.async_step_init()
-                    await flow.async_step_advanced_reset({"accept_risk": True})
+                    preview = await flow.async_step_init()
+                    submit = check_step(preview)
                 else:
                     assert preview["menu_options"] == ["confirm_reset"]
                 assert backend.resets == 0 and not reloaded
                 assert all(path.read_bytes() == raw for path, raw in states.values())
                 if advanced:
-                    await flow.async_step_reset_metadata()
+                    result = await submit(preview["data_schema"]({"accept_risk": True}))
+                    if "step_id" in result:
+                        check_step(result)
+                    assert result == {"data": {}}, result
+                    assert (await submit({"accept_risk": True}))["reason"] == "storage_reset_stale"
                     manifest = next((root / reset.BACKUP_DIR).glob("*/manifest.json"))
                     assert json.loads(manifest.read_text())["abandoned_migrations"] == [["owner", "event", "operation"]]
                 else:

@@ -2,6 +2,11 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.16 — 2026-12-23 — Advanced Reset submission fix
+
+- Fix the unknown step on checked Submit by removing the second confirmation menu. Submit now starts the reviewed backup and reset once. The checkbox wording, reset scope and storage schemas are unchanged.
+- Exercise native form and menu creation and check handlers for all returned steps and options.
+
 ## 0.9.5.15 — 2026-12-23 — Advanced Reset Repair
 
 - Offer a separate risk acknowledgement and confirmation for identifiable unresolved migrations during an older-schema reset. Include the reviewed identities in the backup manifest.

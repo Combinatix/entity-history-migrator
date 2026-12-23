@@ -2,7 +2,7 @@
 
 A [Home Assistant](https://www.home-assistant.io/) integration that migrates InfluxDB history when an Entity ID changes.
 
-**Current version: 0.9.5.15 — development build, not a public release.**
+**Current version: 0.9.5.16 — development build, not a public release.**
 
 ## Features
 
@@ -15,7 +15,7 @@ Create, Rename, Delete and Restore now enter one persistent queue. The Manager p
 
 ## Installation and configuration
 
-**Advanced Reset.** When incompatible metadata includes identifiable unresolved migrations, open the EHM Repair to review them. Accept the risk and select **Reset metadata** only if you intend to abandon them. Cancel leaves metadata intact. This cannot repair already partial copies, duplicates or orphaned records. Pending deletions and unsafe or mismatched evidence still block reset.
+**Advanced Reset.** When incompatible metadata includes identifiable unresolved migrations, open the EHM Repair to review them. Check the risk acknowledgement and select **Submit** to start backup and reset immediately. Close the dialog before submitting to keep the metadata. This cannot repair already partial copies, duplicates or orphaned records. Pending deletions and unsafe or mismatched evidence still block reset.
 
 **Development storage change.** This build requires Journal v5. Test on a fresh isolated HA instance and bucket. A v4 Journal blocks startup. There is no automatic conversion. The optional reset affects Timeline, Journal, Monitoring and the instance Ledger together. It removes active ownership evidence, leaving earlier history Unknown. Before any such decision, resolve outstanding work on the old build and back up HA and the full database independently. See the [reset procedure](docs/DEVELOPER_GUIDE.md#094--shared-journal-and-storage-schema-validation).
 

@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-23 (0.9.5.15 Advanced Reset Repair)
+**Last updated:** 2026-12-23 (0.9.5.16 Advanced Reset submission)
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.15` (ST-044)
+**Feature-branch candidate:** `0.9.5.16` (ST-045)
 
 **Previous installed candidate:** `0.9.5.13` (ST-042, grouped E2E 14/14 PASS)
 
@@ -767,3 +767,9 @@ For installed acceptance use a fresh isolated HA instance with Journal v5 and a 
 ST-044 (2026-12-23). **Local validation and CI PASS. Installed acceptance pending.** Installed 0.9.5.14 stopped at the v4 Journal guard before reset (ST-043). A read-only local replay with a simulated Ledger found one failed custom archive in 119 entries. The new review selected exactly that rename and rejected execution without consent. The original Ledger was unavailable.
 
 All 56 local checks passed. [CI #197](https://github.com/Combinatix/entity-history-migrator/actions/runs/51452515682) passed validation, native HA compatibility with disposable InfluxDB, and [packaging](https://github.com/Combinatix/entity-history-migrator/actions/runs/51452515682/artifacts/17713276257) for `8988ba1fa870e450a23b0cfe69883fdb16b48479`. Isolated tests exercised Standard Reset, Advanced Reset, missing consent, cancellation, active processing, invalid Timeline, changed export, backup failure, exact pending marker identity, backup manifest, scoped removal and reload. For installed acceptance verify the independent database backup, inspect the displayed target and affected stores, cancel first and check preservation. Only after explicit owner acceptance, verify backup, reload, compatible Ignore List and unchanged measurements. Lock Contention and 14 grouped scenarios remain pending.
+
+### 0.9.5.16 — Advanced Reset submission fix
+
+ST-045 (2026-12-23). **CI and installed acceptance pending.** Installed 0.9.5.15 reached the warning but failed on Submit. The advanced_confirm menu lacked its own handler. ST-044 mocked the menu builder and did not verify dispatch. The regression uses native HA form and menu builders, verifies step and option handlers, rejects missing or unchecked consent, checks the active-task guard, and requires one checked Submit to finish with one reset and one reload. A repeated submission cannot reuse the preview.
+
+Installed acceptance requires an independently verified database backup. Review the target and scope, submit only with explicit consent, and verify metadata backup, reload, compatible Ignore List and unchanged history. Lock Contention and grouped E2E remain pending.
