@@ -770,6 +770,8 @@ All 56 local checks passed. [CI #197](https://github.com/Combinatix/entity-histo
 
 ### 0.9.5.16 — Advanced Reset submission fix
 
-ST-045 (2026-12-23). **CI and installed acceptance pending.** Installed 0.9.5.15 reached the warning but failed on Submit. The advanced_confirm menu lacked its own handler. ST-044 mocked the menu builder and did not verify dispatch. The regression uses native HA form and menu builders, verifies step and option handlers, rejects missing or unchecked consent, checks the active-task guard, and requires one checked Submit to finish with one reset and one reload. A repeated submission cannot reuse the preview.
+ST-045 (2026-12-23). **Local validation and CI PASS. Installed acceptance pending.** All 56 local checks passed. [CI #199](https://github.com/Combinatix/entity-history-migrator/actions/runs/51454828811) passed validation, native HA compatibility including the isolated Repair regression, disposable InfluxDB checks and [packaging](https://github.com/Combinatix/entity-history-migrator/actions/runs/51454828811/artifacts/17713559707) for `e351b4261794d816874b6fe1d0f0b550e2f17a77`. The frontend and live installation were not exercised.
+
+Installed 0.9.5.15 reached the warning but failed on Submit. The advanced_confirm menu lacked its own handler. ST-044 mocked the menu builder and did not verify dispatch. The regression uses native HA form and menu builders, verifies step and option handlers, rejects missing or unchecked consent, checks the active-task guard, and requires one checked Submit to finish with one reset and one reload. A repeated submission cannot reuse the preview.
 
 Installed acceptance requires an independently verified database backup. Review the target and scope, submit only with explicit consent, and verify metadata backup, reload, compatible Ignore List and unchanged history. Lock Contention and grouped E2E remain pending.
