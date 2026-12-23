@@ -2,14 +2,14 @@
 
 **Current source:** 0.9.5.13 (E2E recording synchronization, not released)  
 **Last stable packaged baseline:** 0.7.13  
-**Updated:** 2026-12-15
+**Updated:** 2026-12-23
 
 Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 
 | Version | Scope | Status |
 |---|---|---|
-| 0.8.x | Migrator and read-only Orphanic; history operation synchronization and diagnostics | Baseline accepted; end-to-end safety tests pending |
-| 0.9.x | History ownership revision, [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2), and aggregated Migrator Repairs, [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3) | 0.9.5.6 verified development baseline; 0.9.5.8 CI and live E2E 14/14 passed; 0.9.5.9 CI and five selected installed E2E scenarios passed; 0.9.5.10 CI and seven installed groups (14/14 scenarios) passed; new OA design pending |
+| 0.8.x | Migrator, read-only Orphanic, shared history lock and diagnostics | Baseline accepted. Full safety validation remains open. |
+| 0.9.x | History ownership and aggregated Migrator Repairs | 0.9.5.13 passed CI and 14/14 installed scenarios. Ownership redesign pending. |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -17,99 +17,47 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 
 ## 0.9.x — History ownership
 
-0.9.0 established persistent lifecycle tracking; recorded runtime evidence includes the 11/11 synthetic suite, startup/reload, live Create/Rename/Delete/Restore and a reconciled offline Rename. 0.9.1 adds global monitoring coverage, Known/Unknown interval partitioning and four isolated diagnostics. Selected 0.9.1 runtime checks passed (see [TESTS](TESTS.md)); crash recovery, offline Delete/Restore and full database safety verification remain open. Full ownership analysis and conflict resolution remain pending.
-
 - [Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2): detect foreign or unknown history on Create, Rename and Restore, including non-overlapping and target-only history. Proven same-identity history may migrate automatically only when safe.
 - [Issue #3](https://github.com/Combinatix/entity-history-migrator/issues/3): aggregate Migrator Repairs by problem type with individual and bulk resolution in the native HA UI.
-- [Issue #4](https://github.com/Combinatix/entity-history-migrator/issues/4): Ledger terminology change deferred beyond the next build; exact version and compatibility design require approval.
-- Retain the database-only Ledger and shared history lock. The agreed ownership and resolution rules are in the Developer Guide. Concrete data formats, backend scope, recovery and implementation still require review.
-- Verify ownership and migration/deletion/restoration regressions. Orphanic remains read-only.
+- [Issue #4](https://github.com/Combinatix/entity-history-migrator/issues/4): Ledger terminology change deferred. Version and compatibility design require approval.
+- Retain the database-only Ledger and shared history lock. Verify crash recovery, offline Delete/Restore and database safety, including controlled interruption during writes. Orphanic remains read-only.
 
-### 0.9.2 — Infrastructure & Refactoring (initial clean-start build)
+### Development milestones
 
-Historical milestone: completed the explicitly approved development clean start and removed obsolete metadata conversion and missing-plan fallback. See [CHANGELOG](CHANGELOG.md) and [TESTS](TESTS.md#092--runtime-regression-evidence-2026-12-06). Do not repeat the historical cutover for a routine upgrade.
+See [CHANGELOG](CHANGELOG.md) for build details and [TESTS](TESTS.md) for CI and installed evidence. The latest [audit checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.13_2026-12-16.md) records remaining risks.
 
-### 0.9.3 — Ownership Infrastructure (test build)
+| Version | Milestone |
+|---|---|
+| 0.9.0–0.9.1 | Persistent lifecycle tracking, monitoring coverage and Known/Unknown interval partitioning. |
+| 0.9.2–0.9.3 | One-time development clean start, instance-specific Ledger and monitoring gap candidates. Do not repeat the cutover during routine upgrades. |
+| 0.9.4 | [Segment-based Ledger](docs/DEVELOPER_GUIDE.md#094--ledger-ownership-transfer), durable plans and recovery safeguards. Keep the foreign-target guard (EH-072) until Issue #2 is resolved. See the [source review](docs/REVIEW_0.9.4-dev.3_2026-12-09.md). |
+| 0.9.4.1–0.9.4.3 | Separated synthetic CI diagnostics from installed probes and established the fourteen-scenario E2E baseline. |
+| 0.9.5–0.9.5.5 | Discontinued the monolithic Ownership Analysis (OA) experiment. See the [architecture checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.5_ownership_architecture_2026-12-11.md). |
+| 0.9.5.6–0.9.5.7 | Restored the tested 0.9.4.3 baseline and made the manifest the single version source (ST-035–036). |
+| 0.9.5.8–0.9.5.9 | Separated lifecycle detection, Manager coordination and execution. Introduced shared decision and instruction enums without changing stored Journal values (ST-037–038). |
+| 0.9.5.10 | Split installed E2E diagnostics into seven selectable groups with independent fixtures. Long runs, including All, may still time out (ST-039). |
+| 0.9.5.11 | Restored the [independent Worker](docs/DEVELOPER_GUIDE.md#migrator-manager-and-worker), preserving write priority, shared locking and recovery (ST-040). |
+| 0.9.5.12–0.9.5.13 | Shortened fixture waits and synchronized native field recording after a Rename Back failure. Production timing and schemas stayed unchanged (ST-041–042). |
 
-Historical milestone: instance-specific Ledger, Known/Unknown/Foreign infrastructure and unchecked monitoring gap candidates. See [CHANGELOG](CHANGELOG.md) and [TESTS](TESTS.md#093--ownership-infrastructure-runtime-evidence-2026-12-06). The full conflict policy remains deferred.
+**E2E audit (2026-12-16).** All seven groups passed with 16 verified fixture cleanups. Runtime fell from 473.306 s to 347.603 s (26.6% reduction), short of the 118.327 s target. Full Orphanic scans and asynchronous native recording dominate. Keep one suite with full verification. Further scan optimization and frontend timeout redesign are deferred. Any inventory query change requires equivalent counts and time bounds.
 
-### 0.9.4 — Segment-based Ledger (milestone build)
-
-Completed foundation: immutable whole-segment identities, revision-based Ledger, durable Journal plans, storage-schema admission and recovery protections. Merge remains disabled. Technical specification: [Developer Guide](docs/DEVELOPER_GUIDE.md#094--ledger-ownership-transfer). Historical dev.1–dev.4 changes and tests are in CHANGELOG and TESTS; the [source review](docs/REVIEW_0.9.4-dev.3_2026-12-09.md) records remaining risks. The known foreign-target rejection (EH-072) and non-overlapping target-history limitation remain open under Issue #2. No weakening of the existing protection guard.
-
-Previously agreed clean shutdown monitoring stop and event-driven diagnostic state publication remain deferred, with the 60-second heartbeat retained.
-
-### 0.9.4.1 — Orphanic diagnostics
-
-Historical diagnostic service build; superseded by the CI/runtime separation in 0.9.4.2. See CHANGELOG and TESTS.
-
-### 0.9.4.2 — Diagnostic architecture refactoring
-
-Separate synthetic tests in CI from the live-instance lock probe. Development test policy: [CONTRIBUTING](CONTRIBUTING.md#ci-versus-installed-diagnostics).
-
-### 0.9.4.3 — Automated end-to-end diagnostics
-
-Original installed reference baseline with all fourteen live E2E scenarios passing, including verified fixture cleanup. See [TESTS](TESTS.md#0943--runtime-e2e-evidence-2026-12-10). This is the implementation reference for the restored baseline below; no release acceptance is implied.
+**Deferred diagnostics.** Retain the 60-second heartbeat pending event-driven diagnostic updates and clean shutdown monitoring changes. Orphanic rename and deletion groups remain unimplemented.
 
 ### Journal & Ledger CI extensions (planned)
 
-Extend CI coverage of durable publication, cancellation, failure isolation, detached snapshots, segment revisions, immutable bounds, ownership and exclusive scopes. Do not expose synthetic tests as runtime Actions. Runtime probes must address actual installation-specific state or resources; new probes and exact build scope require owner approval. Worker decision tests await the revised ownership design.
+Extend CI coverage of durable publication, cancellation, failure isolation, detached snapshots, segment revisions, immutable bounds, ownership and exclusive scopes. Worker decision tests await the revised ownership design. Follow the [CI and installed diagnostics policy](CONTRIBUTING.md#ci-versus-installed-diagnostics).
 
 ### 0.9.5 — Ownership & Conflict Resolution (staged implementation)
 
-The functional milestone remains unchanged: handle ownership on Create, Rename and Restore; resolve target conflicts before Unknown source decisions; enable safe whole-segment adoption, Archive/Delete and conditional Merge under the agreed rules. The authoritative design is [Developer Guide](docs/DEVELOPER_GUIDE.md#095--ownership-analysis-and-decision-rules). Exact implementation requires separate owner approval.
-
-### 0.9.5–0.9.5.5 — Discontinued exploratory OA implementation
-
-The monolithic full-history OA was implemented and independently count-verified in two installed observations, but is no longer the production interface under consideration. Preserve historical source, tests and results in Git, CHANGELOG, TESTS and the [architecture checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.5_ownership_architecture_2026-12-11.md). Do not treat successful diagnostic tests as proof of the required production architecture.
-
-### 0.9.5.6 — Baseline restoration and stabilization
-
-Owner-approved return to the tested 0.9.4.3 integration and active regression code without rewriting Git history. Retain all original live diagnostic Actions and the unchanged GitHub Actions workflow. Remove the exploratory OA from the active implementation. No new ownership logic, schema changes or Merge activation. Verified on 2026-12-11: exact-source CI, installed lock probe and all fourteen live E2E scenarios passed; see ST-035 in TESTS for evidence, accepted frontend limitation and untested cases. Accepted as the development starting point, not a release.
-
-### 0.9.5.7 — Single integration version source
-
-Owner-approved service build: derive runtime version from manifest, update validation and establish the Build Checklist. No ownership or migration changes. CI and installed acceptance: ST-036 in TESTS.
-
-### 0.9.5.8 — Migrator architecture refactoring
-
-Owner-approved separation of lifecycle detection, Migrator coordination and Journal-driven Worker execution. Preserve the existing single processing loop, priority, locks, recovery, schemas and all functional behavior. See the [Developer Guide](docs/DEVELOPER_GUIDE.md#migrator-manager-and-worker) and ST-037 in TESTS. New ownership analysis and decision rules remain deferred.
-
-CI and installed setup, lock probe and all fourteen live E2E scenarios passed on 2026-12-14 (ST-037). Controlled interruption/restart in an installed disposable test environment remains pending.
-
-### 0.9.5.9 — Component interface refactoring
-
-Owner-approved service build: remove redundant TimelineError, separate Manager/Worker engine loggers and introduce shared RepairDecision and WorkerInstruction enums with context-specific validation. Preserve the existing stored Journal string values and schema, state machine, operation identity, write plans, Ledger, locks and migration/recovery rules. See the [Developer Guide](docs/DEVELOPER_GUIDE.md#migrator-manager-and-worker) and ST-038 in TESTS. Exact-source CI/package, installed setup/reload, lock probe and five selected E2E scenarios passed (ST-038). Full installed suite, conflict Repairs and controlled interruption/restart remain open for this candidate. JournalStatus conversion is explicitly out of scope. E2E frontend timeout resolution and new OA remain separate. No reset for valid current-format metadata.
-
-### 0.9.5.10 — E2E diagnostics refactoring
-
-Owner-approved 2026-12-15: seven selectable groups cover all fourteen existing scenarios plus All. See [Developer Guide](docs/DEVELOPER_GUIDE.md#live-end-to-end-diagnostics) and ST-039 in TESTS. Preserve the awaited Action response and existing safety, fail-stop, cleanup and cancellation behavior. Keep independent fixtures within each group rather than risk shared lifecycle state or reduced coverage. No new diagnostic sensor, persistence or asynchronous result retrieval. Exact-source CI/package and all seven installed groups passed (14/14 scenarios, verified cleanup; ST-039). No frontend timeout reported for grouped calls. All was not separately invoked on the installed instance.
-
-The owner deferred frontend timeout redesign because separate group invocations should shorten runs; this supersedes the earlier background-task proposal. Long groups and All may still time out. Revisit only if the grouped runtime evidence warrants it. Orphanic rename/deletion groups are not implemented. New OA remains a separate approved scope.
-
-### 0.9.5.11 — Independent Worker refactoring
-
-Owner-approved isolated service build: restore the independent Worker task, move approved deletion dispatch and outcome handling with it, retain Manager analysis and classification. Preserve Worker priority, existing shared history lock and whole-plan approval/recovery; maintain write-before-analysis admission for already eligible operations using the Journal's existing candidate predicate. Separate task lifetime locks and explicitly cancel/drain both tasks on unload. No new per-segment lock, sole Ledger writer, listener refactor, class rename, ownership policy or schema change. CI and installed acceptance: ST-040 in TESTS. The diagrams below remain the dated 0.9.5.10 architectural review, not a claim that the full target is implemented.
-
-### 0.9.5.12 — E2E performance optimization
-
-Owner-approved single E2E suite; target at most one quarter of the previous approximately 473 s full-suite duration on comparable resources. Shorten fixture timing and diagnostic polling without dropping scenarios or verification; retain full Orphanic scans, measure scan latency separately. No second E2E mode, no production configuration change, no schema change or ownership refactoring. See ST-041 for CI and installed performance evidence. Installed acceptance of the independent Worker remains open.
-
-### 0.9.5.13 — E2E recording synchronization
-
-Owner-approved diagnostic-only correction after the installed 0.9.5.12 Rename Back test failed before its third rename. Wait for all field records produced by observed native fixture events; keep strict content and cleanup checks and existing fast polling. No change to production engine or schemas. Verify installed Rename group first, then all fourteen scenarios and elapsed times. See ST-041 and ST-042.
-
-**Audit 2026-12-16:** CI PASS, all fourteen installed E2E scenarios PASS in seven groups; 16 cleanups verified. 347.603 s total (26.6% improvement), versus the target <=118.327 s. Full scans and asynchronous native recording dominate; polling is no longer the meaningful bottleneck. Retain one suite and all verification. Further full-inventory query profiling/optimization is a proposal only, subject to owner approval and exact count/bounds equivalence tests; no new build is approved by this audit. Preserve the existing Manager/ownership roadmap. See [audit checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.13_2026-12-16.md) and ST-042 for findings and unverified cases.
+Handle ownership on Create, Rename and Restore. Resolve target conflicts before Unknown source decisions. Plan whole-segment adoption, Archive/Delete and conditional Merge under the [ownership rules](docs/DEVELOPER_GUIDE.md#095--ownership-analysis-and-decision-rules). Merge remains disabled.
 
 ### Next ownership design (version not yet approved)
 
-Design the replacement OA from actual callers; see [ownership analysis design](docs/DEVELOPER_GUIDE.md#ownership-analysis-design--open) for the agreed boundaries and open interface decisions. Review exact timestamp comparison improvements separately. Obtain approval of the concrete design, scope and version before any implementation.
+Design the replacement OA from actual callers. See [ownership analysis design](docs/DEVELOPER_GUIDE.md#ownership-analysis-design--open) for the agreed boundaries and open interface decisions. Review exact timestamp comparison improvements separately. Obtain approval of the concrete design, scope and version before any implementation.
 
-#### Migrator workflow review — current and target (2026-12-15)
+#### Migrator workflow review — current and target (2026-12-23)
 
-Next session priority: compare the actual 0.9.5.10 workflow with the simplified target before planning any source changes. The diagrams deliberately omit Orphanic, Worker internals, monitoring, startup reconciliation and crash recovery; they describe the principal lifecycle-to-approval path, not a complete component dependency graph. Multiple Journal boxes represent stages in the same persistent store, not separate stores.
-
-**AS-IS — current Rename workflow (0.9.5.10)**
+**AS-IS — Rename workflow (0.9.5.13)**
 
 ```mermaid
 flowchart TD
@@ -128,46 +76,78 @@ flowchart TD
     class T,JP,JA,JD store
 ```
 
-This is a logical workflow: the Registry Listener durably records the Timeline event and then calls Manager, rather than Timeline emitting a notification. Event handling, polling, History Analysis and classification are currently in `migrator/manager.py`. Manager persists the analysis result together with its classified status. Repairs records the user's resolution directly in Journal. The current conflict path does not generally reanalyze after resolving a conflict.
+The Listener saves the Timeline event and calls the Manager. The Manager registers pending Rename work, polls Journal, analyzes history and saves findings and classification together. Repairs writes the user's resolution directly to Journal, usually without another analysis. The Journal boxes above represent stages in one store.
 
 | Lifecycle event | Current processing |
 |---|---|
 | Create | Timeline only. |
 | Rename | Register pending Journal revision, claim and analyze, classify, persist result and synchronize conflict Repair. |
 | Delete | Supersede active rename work, reconcile deletion ownership metadata in Ledger and optionally create a Keep/Delete Repair. Approved deletion requests are persisted separately in Journal. |
-| Restore | Evaluate whether the preceding Deletion Repair can be closed; no new general history-analysis job. |
+| Restore | Evaluate whether the preceding Deletion Repair can be closed. No new general history-analysis job. |
 
 **TO-BE — simplified target workflow (design draft)**
 
 ```mermaid
 flowchart TD
-    E["Registry Event"] --> L["Registry Listener"]
-    L --> T["Timeline"]
-    T --> A["Analyze"]
-    A --> J["Journal: analysis results"]
-    J --> G["Logic"]
-    G -->|Automatic| AP["Automatic Process"]
-    G -->|User decision| P["Repair / Decision"]
-    AP --> I["Journal: approved instructions"]
-    P --> I
-    I --> W["Worker"]
-    classDef store fill:#e8f1ff,stroke:#3b82f6,color:#172554
-    class T,J,I store
+    subgraph BG[" "]
+        RE[Registry Event] --> RL[Registry Listener]
+        RL -. Write event .-> TL[Timeline]
+        RL -. Create pending request .-> J[Journal]
+
+        subgraph M[Manager]
+            A[Analyze]
+            L[Logic]
+            AP[Automatic Process]
+            RD[Repair / Decision]
+
+            A --> L
+            L -->|Automatic| AP
+            L -->|User decision| RD
+        end
+
+        RL -->|Notify| A
+        TL -. Read history .-> A
+        J -. Read pending request .-> A
+        J -. Startup recovery .-> A
+        A -. Write analysis results .-> J
+        J -. Read analysis results .-> L
+        L -. Close if no action required .-> J
+        AP -. Write approved instructions .-> J
+        RD -. Write approved instructions .-> J
+        J -. Read approved instructions .-> W[Worker]
+        W -. Write execution results .-> J
+    end
+
+    style BG fill:#b8b8b8,stroke:#888888,stroke-width:1px
+    style M fill:#eaf2fc,stroke:#37689c,stroke-width:2px,color:#172b45
+    style TL fill:#111111,color:#ffffff,stroke:#000000
+    style J fill:#111111,color:#ffffff,stroke:#000000
+    style W fill:#e1f3df,stroke:#487d42,stroke-width:2px,color:#172b17
+    linkStyle default stroke:#202020,stroke-width:2.5px,color:#111111
 ```
 
-The target diagram records the agreed conceptual flow. In the latest discussion the owner also agreed that the Registry Listener should register a durable pending analysis request in Journal after Timeline persistence, rather than introducing a separate Event Analysis stage solely for that registration. Analyze will consume that request; the pending stage is implicit in the simplified diagram above. No claim is made that Timeline itself dispatches an event. Logic evaluates persisted analysis findings and selects an automatic operation, a Repair or a terminal no-work outcome. Preserve the direct Repairs-to-Journal path for decisions that fully authorize the reviewed operation; decisions requiring additional analysis or planning must return to the appropriate processing stage.
+Solid arrows show control flow. Dashed arrows show reads and writes. Timeline and Journal are separate persistent stores outside the Manager.
 
-**Review agenda for the next session**
+1. **Registry Event.** Home Assistant reports an Entity Registry change.
+2. **Registry Listener.** The Listener first saves the event in Timeline, then creates a `pending` request in Journal referencing the Timeline event ID. Only after both writes succeed does it notify the Manager.
+3. **Analyze.** The Manager reads the request from Journal, checks the event against Timeline, compares Ledger evidence with the actual database records and saves its findings in Journal.
+4. **Logic.** The Manager reads the saved findings and chooses automatic processing, a user decision or **no action required**. For example, if there is no history to migrate and no conflict to resolve, the Manager closes the request in Journal without involving the Worker.
+5. **Automatic Process / Repair Decision.** Both paths record approved instructions in Journal. If a user decision requires further analysis or planning, the Manager completes that work before authorizing execution.
+6. **Manager handoff.** The Manager's work ends when it saves the approved instructions. It neither starts the Worker directly nor waits for it to finish.
+7. **Worker.** The independent Worker claims approved instructions from Journal, executes the operations, verifies the result, updates the Ledger and records the outcome in Journal.
 
-- Map existing functions and actual data/event paths before moving code. Separate lifecycle admission, History Analysis and decision logic; aim for a common workflow without duplicating algorithms.
-- Preserve the existing Rename recovery mechanism (`ProcessingJournal.async_reconcile()`): reconstruct missing Journal rows from Timeline, mark obsolete revisions superseded and recover interrupted analysis. Extend reconciliation for any newly admitted lifecycle event types; do not assume two Store writes are atomic.
-- Define the durable analysis-result and approval boundaries, stale-scope revalidation and blocking conditions. Preserve existing segment identity/revision, operation IDs, recovery evidence and shared history synchronization. No additional per-segment lock is approved.
-- Review the previously discussed independent Worker processing loop and Ledger write responsibilities separately. Current Manager/Repairs/initialization paths also initiate Ledger writes; neither a sole-writer refactor nor new Worker behavior is included in this documentation change.
-- Complete and approve the component/workflow design, exact implementation scope and version before modifying source. No source changes, schema changes or build are authorized by this roadmap entry.
+**Startup recovery.** On startup the Manager checks Journal once for unfinished work assigned to it and resumes from the recorded stage. During normal operation it responds to Listener notifications without polling Journal.
+
+**Known limitation.** An interruption after the Timeline write but before the Journal write can leave an event without a pending request. A Journal-only startup check cannot discover that event. The draft does not add a general Timeline-to-Journal reconciliation pass. Preserve the existing Rename recovery in `ProcessingJournal.async_reconcile()`.
+
+**Open design work**
+
+- Map lifecycle handling, analysis and decisions to existing functions. Define how to resume interrupted stages, revalidate stale approvals and block unsafe operations.
+- Preserve segment identities and revisions, operation IDs, recovery evidence and the shared history lock. Review Ledger write responsibilities separately. This draft introduces neither a per-segment lock nor an exclusive Ledger writer.
 
 ### 0.9.6 — Aggregated Migrator Repairs (provisional)
 
-Aggregate by problem type while preserving individual scopes, decisions and one active problem per Registry Entry ID. Retain independent Orphanic scanning and the existing global gate; archive registration in the Orphanic Ignore List belongs to the archive implementation in 0.9.5. Final 0.9.x regression testing. Exact build scope requires approval.
+Support individual and bulk decisions in one native Repair per problem type. Preserve each entity's scope and decision, with one active problem per Registry Entry ID. Keep the existing Orphanic scan gate. Archive registration in the Orphanic Ignore List belongs to 0.9.5. Complete 0.9.x regression testing before release.
 
 Technical requirements and open implementation decisions: [Developer Guide](docs/DEVELOPER_GUIDE.md#planned-architecture-changes).
 
@@ -183,25 +163,22 @@ Requires verified 0.9.x and 0.10.x, installation/upgrade/safety documentation, s
 
 ## 1.x — Maintenance
 
-Bug fixes, optimization and incremental improvements. Doctor (failure diagnostics, health checks) and additional Developer Action tests are deferred; not prerequisites for Orphanic Deletion. No new Settings or logger levels planned. Schedule issues only after agreement.
+Bug fixes, optimization and incremental improvements. Doctor (failure diagnostics, health checks) and additional Developer Action tests are deferred and do not block Orphanic Deletion. No new Settings or logger levels planned. Schedule issues only after agreement.
 
 ## 2.0.0 — Reference Inspector
 
-Separate module and HA device to detect broken Entity ID references after lifecycle changes. Read-only discovery; explicit approval for repairs; no blanket configuration rewrite. Detailed design deferred; not a 1.0.0 prerequisite.
+Separate module and HA device to detect broken Entity ID references after lifecycle changes. Read-only discovery. Explicit approval for repairs. No blanket configuration rewrite. The detailed design remains open and does not block 1.0.0.
 
 ## Future modules and capabilities (unscheduled)
 
 - **Monitoring-gap optimization:** review safe reduction of unnecessary fragmentation across empty restart gaps without weakening evidence, immutable segment boundaries or write safety. No scheduled version.
-
-- **Convertor:** separate HA device/module for historical unit conversion, including numerical value conversion between compatible units. Migrator preserves original measurements; no conversion in 0.9.x.
-- **Operation History:** shared Migrator/Orphanic configuration menu view derived from existing Journal and Ledger evidence; no new persistent store. Future Undo actions, including Undo Merge, only where current physical history and retained evidence permit safe separation. No per-record backup or promise of reversibility. See [Developer Guide](docs/DEVELOPER_GUIDE.md#future--operation-history).
+- **Convertor:** separate HA device/module for historical unit conversion, including numerical value conversion between compatible units. Migrator preserves original measurements. No conversion in 0.9.x.
+- **Operation History:** shared Migrator/Orphanic configuration menu view derived from existing Journal and Ledger evidence. No new persistent store. Future Undo actions, including Undo Merge, only where current physical history and retained evidence permit safe separation. No per-record backup or promise of reversibility. See [Developer Guide](docs/DEVELOPER_GUIDE.md#future--operation-history).
 
 ## Related documents
 
-- [Current development checkpoint — 0.9.5.13](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.13_2026-12-16.md) — E2E optimization rationale, exact-source CI and installed audit, remaining performance and safety limitations.
 - [Historical development checkpoint — 0.9.5.9](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.9_2026-12-14.md) — source audit, verified CI and installed evidence, limitations and next steps.
 - [Developer Guide](docs/DEVELOPER_GUIDE.md)
-- [Historical handover — ownership architecture review](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.5_ownership_architecture_2026-12-11.md) — reasons for the abandoned implementation, verified 0.9.5.5 evidence and design questions; the 0.9.5.6 restoration above supersedes its previously open baseline decision.
 - [0.9.3 handover checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.3_handover_2026-12-06.md) — historical handover and preparation for 0.9.4.
 - [0.8.23 handover checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.8.23_handover_2026-12-04.md) — historical synchronization baseline.
 - [0.8.22 cleanup checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_end_of_v0.8.x_2026-12-04.md) — historical pre-timing candidate.
