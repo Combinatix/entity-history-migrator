@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.5.13 (E2E recording synchronization, not released)  
+**Current source:** 0.9.5.14 (Registry Listener and Journal refactoring, unreleased)
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-23
 
@@ -9,7 +9,7 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator, read-only Orphanic, shared history lock and diagnostics | Baseline accepted. Full safety validation remains open. |
-| 0.9.x | History ownership and aggregated Migrator Repairs | 0.9.5.13 passed CI and 14/14 installed scenarios. Ownership redesign pending. |
+| 0.9.x | History ownership and aggregated Migrator Repairs | 0.9.5.14 validation pending (ST-043). Ownership redesign pending. |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -38,6 +38,7 @@ See [CHANGELOG](CHANGELOG.md) for build details and [TESTS](TESTS.md) for CI and
 | 0.9.5.10 | Split installed E2E diagnostics into seven selectable groups with independent fixtures. Long runs, including All, may still time out (ST-039). |
 | 0.9.5.11 | Restored the [independent Worker](docs/DEVELOPER_GUIDE.md#migrator-manager-and-worker), preserving write priority, shared locking and recovery (ST-040). |
 | 0.9.5.12–0.9.5.13 | Shortened fixture waits and synchronized native field recording after a Rename Back failure. Production timing and schemas stayed unchanged (ST-041–042). |
+| 0.9.5.14 | Unified lifecycle registration and restart recovery in Journal v5. Existing Manager loop and independent Worker retained. |
 
 **E2E audit (2026-12-16).** All seven groups passed with 16 verified fixture cleanups. Runtime fell from 473.306 s to 347.603 s (26.6% reduction), short of the 118.327 s target. Full Orphanic scans and asynchronous native recording dominate. Keep one suite with full verification. Further scan optimization and frontend timeout redesign are deferred. Any inventory query change requires equivalent counts and time bounds.
 
@@ -57,14 +58,13 @@ Design the replacement OA from actual callers. See [ownership analysis design](d
 
 #### Migrator workflow review — current and target (2026-12-23)
 
-**AS-IS — Rename workflow (0.9.5.13)**
+**AS-IS — Rename workflow (0.9.5.14)**
 
 ```mermaid
 flowchart TD
     E["Registry Event"] --> L["Registry Listener"]
     L --> T["Timeline"]
-    T --> EA["Event Analysis"]
-    EA --> JP["Journal: pending"]
+    L -->|After Timeline save| JP["Journal: pending"]
     JP --> HA["History Analysis"]
     HA --> LG["Logic / Classification"]
     LG --> JA["Journal: analysis result + status"]
@@ -76,14 +76,14 @@ flowchart TD
     class T,JP,JA,JD store
 ```
 
-The Listener saves the Timeline event and calls the Manager. The Manager registers pending Rename work, polls Journal, analyzes history and saves findings and classification together. Repairs writes the user's resolution directly to Journal, usually without another analysis. The Journal boxes above represent stages in one store.
+The Listener registers all four event types in Journal after Timeline persistence. The Manager polls for eligible requests. Rename still saves analysis and classification together. Splitting those stages and changing ownership policy remain future work.
 
-| Lifecycle event | Current processing |
+| Lifecycle event | Current Manager processing |
 |---|---|
-| Create | Timeline only. |
-| Rename | Register pending Journal revision, claim and analyze, classify, persist result and synchronize conflict Repair. |
-| Delete | Supersede active rename work, reconcile deletion ownership metadata in Ledger and optionally create a Keep/Delete Repair. Approved deletion requests are persisted separately in Journal. |
-| Restore | Evaluate whether the preceding Deletion Repair can be closed. No new general history-analysis job. |
+| Create | Acknowledge the event without history analysis. |
+| Rename | Observe the settling delay, analyze, classify and synchronize conflict Repairs. |
+| Delete | Reconcile ownership metadata and optionally open a Keep/Delete Repair. Only an explicit approval can queue a deletion decision for the Worker. |
+| Restore | Check whether the prior deletion Repair can close. |
 
 **TO-BE — simplified target workflow (design draft)**
 
@@ -144,7 +144,7 @@ Solid arrows show control flow. Dashed arrows show reads and writes. **Timeline 
 6. **Automatic Process / Repair Decision.** Both paths save approved instructions in Journal. If a user decision requires further analysis or planning, the Manager completes that work before authorizing execution. Its role ends once the instructions are saved.
 7. **Worker.** The independent Worker claims approved instructions from Journal, executes the operation, verifies the result, updates the Ledger and records the outcome in Journal.
 
-**Startup recovery.** The two writes are separate. If Home Assistant stops after the Timeline write but before registration, polling alone cannot discover the missing request. The target design extends `ProcessingJournal.async_reconcile()` from Rename to all four lifecycle event types. At startup it compares Timeline event IDs with Journal entries, restores missing requests and preserves completed or superseded work without replaying it. The Manager then picks up eligible work through its normal loop.
+**Startup recovery (implemented in 0.9.5.14).** Registration and Timeline persistence remain separate writes. At setup, `ProcessingJournal.async_reconcile()` restores missing requests in Timeline order for all four event types. Startup reconciliation handles existing deletions and restorations before buffered events are released. See [Journal](docs/DEVELOPER_GUIDE.md#journal) for recovery boundaries.
 
 **Open design work**
 

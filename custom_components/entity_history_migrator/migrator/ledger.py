@@ -569,7 +569,7 @@ def ensure_ledger(
     states = owner_interval_states(entries, registry_entry_id)
     revision_ids = {event["id"] for event in ordered}
     for job in journal_entries:
-        if (job["registry_entry_id"] != registry_entry_id
+        if (job.get("registry_entry_id") != registry_entry_id
                 or job["timeline_event_id"] not in revision_ids
                 or not job.get("write_attempts")):
             continue

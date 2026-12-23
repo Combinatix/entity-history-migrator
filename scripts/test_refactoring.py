@@ -209,7 +209,7 @@ async def test_imports_and_identity():
         assert entity.device_info["identifiers"] == {(const.DOMAIN, device_id)}
     assert const.DOMAIN == "entity_history_migrator"
     assert const.TIMELINE_STORAGE_KEY == "entity_history_migrator.timeline" and const.TIMELINE_STORAGE_VERSION == 1
-    assert const.JOURNAL_STORAGE_KEY == "entity_history_migrator.journal" and const.JOURNAL_STORAGE_VERSION == 4
+    assert const.JOURNAL_STORAGE_KEY == "entity_history_migrator.journal" and const.JOURNAL_STORAGE_VERSION == 5
     assert manager._STORE_KEY == "entity_history_migrator.orphanic" and manager._STORE_VERSION == 1
     assert const.TRACE_LOG_FILENAME == "entity_history_migrator.log"
     assert flux._LEDGER_PREFIX == "_ehm_ledger_"  # Instance-specific naming is exercised by test_instance_ledger.
@@ -694,7 +694,8 @@ async def test_migrator_manager_dispatch():
     calls = []
     hass = SimpleNamespace(data={})
     entry = SimpleNamespace(options={})
-    model = SimpleNamespace(monitoring_healthy=True, monitoring_closing=False)
+    model = SimpleNamespace(monitoring_healthy=True, monitoring_closing=False,
+                            event_by_id=lambda _: {"event_type": "rename"})
     backend = SimpleNamespace(write_enabled=True, backend_type="fake",
                               target_name="isolated", storage_identity="test")
     trace_log = SimpleNamespace(async_write=AsyncMock())
@@ -819,7 +820,7 @@ async def test_migrator_manager_dispatch():
     # disabled Merge, no-source or obsolete revisions.
     j_real = journal.ProcessingJournal.__new__(journal.ProcessingJournal)
     j_real._deletion_requests = []
-    latest = SimpleNamespace(latest_rename_revision=lambda owner: "current")
+    latest = SimpleNamespace(current_rename_revision=lambda owner: "current")
     row = {"registry_entry_id": "owner", "timeline_event_id": "current",
            "source_records": 1, "unknown_target_records": 1, "custom_target_entity_id": "sensor.archive"}
     for status in (const.STATUS_READY, const.STATUS_APPROVED_DELETE, const.STATUS_APPROVED_CUSTOM_TARGET,
@@ -853,7 +854,7 @@ async def test_e2e_settling_scope():
     j._deletion_requests = []
     j._async_save_locked = AsyncMock()
     now = datetime.now(UTC)
-    timeline_model = SimpleNamespace(latest_rename_revision=lambda owner: owner)
+    timeline_model = SimpleNamespace(current_rename_revision=lambda owner: owner)
     def row(owner, age, status=const.STATUS_PENDING, retry_at=None):
         return {"registry_entry_id": owner, "timeline_event_id": owner,
                 "rename_timestamp": (now - timedelta(seconds=age)).isoformat(),
@@ -862,6 +863,12 @@ async def test_e2e_settling_scope():
                   row("retry", 10, const.STATUS_RETRY, (now + timedelta(seconds=60)).isoformat())]
     j.diagnostic_delays = {"rapid": const.E2E_RAPID_SETTLING_DELAY,
                            "fixture": const.E2E_SETTLING_DELAY, "retry": const.E2E_SETTLING_DELAY}
+    def event_by_id(owner):
+        record = next(item for item in j._entries if item["registry_entry_id"] == owner)
+        return {"id": owner, "registry_entry_id": owner, "event_type": "rename",
+                "event_timestamp": record["rename_timestamp"], "entity_id": "counter.new",
+                "previous_entity_id": "counter.old"}
+    timeline_model.event_by_id = event_by_id
     claimed = await j.async_claim_next(60, timeline_model)
     assert claimed["registry_entry_id"] == "fixture"
     j._entries = [entry for entry in j._entries if entry["registry_entry_id"] != "fixture"]

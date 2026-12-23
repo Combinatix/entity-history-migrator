@@ -31,6 +31,7 @@ from ..const import (
     STATUS_MIGRATING,
     STATUS_NO_SOURCE,
     STATUS_IGNORED,
+    STATUS_HANDLED,
     STATUS_PENDING,
     STATUS_READY,
     STATUS_RETRY,
@@ -76,14 +77,16 @@ class JournalEntry(TypedDict):
     """Processing state for one immutable timeline revision."""
 
     timeline_event_id: str
-    registry_entry_id: str
-    rename_timestamp: str
-    old_entity_id: str
-    new_entity_id: str
+    module: str
     status: str
     attempts: int
     last_error: str | None
 
+    # Rename execution context is populated at claim time.
+    registry_entry_id: NotRequired[str]
+    rename_timestamp: NotRequired[str]
+    old_entity_id: NotRequired[str]
+    new_entity_id: NotRequired[str]
     next_retry_at: NotRequired[str | None]
     analyzed_at: NotRequired[str]
     duration_seconds: NotRequired[float]
@@ -109,7 +112,6 @@ class JournalEntry(TypedDict):
     write_completed_at: NotRequired[str]
     write_operation: NotRequired[str]  # Persisted WorkerInstruction value.
     operation_id: NotRequired[str]
-    module: str
     write_expected_target_records: NotRequired[int]
     analysis_windows: NotRequired[list[dict[str, Any]]]
     unknown_intervals: NotRequired[list[dict[str, str]]]
@@ -168,6 +170,13 @@ class ProcessingJournal:
                        or item.get("status") != "unchecked" for key, item in checks.items())):
             raise ValueError("Invalid EHM Journal")
         if any(not isinstance(item, dict) or item.get("module") != "migrator"
+               or not isinstance(item.get("timeline_event_id"), str) or not item["timeline_event_id"]
+               or type(item.get("attempts")) is not int or item["attempts"] < 0
+               or "last_error" not in item or not isinstance(item["last_error"], (str, type(None)))
+               or item.get("status") not in _ACTIVE_STATUSES | {
+                   STATUS_SUPERSEDED, STATUS_COMPLETED, STATUS_NO_SOURCE, STATUS_IGNORED,
+                   STATUS_FAILED, STATUS_HANDLED,
+               }
                or (item.get("write_attempts") and not item.get("operation_id"))
                for item in raw_entries):
             raise ValueError("Invalid current-format migration operation identity")
@@ -193,142 +202,123 @@ class ProcessingJournal:
     async def async_reconcile(self, timeline: EntityTimeline) -> None:
         """Reconcile processing state with the immutable timeline after startup."""
         async with self._lock:
-            entries = [dict(item) for item in self._entries]
-            changed = False
-            existing_ids = {entry["timeline_event_id"] for entry in entries}
-            grouped = timeline.rename_grouped()
-            known_revisions = {event["id"] for events in grouped.values() for event in events}
-            deletion_ids = {event["id"] for event in timeline.deletion_events()}
-            if (len(existing_ids) != len(entries)
-                    or not existing_ids <= known_revisions
-                    or any(req["event_id"] not in deletion_ids for req in self._deletion_requests)):
+            events = [event for event in timeline.entries() if event["event_type"] != "baseline"]
+            facts = {event["id"]: event for event in events}
+            existing = {row["timeline_event_id"]: row for row in self._entries}
+            if (len(existing) != len(self._entries) or len(facts) != len(events)
+                    or not existing.keys() <= facts.keys()
+                    or any(facts.get(req["event_id"], {}).get("event_type") != "delete"
+                           or facts[req["event_id"]]["registry_entry_id"] != req["registry_entry_id"]
+                           for req in self._deletion_requests)):
                 raise ValueError("Journal does not match Timeline; restore matching metadata")
-            by_registry: dict[str, list[JournalEntry]] = {}
-            for entry in entries:
-                by_registry.setdefault(entry["registry_entry_id"], []).append(entry)
 
-            # Add missing audit rows. Old revisions with no persisted processing
-            # state are already obsolete; only each registry's latest revision
-            # needs analysis.
-            for registry_entry_id, events in grouped.items():
-                latest_id = events[-1]["id"]
-                for event in events:
-                    if event["id"] in existing_ids:
-                        continue
-                    status = (
-                        STATUS_PENDING if event["id"] == latest_id else STATUS_SUPERSEDED
-                    )
-                    new_entry = self._new_entry(event, status=status)
-                    entries.append(new_entry)
-                    by_registry.setdefault(registry_entry_id, []).append(new_entry)
-                    existing_ids.add(event["id"])
-                    changed = True
-
-            # Repair active states after a crash and ensure only current
-            # revisions may remain active.
-            for registry_entry_id, events in grouped.items():
-                latest_id = events[-1]["id"]
-                for entry in by_registry.get(registry_entry_id, ()):
-
-                    if entry["timeline_event_id"] != latest_id:
-                        if entry["status"] in _ACTIVE_STATUSES:
-                            entry["status"] = STATUS_SUPERSEDED
-                            entry["next_retry_at"] = None
-                            changed = True
-                        continue
-
+            # Timeline order also places a missing request before later registered work.
+            entries = []
+            for event in events:
+                row = existing.get(event["id"])
+                entry = dict(row) if row is not None else self._new_entry(event)
+                entries.append(entry)
+                if event["event_type"] != "rename":
+                    if entry["status"] not in {STATUS_PENDING, STATUS_ANALYZING, STATUS_HANDLED, STATUS_FAILED} or entry.get("write_attempts"):
+                        raise ValueError("Invalid lifecycle request state")
                     if entry["status"] == STATUS_ANALYZING:
                         entry["status"] = STATUS_PENDING
-                        entry["last_error"] = (
-                            "Recovered after Home Assistant restart while analyzing"
-                        )
+                    continue
+                context = self._rename_context(event)
+                if any(entry.get(key, value) != value for key, value in context.items()):
+                    raise ValueError("Journal rename does not match Timeline")
+                if entry["status"] == STATUS_HANDLED:
+                    raise ValueError("Rename cannot use the lifecycle-only handled status")
+                if entry["status"] not in {STATUS_PENDING, STATUS_SUPERSEDED} and not context.keys() <= entry.keys():
+                    raise ValueError("Missing rename context")
+                if timeline.current_rename_revision(event["registry_entry_id"]) != event["id"]:
+                    if entry["status"] in _ACTIVE_STATUSES:
+                        entry["status"] = STATUS_SUPERSEDED
                         entry["next_retry_at"] = None
-                        changed = True
+                    continue
 
-                    if entry["status"] == STATUS_MIGRATING:
-                        # Do not guess which write step completed before a crash.
-                        # Restore the approved operation and let the writer infer
-                        # progress from verified source/target counts in the DB.
-                        operation = entry.get("write_operation")
-                        entry["status"] = {
-                            WorkerInstruction.MIGRATE: STATUS_READY,
-                            WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE: STATUS_APPROVED_DELETE,
-                            WorkerInstruction.ARCHIVE_AND_MIGRATE: STATUS_APPROVED_CUSTOM_TARGET,
-                        }.get(operation, STATUS_FAILED)
-                        entry["last_error"] = (
-                            "Recovered after Home Assistant restart while migrating"
-                        )
-                        entry["next_retry_at"] = None
-                        changed = True
-
-            if changed:
-                await self._async_save_locked(entries=entries)
-
-    async def async_register_rename_revision(self, event: TimelineEvent) -> JournalEntry:
-        """Create pending state for a new revision and supersede older active work."""
-        async with self._lock:
-            entries = [dict(item) for item in self._entries]
-            for entry in entries:
-                if (
-                    entry["registry_entry_id"] == event["registry_entry_id"]
-                    and entry["timeline_event_id"] != event["id"]
-                    and entry["status"]
-                    in _ACTIVE_STATUSES
-                ):
-                    entry["status"] = STATUS_SUPERSEDED
+                if entry["status"] == STATUS_ANALYZING:
+                    entry["status"] = STATUS_PENDING
+                    entry["last_error"] = (
+                        "Recovered after Home Assistant restart while analyzing"
+                    )
                     entry["next_retry_at"] = None
 
-            new_entry = self._new_entry(event, status=STATUS_PENDING)
-            entries.append(new_entry)
-            await self._async_save_locked(entries=entries)
-            return deepcopy(new_entry)
+                if entry["status"] == STATUS_MIGRATING:
+                    # Do not guess which write step completed before a crash.
+                    # Restore the approved operation and let the writer infer
+                    # progress from verified source/target counts in the DB.
+                    operation = entry.get("write_operation")
+                    entry["status"] = {
+                        WorkerInstruction.MIGRATE: STATUS_READY,
+                        WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE: STATUS_APPROVED_DELETE,
+                        WorkerInstruction.ARCHIVE_AND_MIGRATE: STATUS_APPROVED_CUSTOM_TARGET,
+                    }.get(operation, STATUS_FAILED)
+                    entry["last_error"] = (
+                        "Recovered after Home Assistant restart while migrating"
+                    )
+                    entry["next_retry_at"] = None
+
+            if entries != self._entries:
+                await self._async_save_locked(entries=entries)
+
+    async def async_register_event(self, event: TimelineEvent) -> JournalEntry:
+        """Append exactly once, without interpreting prior events or modifying them."""
+        async with self._lock:
+            for entry in self._entries:
+                if entry["timeline_event_id"] == event["id"]:
+                    return deepcopy(entry)
+            entry = self._new_entry(event)
+            await self._async_save_locked(entries=[*self._entries, entry])
+            return deepcopy(entry)
 
     async def async_claim_next(
         self,
         settling_delay_seconds: int,
         timeline: EntityTimeline,
     ) -> JournalEntry | None:
-        """Atomically claim the oldest eligible current revision."""
+        """Claim the first eligible event and retire stale Rename work under one lock."""
         now = datetime.now(UTC)
 
         async with self._lock:
-            candidates: list[JournalEntry] = []
-
-            for entry in self._entries:
-                if (
-                    timeline.latest_rename_revision(entry["registry_entry_id"])
-                    != entry["timeline_event_id"]
-                ):
+            entries = list(self._entries)
+            selected = None
+            changed = False
+            for index, row in enumerate(entries):
+                if row["status"] not in _ACTIVE_STATUSES:
                     continue
-
-                if entry["status"] not in {STATUS_PENDING, STATUS_RETRY}:
-                    continue
-
-                delay = (self.diagnostic_delays or {}).get(
-                    entry["registry_entry_id"], settling_delay_seconds,
-                )
-                if datetime.fromisoformat(entry["rename_timestamp"]) > now - timedelta(seconds=delay):
-                    continue
-
-                if entry["status"] == STATUS_RETRY:
-                    retry_at = entry.get("next_retry_at")
-                    if retry_at and datetime.fromisoformat(retry_at) > now:
+                event = timeline.event_by_id(row["timeline_event_id"])
+                owner = event["registry_entry_id"]
+                if event["event_type"] == "rename":
+                    if timeline.current_rename_revision(owner) != event["id"]:
+                        entries[index] = {**row, "status": STATUS_SUPERSEDED, "next_retry_at": None}
+                        changed = True
                         continue
+                    delay = (self.diagnostic_delays or {}).get(owner, settling_delay_seconds)
+                    if datetime.fromisoformat(event["event_timestamp"]) > now - timedelta(seconds=delay):
+                        continue
+                if selected is not None or row["status"] not in {STATUS_PENDING, STATUS_RETRY}:
+                    continue
+                retry_at = row.get("next_retry_at")
+                if retry_at and datetime.fromisoformat(retry_at) > now:
+                    continue
+                selected = (index, event)
 
-                candidates.append(entry)
-
-            if not candidates:
+            if selected is None:
+                if changed:
+                    await self._async_save_locked(entries=entries)
                 return None
 
-            selected = min(candidates, key=lambda item: item["rename_timestamp"])
-            entries = [dict(item) for item in self._entries]
-            entry = self._find(selected["timeline_event_id"], entries)
+            index, event = selected
+            entry = entries[index] = dict(entries[index])
+            if event["event_type"] == "rename":
+                entry.update(self._rename_context(event))
             entry["status"] = STATUS_ANALYZING
             entry["attempts"] += 1
             entry["last_error"] = None
             entry["next_retry_at"] = None
             await self._async_save_locked(entries=entries)
-            return deepcopy(entry)
+            return {**deepcopy(entry), "registry_entry_id": event["registry_entry_id"]}
 
     def _write_candidates(
         self, timeline: EntityTimeline, status: str, operation: WorkerInstruction,
@@ -343,7 +333,7 @@ class ProcessingJournal:
             if entry["status"] == status
             and int(entry.get("unknown_target_records" if conflict else "source_records", 0)) > 0
             and (operation != WorkerInstruction.ARCHIVE_AND_MIGRATE or bool(entry.get("custom_target_entity_id")))
-            and timeline.latest_rename_revision(entry["registry_entry_id"]) == entry["timeline_event_id"]
+            and timeline.current_rename_revision(entry["registry_entry_id"]) == entry["timeline_event_id"]
         ]
 
     def has_write_work(self, timeline: EntityTimeline, write_enabled: bool, storage_identity: str) -> bool:
@@ -425,7 +415,7 @@ class ProcessingJournal:
             entries = [dict(item) for item in self._entries]
             entry = self._find(timeline_event_id, entries)
             if (
-                timeline.latest_rename_revision(entry["registry_entry_id"])
+                timeline.current_rename_revision(entry["registry_entry_id"])
                 != timeline_event_id
             ):
                 entry["status"] = STATUS_SUPERSEDED
@@ -528,21 +518,25 @@ class ProcessingJournal:
             entry["next_retry_at"] = None
             await self._async_save_locked(entries=entries)
 
-    async def async_close_registry_entry(self, registry_entry_id: str) -> None:
-        """Supersede unfinished rename work after the registry entry is deleted."""
+    async def async_mark_handled(self, event_ids: set[str], *, startup: bool = False) -> None:
+        """Finish lifecycle handling only. Keep/Delete approvals have their own state."""
+        eligible = {STATUS_PENDING, STATUS_ANALYZING}
+        if startup:
+            eligible.add(STATUS_FAILED)
         async with self._lock:
-            entries = [dict(item) for item in self._entries]
-            changed = False
-            for entry in entries:
-                if (
-                    entry["registry_entry_id"] == registry_entry_id
-                    and entry["status"] in _ACTIVE_STATUSES
-                ):
-                    entry["status"] = STATUS_SUPERSEDED
-                    entry["next_retry_at"] = None
-                    changed = True
-            if changed:
+            entries = [
+                {**row, "status": STATUS_HANDLED, "last_error": None}
+                if row["timeline_event_id"] in event_ids and row["status"] in eligible
+                else row for row in self._entries
+            ]
+            if entries != self._entries:
                 await self._async_save_locked(entries=entries)
+
+    def has_pending_lifecycle(self, timeline: EntityTimeline) -> bool:
+        """Keep scans and diagnostic fixtures behind deferred lifecycle handling."""
+        return any(row["status"] in {STATUS_PENDING, STATUS_ANALYZING}
+                   and timeline.event_by_id(row["timeline_event_id"])["event_type"] != "rename"
+                   for row in self._entries)
 
     async def async_mark_retry(
         self,
@@ -614,7 +608,7 @@ class ProcessingJournal:
                 # Never approve a stale historical revision.
                 if (
                     entry["status"] != STATUS_CONFLICT
-                    or timeline.latest_rename_revision(entry["registry_entry_id"])
+                    or timeline.current_rename_revision(entry["registry_entry_id"])
                     != timeline_event_id
                 ):
                     continue
@@ -643,8 +637,9 @@ class ProcessingJournal:
         return tuple(
             deepcopy(entry)
             for entry in self._entries
-            if timeline.latest_rename_revision(entry["registry_entry_id"])
-            == entry["timeline_event_id"]
+            if timeline.current_rename_revision(
+                entry.get("registry_entry_id") or timeline.event_by_id(entry["timeline_event_id"])["registry_entry_id"]
+            ) == entry["timeline_event_id"]
         )
 
     def summary(self, timeline: EntityTimeline) -> dict[str, int]:
@@ -773,18 +768,25 @@ class ProcessingJournal:
         self._deletion_requests = requests
 
     @staticmethod
-    def _new_entry(event: TimelineEvent, *, status: str) -> JournalEntry:
+    def _new_entry(event: TimelineEvent) -> JournalEntry:
+        if event["event_type"] not in {"create", "rename", "delete", "restore"}:
+            raise ValueError("Unsupported lifecycle event")
         return {
             "timeline_event_id": event["id"],
             "module": "migrator",
+            "status": STATUS_PENDING,
+            "attempts": 0,
+            "last_error": None,
+        }
+
+    @staticmethod
+    def _rename_context(event: TimelineEvent) -> dict[str, str]:
+        """Retain the existing execution plan interface for Rename consumers."""
+        return {
             "registry_entry_id": event["registry_entry_id"],
             "rename_timestamp": event["event_timestamp"],
             "old_entity_id": event["previous_entity_id"],
             "new_entity_id": event["entity_id"],
-            "status": status,
-            "attempts": 0,
-            "last_error": None,
-            "next_retry_at": None,
         }
 
     @staticmethod

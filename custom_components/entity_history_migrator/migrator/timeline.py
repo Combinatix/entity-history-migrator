@@ -45,6 +45,7 @@ class EntityTimeline:
             TIMELINE_STORAGE_KEY,
         )
         self._events: list[TimelineEvent] = []
+        self._by_id: dict[str, TimelineEvent] = {}
         self._by_registry: dict[str, list[TimelineEvent]] = {}
         self._lock = asyncio.Lock()
         self._monitoring_session: str | None = None
@@ -58,6 +59,16 @@ class EntityTimeline:
             if "registry_entry_id" in event:
                 index.setdefault(event["registry_entry_id"], []).append(event)
         self._by_registry = index
+        self._by_id = {event["id"]: event for events in index.values() for event in events}
+
+    def event_by_id(self, event_id: str) -> TimelineEvent:
+        """Return the persisted lifecycle fact for a Journal request."""
+        return dict(self._by_id[event_id])
+
+    def current_rename_revision(self, registry_entry_id: str) -> str | None:
+        """A Delete or Restore invalidates the former rename even for the same alias."""
+        events = self._by_registry.get(registry_entry_id)
+        return events[-1]["id"] if events and events[-1]["event_type"] == "rename" else None
 
     async def _async_save_events_locked(self, events: list[TimelineEvent]) -> None:
         """Publish the new in-memory snapshot only after the save succeeds."""
@@ -348,7 +359,7 @@ class EntityTimeline:
         return None
 
     def rename_grouped(self) -> dict[str, tuple[TimelineEvent, ...]]:
-        """Return only rename events; the processing journal is rename-specific."""
+        """Return historical rename events grouped by registry identity."""
         result: dict[str, tuple[TimelineEvent, ...]] = {}
         for registry_entry_id, events in self.grouped().items():
             renames = tuple(
@@ -363,7 +374,7 @@ class EntityTimeline:
         registry_entry_id: str,
         timeline_event_id: str,
     ) -> tuple[TimelineEvent, ...]:
-        """Return all lifecycle facts through one immutable rename revision."""
+        """Return all lifecycle facts through one immutable lifecycle event."""
         lifecycle = self._by_registry.get(registry_entry_id, ())
         through: list[TimelineEvent] = []
         windows = self.monitoring_windows()

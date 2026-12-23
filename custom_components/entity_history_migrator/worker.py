@@ -148,7 +148,7 @@ async def _async_process_segment_write(hass, timeline, journal, trace, backend, 
     expected_conflict = int(job.get("write_expected_target_records", 0))
 
     def require_current():
-        if (not journal.healthy or timeline.latest_rename_revision(owner) != revision
+        if (not journal.healthy or timeline.current_rename_revision(owner) != revision
                 or not _registry_target_is_current(hass, owner, target)
                 or not timeline.monitoring_healthy):
             raise WriteVerificationError("Registry revision or monitoring changed")

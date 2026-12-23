@@ -2,7 +2,7 @@
 
 A [Home Assistant](https://www.home-assistant.io/) integration that migrates InfluxDB history when an Entity ID changes.
 
-**Current version: 0.9.5.13 — development build, not a public release.**
+**Current version: 0.9.5.14 — development build, not a public release.**
 
 ## Features
 
@@ -11,7 +11,11 @@ A [Home Assistant](https://www.home-assistant.io/) integration that migrates Inf
 
 Merge and Orphanic history deletion are disabled. History conflicts outside the analyzed migration windows may go undetected ([Issue #2](https://github.com/Combinatix/entity-history-migrator/issues/2)).
 
+Create, Rename, Delete and Restore now enter one persistent queue. The Manager picks them up on its normal polling cycle. A deletion notice can therefore take a few seconds to appear.
+
 ## Installation and configuration
+
+**Development storage change.** This build requires Journal v5. Test on a fresh isolated HA instance and bucket. A v4 Journal blocks startup. There is no automatic conversion. The optional reset affects Timeline, Journal, Monitoring and the instance Ledger together. It removes active ownership evidence, leaving earlier history Unknown. Before any such decision, resolve outstanding work on the old build and back up HA and the full database independently. See the [reset procedure](docs/DEVELOPER_GUIDE.md#094--shared-journal-and-storage-schema-validation).
 
 Requires one enabled Home Assistant InfluxDB v2 config entry at setup, with suitable access to its organization and bucket. EHM reuses the linked connection.
 

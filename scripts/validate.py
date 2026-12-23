@@ -133,7 +133,7 @@ def main() -> int:
         and "scan_gate=_orphanic_scan_gate" in integration_text
         and "return migrator.blocking_reason(registry_changes_in_progress)" in integration_text
         and "return blocking_reason(" in migrator_text
-        and "if registry_changes_in_progress:" in migrator_text
+        and "if registry_changes_in_progress or self._journal.has_pending_lifecycle(" in migrator_text
         and "self._storage_identity = backend.storage_identity" in orphanic_text
         and "InfluxDBClient" not in orphanic_text
         and "query_api" not in orphanic_text
@@ -339,10 +339,12 @@ def main() -> int:
         and "timeline.restoration_for_deletion(event)" in repairs_text
         and "allow_new=lambda:" in repairs_text
         and "restored_closed = await self._async_resolve_restoration(deletion_event)" in migrator_text
-        and "await self._async_resolve_restoration(latest)" in migrator_text
+        and "await self._async_resolve_restoration(lifecycle[-2])" in migrator_text
         and "not await self._async_resolve_restoration(timeline_event)" in migrator_text
         and "ENTITY RESTORATION" in migrator_text
-        and "await migrator.async_on_restore(recorded)" in integration_text,
+        and "await journal.async_register_event(recorded)" in integration_text
+        and "await migrator.async_on_" not in integration_text
+        and "await self._async_process_request(job)" in migrator_text,
         "Restoration reconciles old, live and late deletion issues; stale approvals guarded",
     )
     for key, title in (
@@ -397,7 +399,7 @@ def main() -> int:
     check(not (COMPONENT / "ledger_archive_action.py").exists()
           and not (COMPONENT / "backends" / "ledger_archive.py").exists(),
           "Temporary Ledger archive code removed")
-    check('timeline-processing-v4' in const_text
+    check('timeline-processing-v5' in const_text
           and "backend.initialize_ledger" in integration_text
           and "has_processing_state()" in integration_text
           and "_ehm_ledger_" in flux_text

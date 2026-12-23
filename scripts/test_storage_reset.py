@@ -137,6 +137,9 @@ def test_plans():
         assert not reset.inspect_storage(directory, backend).scope
         # Independently versioned stores do not reset the other cohort.
         versions = dict(reset._REQUIRED)
+        versions["Journal"] = 4
+        assert set(reset.reset_scope(versions)) == {"Timeline", "Journal", "Monitoring", "Ledger"}
+        versions = dict(reset._REQUIRED)
         versions["Monitoring"] = 1
         assert not reset.reset_scope(versions)
         with patch.dict(reset._REQUIRED, {"Monitoring": 2, "Orphanic": 2}):

@@ -171,7 +171,7 @@ def run_tests(component: Path):
 
     async def process(backend, plan, journal, action="ready"):
         timeline = SimpleNamespace(
-            latest_rename_revision=lambda owner: plan["timeline_event_id"],
+            current_rename_revision=lambda owner: plan["timeline_event_id"],
             monitoring_healthy=True,
             lifecycle_events_through=lambda *args: ({
                 "target": plan["new_entity_id"],

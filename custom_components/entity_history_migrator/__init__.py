@@ -208,6 +208,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 boundary_estimated=True,
             )
             if restored is not None:
+                await journal.async_register_event(restored)
                 await trace.async_write(
                     "REGISTRY RESTORE RECONCILED "
                     f"registry={registry_entry.id} entity={registry_entry.entity_id} "
@@ -220,7 +221,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 setup_timestamp,
                 boundary_estimated=True,
             )
-            await migrator.async_on_rename(reconciled_rename, reconciled=True)
+            await journal.async_register_event(reconciled_rename)
             await trace.async_write(
                 "REGISTRY RENAME RECONCILED "
                 f"registry={registry_entry.id} old={latest['entity_id']} "
@@ -237,7 +238,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             registry_id, latest["entity_id"], setup_timestamp,
             boundary_estimated=True,
         )
-        await migrator.async_on_delete(reconciled_delete, reconciled=True)
+        await journal.async_register_event(reconciled_delete)
         await trace.async_write(
             "REGISTRY DELETE RECONCILED "
             f"registry={registry_id} entity={latest['entity_id']} "
@@ -277,13 +278,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 registry_entry.id, current_entity_id, timestamp,
             )
             if recorded is not None:
+                await journal.async_register_event(recorded)
                 await trace.async_write(
                     f"REGISTRY {recorded['event_type'].upper()} "
                     f"registry={registry_entry.id} entity={current_entity_id} "
                     f"event={recorded['id']} timestamp={timestamp}"
                 )
-                if recorded["event_type"] == "restore":
-                    await migrator.async_on_restore(recorded)
             return
 
         if action == "remove":
@@ -299,13 +299,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 current_entity_id,
                 event_timestamp,
             )
+            await journal.async_register_event(timeline_event)
             await trace.async_write(
                 "REGISTRY DELETE "
                 f"registry={registry_entry_id} entity={current_entity_id} "
                 f"event={timeline_event['id']} timestamp={event_timestamp}"
             )
-
-            await migrator.async_on_delete(timeline_event)
             return
 
         if action != "update":
@@ -338,7 +337,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             current_entity_id,
             event.time_fired.isoformat(),
         )
-        await migrator.async_on_rename(timeline_event)
+        await journal.async_register_event(timeline_event)
+        await trace.async_write(
+            "REGISTRY RENAME "
+            f"registry={registry_entry.id} old={previous_entity_id} "
+            f"new={current_entity_id} event={timeline_event['id']} "
+            f"timestamp={timeline_event['event_timestamp']}"
+        )
 
     async def _async_clear_orphanic(manager: OrphanicManager) -> None:
         """Orphanic failures must not interrupt existing migration work."""

@@ -2,6 +2,13 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.14 — 2026-12-23 — Registry Listener and Journal refactoring
+
+- Register each persisted Create, Rename, Delete and Restore once through the same Listener-to-Journal interface. Registration preserves prior requests.
+- Dispatch requests in the existing Manager loop. Retain Rename settling, retries, Worker priority and shared locking. Guard against stale writes after Delete and same-alias Restore.
+- Recover missing requests in Timeline order. Keep explicit deletion approvals separate from lifecycle handling.
+- Journal v5 replaces the Rename-only format. Incompatible stores block startup. See README before installation. Ledger format, ownership policy and physical write algorithms are unchanged.
+
 ## 0.9.5.13 — 2026-12-15 — E2E recording synchronization
 
 - Wait for complete native InfluxDB field recording before accepting an E2E history snapshot. Observe only allocated Counter state events and derive expected field records from the linked HA writer's event converter; do not assume a fixed number of attributes.

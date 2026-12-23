@@ -252,7 +252,8 @@ def run_tests(component: Path):
     assert "async with lock:" in source  # lifetime lock retained
     integration = (component / "__init__.py").read_text(encoding="utf-8")
     assert integration.count("async with async_history_operation(") == 1
-    assert source.count("async with async_history_operation(") == 3
+    assert source.count("async with async_history_operation(") == 2
+    assert source.index("async with async_history_operation(", source.index("async def _async_processing_loop")) < source.index("await self._async_process_request(job)")
     assert worker_source.count("async with async_history_operation(") == 2
     assert integration.index("await migrator.async_reconcile_deletions()") < integration.index("await _async_drain_registry_events()")
     assert integration.index("backend.initialize_ledger") < integration.index("await timeline.async_append_baselines(")
@@ -346,7 +347,7 @@ def run_tests(component: Path):
     claim = {"registry_entry_id": "id", "timeline_event_id": "revision",
              "new_entity_id": "sensor.current", "status": "migrating"}
     latest = ["revision"]
-    timeline = SimpleNamespace(latest_rename_revision=lambda _: latest[0])
+    timeline = SimpleNamespace(current_rename_revision=lambda _: latest[0])
     journal = SimpleNamespace(current_entries=lambda _: [claim])
     check = scope["claimed_job_current"]
     assert check(None, timeline, journal, claim, "migrating")

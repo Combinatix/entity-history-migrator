@@ -60,6 +60,9 @@ def run_tests(component):
             isinstance(n, ast.ClassDef) and n.name == "WriteVerificationError"
             or isinstance(n, ast.AsyncFunctionDef) and n.name == "_async_build_write_plan")
 
+    execute(component / "migrator" / "manager.py", lambda n:
+            isinstance(n, ast.ClassDef) and n.name == "MigratorManager")
+
     async def run():
         for group, names in (
             ("timeline", ("lifecycle", "identity_reuse", "baseline", "intervals", "persistence")),
@@ -72,6 +75,7 @@ def run_tests(component):
         Journal = scope["ProcessingJournal"]
         journal = Journal.__new__(Journal)
         journal._lock = asyncio.Lock()
+        journal.diagnostic_delays = None
         journal._entries = []
         journal._deletion_requests = []
         journal._gap_checks = {}
@@ -102,9 +106,8 @@ def run_tests(component):
         assert list(journal.gap_checks()) == checks and journal.has_processing_state()
         journal._gap_checks = {}
         timeline = SimpleNamespace(
-            latest_rename_revision=lambda registry: registry,
-            rename_grouped=lambda: {},
-            deletion_events=lambda: (),
+            current_rename_revision=lambda registry: registry,
+            entries=lambda: (),
         )
         for operation, status, claim, source, target in (
             ("ready", "ready", "ready", 10, 0),
@@ -114,7 +117,8 @@ def run_tests(component):
             row = {"registry_entry_id": operation, "timeline_event_id": operation,
                    "rename_timestamp": "2026-01-01T01:00:00+00:00", "status": status,
                    "source_records": source, "unknown_target_records": target,
-                   "new_entity_id": "counter.new",
+                   "new_entity_id": "counter.new", "old_entity_id": "counter.old",
+                   "attempts": 1, "last_error": None,
                    "merge_allowed": True, "custom_target_entity_id": "counter.archive",
                    "analysis_windows": [{"start": t1, "stop": t2,
                                          "unknown_target_records": target, "target_units": ["V", "mV"]}]}
@@ -134,7 +138,10 @@ def run_tests(component):
             await journal.async_load()
             assert journal._entries[0]["analysis_windows"] == claimed["analysis_windows"]
             # A normal restart must restore the operation, not discard its approval.
-            timeline.rename_grouped = lambda: {operation: ({"id": operation},)}
+            timeline.entries = lambda: ({"id": operation, "event_type": "rename",
+                                         "registry_entry_id": operation, "entity_id": "counter.new",
+                                         "previous_entity_id": "counter.old",
+                                         "event_timestamp": row["rename_timestamp"]},)
             await journal.async_reconcile(timeline)
             assert journal._entries[0]["status"] == status
             assert journal._entries[0]["write_attempts"] == 1
@@ -160,15 +167,102 @@ def run_tests(component):
         assert journal._entries[0]["status"] == "failed"
         assert journal._entries[0]["operation_id"] == bad["operation_id"]
 
-        # A previous Ready revision must be superseded, even if it never wrote.
+        # Exercise the real Timeline and Journal through registration, recovery
+        # and a same-alias Restore. Baselines never generate processing requests.
+        journal._entries = []
+        facts = scope["EntityTimeline"](None, store=scope["_DiagnosticTimelineStore"]())
+        await facts.async_append_baselines((("baseline", "counter.baseline"),), t0)
+        created = await facts.async_record_creation("owner", "counter.old", t0)
+        rename = await facts.async_append_rename("owner", "counter.old", "counter.new", t1)
+        deleted = await facts.async_append_delete("owner", "counter.new", t2)
+        restored = await facts.async_record_creation("owner", "counter.new", t3)
+        events = (created, rename, deleted, restored)
+        for event in events:
+            expected = {"timeline_event_id": event["id"], "status": "pending",
+                        "module": "migrator", "attempts": 0, "last_error": None}
+            assert await journal.async_register_event(event) == expected
+            saves = store.saves
+            assert await journal.async_register_event(event) == expected and store.saves == saves
+        assert [r["timeline_event_id"] for r in journal.entries()] == [e["id"] for e in events]
+        assert all(r["status"] == "pending" for r in journal.entries())
+        assert facts.current_rename_revision("owner") is None
+        assert journal.has_pending_lifecycle(facts)
+        from unittest.mock import AsyncMock
+        manager = scope["MigratorManager"].__new__(scope["MigratorManager"])
+        manager._journal, manager._timeline = journal, facts
+        manager._async_process_delete = AsyncMock()
+        manager._async_resolve_restoration = AsyncMock()
+        manager._async_process_analysis = AsyncMock()
+        for event in (created, deleted, restored):
+            claim = await journal.async_claim_next(3600, facts)
+            assert claim["timeline_event_id"] == event["id"]
+            await manager._async_process_request(claim)
+        manager._async_process_delete.assert_awaited_once_with(deleted)
+        manager._async_resolve_restoration.assert_awaited_once()
+        assert manager._async_resolve_restoration.await_args.args[0]["id"] == deleted["id"]
+        manager._async_process_analysis.assert_not_awaited()
+        assert not journal._deletion_requests
+        assert not journal.has_pending_lifecycle(facts)
+        await journal.async_mark_failed(deleted["id"], "metadata unavailable")
+        await journal.async_mark_handled({deleted["id"]})
+        assert journal.entries()[2]["status"] == "failed"
+        await journal.async_mark_handled({deleted["id"]}, startup=True)
+        assert [r["status"] for r in journal.entries()] == ["handled", "superseded", "handled", "handled"]
+        assert await journal.async_claim_next(0, facts) is None
+        # Simulate the missing second write by losing one row at a time.
+        original = journal.entries()
+        for missing in events:
+            await journal._async_save_locked(entries=[
+                r for r in original if r["timeline_event_id"] != missing["id"]])
+            await journal.async_load()
+            await journal.async_reconcile(facts)
+            assert [r["timeline_event_id"] for r in journal.entries()] == [e["id"] for e in events]
+            assert all(r == original[i] for i, r in enumerate(journal.entries())
+                       if r["timeline_event_id"] != missing["id"])
+            assert journal.entries()[events.index(missing)]["status"] == (
+                "superseded" if missing is rename else "pending")
+            saves = store.saves
+            await journal.async_reconcile(facts)
+            assert store.saves == saves
+        # Recover an interrupted lifecycle claim and never re-admit a stale write.
+        assert (await journal.async_claim_next(0, facts))["timeline_event_id"] == restored["id"]
+        await journal.async_load()
+        await journal.async_reconcile(facts)
+        assert journal.entries()[-1]["status"] == "pending"
+        await journal.async_mark_handled({restored["id"]})
+        journal._entries[1] = {**original[1], **journal._rename_context(rename),
+                               "status": "ready", "source_records": 10}
+        assert await journal.async_claim_ready_for_write(facts) is None
+        await journal.async_reconcile(facts)
+        assert journal.entries()[1]["status"] == "superseded"
+        # Current Rename recovery must restore a missing row, respect delay,
+        # and derive the write context only on claim.
+        latest = await facts.async_append_rename("owner", "counter.new", "counter.last",
+                                                datetime.now(UTC).isoformat())
+        await journal.async_reconcile(facts)
+        assert await journal.async_claim_next(3600, facts) is None
+        claim = await journal.async_claim_next(0, facts)
+        assert claim["timeline_event_id"] == latest["id"] and claim["new_entity_id"] == "counter.last"
+        await manager._async_process_request(claim)
+        manager._async_process_analysis.assert_awaited_once_with(claim)
+        await journal.async_load()
+        await journal.async_reconcile(facts)
+        assert journal.entries()[-1]["status"] == "pending"
+        print("PASS  Four-event registration, deduplication, delayed claim and restart recovery")
+
+        # Registration is append-only. Processing supersedes stale work.
         old = {"timeline_event_id": "old", "registry_entry_id": "owner",
                "status": "ready", "next_retry_at": None}
-        event = {"id": "new", "registry_entry_id": "owner",
+        event = {"id": "new", "registry_entry_id": "owner", "event_type": "rename",
                  "event_timestamp": t3, "previous_entity_id": "counter.old",
                  "entity_id": "counter.new"}
         journal._entries = [old]
-        await journal.async_register_rename_revision(event)
-        assert old["status"] == "ready"  # input snapshot untouched
+        await journal.async_register_event(event)
+        assert journal._entries[0]["status"] == "ready"
+        timeline.current_rename_revision = lambda _: "new"
+        timeline.event_by_id = lambda key: {**event, "id": key}
+        assert await journal.async_claim_next(0, timeline)
+        assert old["status"] == "ready"
         assert journal._entries[0]["status"] == "superseded"
         await journal.async_mark_failed("old", "stale analysis")
         assert journal._entries[0]["status"] == "superseded"
@@ -182,7 +276,7 @@ def run_tests(component):
         journal._store = SimpleNamespace(async_save=blocked_save)
         claim = asyncio.create_task(journal.async_mark_failed("new", "test failure"))
         await entered.wait()
-        assert journal._entries[1]["status"] == "pending"
+        assert journal._entries[1]["status"] == "analyzing"
         claim.cancel()
         await asyncio.sleep(0)
         assert journal._lock.locked()
@@ -203,7 +297,7 @@ def run_tests(component):
         journal._store = SimpleNamespace(async_save=failed_save)
         before = journal.entries()
         try:
-            await journal.async_register_rename_revision({**event, "id": "another"})
+            await journal.async_register_event({**event, "id": "another"})
         except OSError:
             pass
         else:
@@ -221,6 +315,7 @@ def run_tests(component):
         # Analysis is validated before publishing even when no storage error occurs.
         journal = Journal.__new__(Journal)
         journal._lock = asyncio.Lock()
+        journal.diagnostic_delays = None
         journal._entries = [{**old, "status": "analyzing"}]
         journal._gap_checks = {}
         journal._deletion_requests = []

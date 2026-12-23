@@ -104,66 +104,41 @@ class MigratorManager:
         self._trace = trace
         self._create_deletion_repair = create_deletion_repair
 
-    async def async_on_rename(self, event: TimelineEvent, *, reconciled: bool = False) -> None:
-        """Register a recorded Rename and synchronize live conflict issues."""
-        hass, entry = self._hass, self._entry
-        timeline, journal, trace = self._timeline, self._journal, self._trace
-        timeline_event = event
-        await journal.async_register_rename_revision(timeline_event)
-        if reconciled:
+    async def _async_process_request(self, job: JournalEntry) -> None:
+        """Dispatch a claimed request inside the shared history lock."""
+        event = self._timeline.event_by_id(job["timeline_event_id"])
+        kind = event["event_type"]
+        if kind == "rename":
+            await self._async_process_analysis(job)
             return
-        registry_entry_id = event["registry_entry_id"]
-        previous_entity_id = event["previous_entity_id"]
-        current_entity_id = event["entity_id"]
-        await trace.async_write(
-            "REGISTRY RENAME "
-            f"registry={registry_entry_id} old={previous_entity_id} "
-            f"new={current_entity_id} event={timeline_event['id']} "
-            f"timestamp={timeline_event['event_timestamp']}"
-        )
+        if kind == "delete":
+            await self._async_process_delete(event)
+        elif kind == "restore":
+            lifecycle = self._timeline.lifecycle_events_through(event["registry_entry_id"], event["id"])
+            await self._async_resolve_restoration(lifecycle[-2])
+        elif kind != "create":
+            raise ValueError(f"Unexpected lifecycle request: {kind}")
+        # Create needs no further work. A handled Delete is not an approval.
+        await self._journal.async_mark_handled({event["id"]})
 
-        async_sync_conflict_issues(hass, entry, journal, timeline)
-
-        _REGISTRY_LOGGER.info(
-            "Appended rename fact %s -> %s [registry entry %s, timeline event %s]",
-            previous_entity_id,
-            current_entity_id,
-            registry_entry_id,
-            timeline_event["id"],
-        )
-
-    async def async_on_delete(self, event: TimelineEvent, *, reconciled: bool = False) -> None:
-        """Handle a durably recorded deletion, preserving setup and live paths."""
+    async def _async_process_delete(self, event: TimelineEvent) -> None:
+        """Record ownership evidence and offer the existing optional Repair."""
         hass, entry = self._hass, self._entry
-        timeline, journal, backend, trace = self._timeline, self._journal, self._backend, self._trace
+        timeline, journal, backend = self._timeline, self._journal, self._backend
         create_deletion_repair = self._create_deletion_repair
         registry_entry_id = event["registry_entry_id"]
         current_entity_id = event["entity_id"]
         timeline_event = event
-        # A deleted entity cannot remain an active migration target. Keep
-        # completed audit rows intact, but close pending/conflict work.
-        await journal.async_close_registry_entry(registry_entry_id)
-        if reconciled:
-            return
         async_sync_conflict_issues(hass, entry, journal, timeline)
-
         deletion_summary = None
         try:
-            async with async_history_operation(
-                hass, trace,
-                f"source=Registry action=deletion_metadata event={timeline_event['id']}",
-            ):
-                # A callback waiting across reload must not write through an old backend.
-                if hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("journal") is not journal:
-                    return
-                lifecycle_events = timeline.lifecycle_events_through(
-                    registry_entry_id, timeline_event["id"]
-                )
-                deletion_summary = await _async_run_write(
-                    hass, ensure_deletion_history_ledger, backend, timeline_event,
-                    lifecycle_events, journal.entries(),
-                )
-        except Exception:  # noqa: BLE001
+            lifecycle_events = timeline.lifecycle_events_through(registry_entry_id, timeline_event["id"])
+            deletion_summary = await _async_run_write(
+                hass, ensure_deletion_history_ledger, backend, timeline_event,
+                lifecycle_events, journal.entries(),
+            )
+        except Exception as err:  # noqa: BLE001
+            await journal.async_mark_failed(event["id"], f"{type(err).__name__}: {err}")
             _REGISTRY_LOGGER.warning(
                 "Deletion of %s was recorded in the timeline but its "
                 "database ownership metadata could not be reconciled",
@@ -184,19 +159,11 @@ class MigratorManager:
                 hass, entry, timeline_event, deletion_summary
             )
 
-    async def async_on_restore(self, event: TimelineEvent) -> None:
-        """Apply the existing restoration policy to the preceding deletion."""
-        lifecycle = self._timeline.lifecycle_events_through(
-            event["registry_entry_id"], event["id"],
-        )
-        latest = lifecycle[-2]
-        await self._async_resolve_restoration(latest)
-
     def blocking_reason(self, registry_changes_in_progress: int) -> str | None:
         """Return the existing read-only Orphanic scan gate."""
         if not self._timeline.monitoring_healthy:
             return "Monitoring coverage is unreliable; reload Entity History Migrator"
-        if registry_changes_in_progress:
+        if registry_changes_in_progress or self._journal.has_pending_lifecycle(self._timeline):
             return "Migrator is processing Entity Registry changes"
         return blocking_reason(
             self._hass, self._journal, self._timeline, self._backend.storage_identity,
@@ -226,6 +193,8 @@ class MigratorManager:
         create_deletion_repair = self._create_deletion_repair
         # Read positive completion evidence once per registry identity at startup.
         # Incomplete decisions, missing metadata and failed reads retain recovery.
+        handled = {event["id"] for event in timeline.entries()
+                   if event["event_type"] in {"create", "delete", "restore"}}
         completed_by_registry: dict[str, set[str]] = {}
         for deletion_event in timeline.deletion_events():
             request = journal.deletion_request(
@@ -281,7 +250,9 @@ class MigratorManager:
                         async_create_deletion_issue(
                             hass, entry, deletion_event, summary
                         )
-            except Exception:  # noqa: BLE001
+            except Exception as err:  # noqa: BLE001
+                handled.discard(deletion_event["id"])
+                await journal.async_mark_failed(deletion_event["id"], f"{type(err).__name__}: {err}")
                 _REGISTRY_LOGGER.warning(
                     "Could not reconcile deletion metadata or Repair for %s; it "
                     "will be retried on the next integration restart",
@@ -290,6 +261,11 @@ class MigratorManager:
                 )
                 if create_deletion_repair and not restored_closed:
                     async_create_deletion_issue(hass, entry, deletion_event)
+
+        # Before buffered events are released, the startup sweep above covers
+        # every existing deletion and its paired restore. Create is a no-op.
+        # Do not replay old decisions or create a second Repair for these rows.
+        await journal.async_mark_handled(handled, startup=True)
 
     async def async_run(self) -> None:
         """Run the analysis loop under its reload-stable lifetime lock."""
@@ -565,7 +541,7 @@ class MigratorManager:
 
         # A rename may have arrived during backend queries. The old result
         # remains useful audit history only; it must not become current state.
-        if timeline.latest_rename_revision(registry_entry_id) != revision:
+        if timeline.current_rename_revision(registry_entry_id) != revision:
             await journal.async_mark_superseded(revision)
             await trace.async_write(
                 "TIMELINE STALE "
@@ -641,7 +617,7 @@ class MigratorManager:
         async_sync_conflict_issues(hass, entry, journal, timeline)
 
     async def _async_processing_loop(self) -> None:
-        """Analyze pending revisions; execution belongs to the independent Worker."""
+        """Process lifecycle requests under the shared lock. Worker executes approved writes."""
         hass, entry = self._hass, self._entry
         timeline, journal, backend, trace = self._timeline, self._journal, self._backend, self._trace
         try:
@@ -662,7 +638,7 @@ class MigratorManager:
                             and not journal.has_write_work(timeline, backend.write_enabled, backend.storage_identity)):
                         job = await journal.async_claim_next(settling_delay, timeline)
                         if job is not None and not timeline.monitoring_closing:
-                            await self._async_process_analysis(job)
+                            await self._async_process_request(job)
                 test_delays = journal.diagnostic_delays
                 if job is not None:
                     # Do not shorten the inter-job delay of ordinary entities.

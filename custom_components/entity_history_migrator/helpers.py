@@ -137,7 +137,7 @@ def claimed_job_current(hass, timeline, journal, job, status: str) -> bool:
     registry_id = job["registry_entry_id"]
     revision = job["timeline_event_id"]
     return (
-        timeline.latest_rename_revision(registry_id) == revision
+        timeline.current_rename_revision(registry_id) == revision
         and registry_target_is_current(hass, registry_id, job["new_entity_id"])
         and any(item["timeline_event_id"] == revision and item["status"] == status
                 for item in journal.current_entries(timeline))

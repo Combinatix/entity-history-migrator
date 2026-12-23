@@ -1,12 +1,12 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.5.13 · **Updated:** 2026-12-15
+**Source candidate:** 0.9.5.14 · **Updated:** 2026-12-23
 
 Technical reference for the current source, architectural constraints and planned design. [ROADMAP](../ROADMAP.md) owns milestone status; [TESTS](../TESTS.md) owns evidence; [CONTRIBUTING](../CONTRIBUTING.md) owns development policy. The three parts below distinguish implemented behavior, architectural rules and planned or open work.
 
 ## Current Architecture
 
-This part describes the implemented 0.9.5.13 source. Design constraints and future behavior are documented separately below.
+This part describes the implemented 0.9.5.14 source. Design constraints and future behavior are documented separately below.
 
 ### Architecture
 
@@ -86,14 +86,11 @@ Home Assistant entry points and shared execution helpers reside at the integrati
 
 `__init__.py` listens for Entity Registry create, update and remove events. It maintains a RAM cache of Entity ID → stable Registry Entry ID so deletion can be recorded after the entry disappears. Lifecycle notifications are captured with event-time snapshots and processed serially in delivery order.
 
-- Rename: append lifecycle event and register a Journal revision.
-- Delete: append event, close active migration work, reconcile Ledger metadata and optionally create a Deletion Repair.
-- Ordinary Create: append a Create fact and update cache; no Create history analysis yet. Baseline records the first observation of an existing identity.
-- Restore of the same identity: append Restore; reconcile the previous Deletion Repair (see [Entity Restoration](#entity-restoration)).
+The Listener serializes Create, Rename, Delete and Restore in capture order. It awaits Timeline persistence, then calls `ProcessingJournal.async_register_event(event)` with the saved fact. Registration neither calls the Manager nor interprets previous work. Monitoring and Baseline observations remain Timeline-only. The same registration method accepts estimated lifecycle events discovered during setup.
 
 Startup snapshots current active Registry entries through HA interfaces and batches Baseline events for identities absent from Timeline. A listener captures entry snapshots and buffers notifications during reconciliation. Known identities missing from the snapshot or using a different alias are recorded with explicitly estimated observation boundaries; no dependency on deleted Registry entries or direct reading of HA internal files. Global monitoring coverage delimits the gaps even if the alias appears unchanged. Intermediate aliases cannot be reconstructed. Failed lifecycle processing invalidates coverage and pauses new Worker jobs and scans until reload.
 
-The listener records Timeline facts before calling `MigratorManager` for the existing Rename, Delete and Restore responses. Setup reconciliation uses the same manager for existing Journal and deletion metadata actions, without changing startup order. Ordinary Create still records only a lifecycle fact. Setup and unload are handled in `__init__.py`; see [TraceLog](#tracelog) for callback timing.
+Cached Orphanic results are invalidated on Registry change. Scanning stays blocked through deferred lifecycle processing. Rename work retains the normal migration gate. Setup and unload live in `__init__.py`.
 
 #### Configuration and HA platforms
 
@@ -109,7 +106,8 @@ The listener records Timeline facts before calling `MigratorManager` for the exi
 
 ```mermaid
 flowchart TD
-    M[MigratorManager] -->|Register and analyze requests| J[Journal: persistent work queue]
+    L[Registry Listener] -->|Register event| J[Journal: persistent work queue]
+    J -->|Claim eligible request| M[MigratorManager]
     W[Worker] -->|Claim approved plan| J
     W -->|Execution result| J
     W --> B[HistoryBackend]
@@ -117,7 +115,7 @@ flowchart TD
 
 Journal is the authoritative persistent queue, including approval, immutable write scope and operation identity. MigratorManager independently claims analysis requests and publishes classified findings. Worker independently claims approved writes and queued deletion decisions, validates, executes and verifies the plan, and records the outcome through Journal and Ledger. Both are tracked HA background tasks.
 
-Manager public methods: `async_on_rename(event, reconciled=False)`, `async_on_delete(event, reconciled=False)`, `async_on_restore(event)`, `async_reconcile_deletions()`, `async_run()` and `blocking_reason(registry_changes_in_progress)`. The first two preserve the separate startup and live paths. The manager owns no additional persistent data. It delegates to the existing Timeline, Journal, backend and Repairs; analysis and classification retain the existing algorithms.
+The Manager uses `async_run()`, `async_reconcile_deletions()` and `blocking_reason(registry_changes_in_progress)`. Its existing polling loop claims the first eligible request under the shared history lock. Create requires no history work. Delete prepares ownership metadata and an optional Repair. Restore checks the paired deletion. Only Rename uses the settling delay, analysis retries and existing classification. Delete handling reuses the lock held by the Manager. No additional polling task or timer is required.
 
 Worker entry point is `async_worker(...)`. The existing execution functions `async_execute_claimed_write(...)` and `async_execute_deletion(..., instruction)` retain the approved operation validation. The latter runs under the Worker's shared history lock and propagates errors to the unchanged deletion decision outcome handler now located in Worker. Neither chooses a conflict resolution. Shared claim/Registry checks reside in helpers. Worker priority:
 
@@ -152,7 +150,7 @@ Preflight checks persistent schemas before Store loading, listener setup or Work
 | Store | Required schema | Encoding |
 |---|---:|---|
 | Timeline | 1 | HA Store envelope `version` |
-| Journal | 4 | HA Store envelope `version`; existing v4 payload validation retained |
+| Journal | 5 | HA Store envelope `version` and `timeline-processing-v5` lifecycle payload |
 | Monitoring | 1 | HA Store envelope `version` |
 | Orphanic | 1 | HA Store envelope `version` |
 | Ledger | 2 | Initialization field `initialized` |
@@ -200,12 +198,15 @@ Coverage is attached only to detached lifecycle analysis snapshots, not duplicat
 **Location:** `migrator/journal.py`  
 **Storage:** `.storage/entity_history_migrator.journal`
 
-Persistent requests, analysis, decisions, write plans and processing state for rename revisions.
+Each lifecycle event starts with one `JournalEntry` containing `timeline_event_id`, `module=migrator`, `status=pending`, `attempts=0` and `last_error=null`. Duplicate registration returns a detached snapshot without another save. Timeline supplies the event by ID. Rename claim adds the current execution context for existing consumers. An eligible Rename must be the identity's latest lifecycle event, even after a same-alias Restore. Older active work is superseded during processing or recovery.
+
+On startup, reconcile missing requests in Timeline order before admitting work. Reject duplicate IDs, mismatched facts and inconsistent operation evidence. Requeue interrupted analysis and retain the existing interrupted write recovery rules. The setup deletion sweep covers historical Delete and Restore events before buffered live notifications are released. It acknowledges these requests and no-op Creates in one batch. Failed deletion metadata reconciliation is recorded and retried at setup. A lifecycle acknowledgement never authorizes a history write. Keep/Delete approvals remain separate in `deletion_requests`.
 
 | Status | Meaning |
 |---|---|
-| `pending` | Awaiting analysis |
-| `analyzing` | Analysis in progress |
+| `pending` | Awaiting Manager claim |
+| `handled` | Create, Delete or Restore handling finished independently of any Repair decision |
+| `analyzing` | Manager processing in progress |
 | `ready` | Ready for automatic migration |
 | `conflict` | Awaiting a user decision |
 | `approved_merge` | Disabled; no Merge admission or execution |
@@ -219,7 +220,7 @@ Persistent requests, analysis, decisions, write plans and processing state for r
 | `retry` | Awaiting another analysis attempt |
 | `failed` | Processing failed |
 
-Journal primarily controls Worker processing and restart recovery. Schema `timeline-processing-v4` adds a module and operation UUID to admitted requests, and stores the approved whole-segment IDs and revisions. The same operation UUID is used by database evidence. Failed writes are not automatically retried; interrupted active writes can resume only verified steps. Deletion requests remain keyed by storage identity/event ID; resubmissions preserve admitted approvals. A lost Journal cannot authorize a different operation over an existing pending deletion marker. In dev.4, the Journal stages mutations, uses HA Store atomic replacement with actual on-disk envelope readback, drains save cancellation under its lock, then publishes the new snapshot. A failed or unverified save blocks further changes and Worker/Orphanic admission until reload. This verifies the saved file, not power-loss durability. Stale deletion approval can be discarded for a fresh review only if no operation evidence and no decision marker exist; interrupted approvals remain unchanged. Deterministic Ledger recovery blockers are permanent failures rather than transient retries. Recovery across a changed lifecycle after a partial migration still requires manual intervention.
+Journal primarily controls Worker processing and restart recovery. Schema `timeline-processing-v5` retains operation UUIDs and stores the approved whole-segment IDs and revisions. The same operation UUID is used by database evidence. Failed writes are not automatically retried; interrupted active writes can resume only verified steps. Deletion requests remain keyed by storage identity/event ID; resubmissions preserve admitted approvals. A lost Journal cannot authorize a different operation over an existing pending deletion marker. In dev.4, the Journal stages mutations, uses HA Store atomic replacement with actual on-disk envelope readback, drains save cancellation under its lock, then publishes the new snapshot. A failed or unverified save blocks further changes and Worker/Orphanic admission until reload. This verifies the saved file, not power-loss durability. Stale deletion approval can be discarded for a fresh review only if no operation evidence and no decision marker exist; interrupted approvals remain unchanged. Deterministic Ledger recovery blockers are permanent failures rather than transient retries. Recovery across a changed lifecycle after a partial migration still requires manual intervention.
 
 Monitoring gap candidates remain unchecked, and Unknown adoption is not enabled. Setup verifies the instance Ledger; its name is not a unique bucket-generation binding. Full storage mismatch handling remains open.
 

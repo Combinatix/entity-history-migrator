@@ -362,6 +362,7 @@ class LiveSuite:
             (event := self.timeline.latest_event(fixture.owner))
             and event["event_type"] == "rename" and event["entity_id"] == target
             and event["previous_entity_id"] == old and event)
+        await self.settle_registry()
         await self.log(f"RENAME {old} -> {target} event={event['id']}")
         if wait:
             await self.verify_migration(fixture, event)
