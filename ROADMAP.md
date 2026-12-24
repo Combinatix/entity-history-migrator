@@ -9,7 +9,7 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator, read-only Orphanic, shared history lock and diagnostics | Baseline accepted. Full safety validation remains open. |
-| 0.9.x | History ownership and aggregated Migrator Repairs | 0.9.5.18 local validation, CI and installed diagnostics passed (ST-047). Eventor A2 local checks passed (ST-048). Manager Processing Loop is next. |
+| 0.9.x | History ownership and aggregated Migrator Repairs | Eventor A2 verified on 0.9.5.19. Eventor A3 is next, followed by SQLite and the Manager refactor. |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -43,11 +43,11 @@ See [CHANGELOG](CHANGELOG.md) for build details and [TESTS](TESTS.md) for CI and
 | 0.9.5.16 | Submit the acknowledged Advanced Reset directly without an intermediate menu. |
 | 0.9.5.17 | Reuse Timeline indexes, share status projections and consolidate repeated code. |
 | 0.9.5.18 | Eventor phase 1: shared interface to two independent stores. CI and installed E2E 14/14 PASS; lock and all 16 fixture cleanup assertions passed (ST-047). |
-| 0.9.5.19 | Eventor A2 exposes scoped queries and offline storage operations. Installed validation pending (ST-048). |
+| 0.9.5.19 | Eventor A2 exposes scoped queries and offline storage operations. CI #205, installed E2E 14/14 and lock contention passed. |
 
 **E2E audit (2026-12-16).** All seven groups passed with 16 verified fixture cleanups. Runtime fell from 473.306 s to 347.603 s (26.6% reduction), short of the 118.327 s target. Full Orphanic scans and asynchronous native recording dominate. Keep one suite with full verification. Further scan optimization and frontend timeout redesign are deferred. Any inventory query change requires equivalent counts and time bounds.
 
-**Latest installed diagnostics (ST-047, 2026-12-24).** E2E All and lock contention passed. Keep the present diagnostic coverage and timings; prioritize architecture rather than further test acceleration. See TESTS for evidence and limits.
+**Latest installed diagnostics (0.9.5.19, 2026-12-24).** E2E `8f11120c7d0a` passed 14/14 in 343.918 s with 16 verified fixture cleanups. The trace matched 14 COPY/DELETE pairs across 474 records. Lock contention `f60cda0806d7` passed with peak concurrency 1. Interrupted writes remain a separate recovery test.
 
 **Audit follow-up (ST-045).** Review visibility of failed Delete metadata work with Repairs disabled. Profile initial Manager wake-up and reset stages before changing timing.
 
@@ -105,7 +105,7 @@ flowchart TD
 6. **Automatic Process / Repair Decision** completes any additional planning and saves approved instructions through Eventor.
 7. **Worker** independently claims instructions, executes and verifies the operation, updates the Ledger and records results through Eventor.
 
-**Eventor detail**
+**Eventor detail — A3 target with existing files**
 
 ```mermaid
 flowchart TD
@@ -134,7 +134,20 @@ flowchart TD
 
 **Phase 1 (A)** keeps three modules. Eventor coordinates two independent saves. After Ledger verification, startup reconciliation restores missing requests in Timeline order before buffered events are released. See [Eventor](docs/DEVELOPER_GUIDE.md#eventor) and [Journal](docs/DEVELOPER_GUIDE.md#journal).
 
-**Next step (design review, not an approved build):** phase A is verified. Review the Manager processing loop, Analyze and Logic boundaries against actual callers; identify remaining business decisions in Journal and move them to Manager without weakening atomic persistence, claims or recovery. Separate analysis findings from classification and approved instructions. Keep chronological event registration, the current independent Manager/Worker loops and the normal timing. Do not redesign lifecycle priority or ownership policy in the same refactor. The eventual target (B) keeps one public Eventor and two internal classes in one module, still with separate files on disk. No schema change or next version is approved.
+#### Next stages after Eventor A2 (2026-12-24)
+
+**1. Eventor A3 — separate coordination from persistence.** Start by mapping Journal calls into Timeline and the locks protecting them. Make Eventor the only coordinator between the two stores. Keep the existing files, schemas, public API and processing behavior.
+
+- Move lifecycle classification (Create, Restore, duplicate), event context, current revision checks, restoration lookup and monitoring interval assembly behind Eventor.
+- Coordinate startup reconciliation, missing request creation, rename context and cross-store checks for Worker claims, completion and Repair decisions in Eventor. Keep indexing, validation, atomic transitions and verified writes in the stores. Revalidate under lock before publishing changes.
+- Review test-only helpers before removing any. Keep scheduling and ownership decisions out of Eventor.
+- Acceptance requires no direct Journal dependency on Timeline. Verify ordered recovery, stale claims, concurrent changes, cancellation and save failures alongside CI, installed E2E and lock contention.
+
+**2. Eventor B — SQLite.** Replace the two JSON stores with separate logical tables in one EHM database behind the same API. Query active requests in order and load historical evidence on demand for Ledger recovery. Define migration, backup, rollback, schema checks and interruption tests before changing storage. This supersedes the earlier two-file phase B proposal.
+
+**3. Manager — Processing Loop → Analyze → Logic.** Manager evaluates settling, retry and supersession, then asks Eventor to atomically claim the selected request. Pass the joined request to Analyze. Drain eligible work without a fixed inter-job pause, releasing the shared lock and checking Worker priority between requests. Preserve idle polling and avoid spinning on deferred work. Analyze gathers evidence. Logic selects an automatic instruction, Repair or closure. Keep the independent Worker and existing ownership rules.
+
+This sequence records design intent only. Each implementation scope and version still needs approval.
 
 **Open design work**
 
