@@ -9,7 +9,7 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator, read-only Orphanic, shared history lock and diagnostics | Baseline accepted. Full safety validation remains open. |
-| 0.9.x | History ownership and aggregated Migrator Repairs | 0.9.5.18 local validation passed. CI and installed acceptance pending (ST-047). Ownership redesign pending. |
+| 0.9.x | History ownership and aggregated Migrator Repairs | 0.9.5.18 local validation, CI and installed diagnostics passed (ST-047). Eventor phase 1 verified; Manager refactoring and ownership redesign pending. |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -24,7 +24,7 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 
 ### Development milestones
 
-See [CHANGELOG](CHANGELOG.md) for build details and [TESTS](TESTS.md) for CI and installed evidence. The latest [audit checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.13_2026-12-16.md) records remaining risks.
+See [CHANGELOG](CHANGELOG.md) for build details and [TESTS](TESTS.md) for CI and installed evidence. The latest [handover checkpoint](docs/checkpoints/Entity_History_Migrator_checkpoint_v0.9.5.18_2026-12-24.md) records the verified baseline, remaining risks and next steps.
 
 | Version | Milestone |
 |---|---|
@@ -42,9 +42,11 @@ See [CHANGELOG](CHANGELOG.md) for build details and [TESTS](TESTS.md) for CI and
 | 0.9.5.15 | Review and explicitly abandon identifiable unresolved migrations in the native metadata Reset Repair. |
 | 0.9.5.16 | Submit the acknowledged Advanced Reset directly without an intermediate menu. |
 | 0.9.5.17 | Reuse Timeline indexes, share status projections and consolidate repeated code. |
-| 0.9.5.18 | Introduce Eventor as the shared interface to two independent stores (ST-047). |
+| 0.9.5.18 | Eventor phase 1: shared interface to two independent stores. CI and installed E2E 14/14 PASS; lock and all 16 fixture cleanup assertions passed (ST-047). |
 
 **E2E audit (2026-12-16).** All seven groups passed with 16 verified fixture cleanups. Runtime fell from 473.306 s to 347.603 s (26.6% reduction), short of the 118.327 s target. Full Orphanic scans and asynchronous native recording dominate. Keep one suite with full verification. Further scan optimization and frontend timeout redesign are deferred. Any inventory query change requires equivalent counts and time bounds.
+
+**Latest installed diagnostics (ST-047, 2026-12-24).** E2E All and lock contention passed. Keep the present diagnostic coverage and timings; prioritize architecture rather than further test acceleration. See TESTS for evidence and limits.
 
 **Audit follow-up (ST-045).** Review visibility of failed Delete metadata work with Repairs disabled. Profile initial Manager wake-up and reset stages before changing timing.
 
@@ -131,7 +133,7 @@ flowchart TD
 
 **Phase 1 (A)** keeps three modules. Eventor coordinates two independent saves. After Ledger verification, startup reconciliation restores missing requests in Timeline order before buffered events are released. See [Eventor](docs/DEVELOPER_GUIDE.md#eventor) and [Journal](docs/DEVELOPER_GUIDE.md#journal).
 
-**Next phases** separate Manager policy from persistence and split analysis from classification. The eventual target (B) keeps one public Eventor and two internal classes in one module, still with separate files on disk.
+**Next step (design review, not an approved build):** phase A is verified. Review the Manager processing loop, Analyze and Logic boundaries against actual callers; identify remaining business decisions in Journal and move them to Manager without weakening atomic persistence, claims or recovery. Separate analysis findings from classification and approved instructions. Keep chronological event registration, the current independent Manager/Worker loops and the normal timing. Do not redesign lifecycle priority or ownership policy in the same refactor. The eventual target (B) keeps one public Eventor and two internal classes in one module, still with separate files on disk. No schema change or next version is approved.
 
 **Open design work**
 
@@ -146,7 +148,7 @@ Technical requirements and open implementation decisions: [Developer Guide](docs
 
 ## 0.10.x — Orphanic Deletion (provisional)
 
-- Implement actual deletion of explicitly selected orphaned Entity IDs through the shared Worker, with Migrator priority and global gate. Scan remains an independent read-only task.
+- Implement actual deletion of all history for explicitly selected orphaned Entity IDs, regardless of segments, through the shared Worker, with Migrator priority and global gate. Remove the associated Ledger evidence for deleted data. Scan remains an independent read-only task; exact safety and evidence-cleanup rules still require design review.
 - Review the earlier [Orphanic deletion design](docs/DEVELOPER_GUIDE.md#010x--orphanic-deletion) against the revised Ledger. Queue persistence, pause/abort, recovery and exact approval semantics remain open.
 - Validate destructive operations in an isolated bucket before release.
 

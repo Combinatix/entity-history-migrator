@@ -4,7 +4,9 @@
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
 **Feature-branch candidate:** `0.9.5.18` (ST-047)
 
-**Previous installed candidate:** `0.9.5.13` (ST-042, grouped E2E 14/14 PASS)
+**Previous installed candidate:** `0.9.5.17` (ST-046, grouped E2E 14/14 PASS, lock probe PASS)
+
+**Earlier installed candidate:** `0.9.5.13` (ST-042, grouped E2E 14/14 PASS)
 
 **Previous candidate:** `0.9.5.10` (exact-source CI PASS; all seven installed groups PASS, 14/14 scenarios and verified cleanup)
 **Previous candidate:** `0.9.5.9` (exact-source CI PASS; installed setup/reload, lock probe and five selected E2E scenarios PASS; remaining acceptance checks open)
@@ -790,6 +792,8 @@ ST-046 follow-up (2026-12-24). Installed PASS for 0.9.5.17. The seven reported g
 
 ### 0.9.5.18 — Eventor, phase 1
 
-ST-047 (2026-12-24). **Local validation PASS. CI and installed acceptance pending.** All 59 local checks passed. In isolated storage, a failed Timeline save created no request. A failed Journal save left one durable fact, blocked further Journal writes and recovered exactly one request on reload. Verified duplicate suppression, estimated lifecycle registration, idempotent reconciliation, Timeline-only baselines, detached counts and invalidation on either publication. Existing claim, stale approval, cancellation, recovery and segment tests remain in the suite.
+ST-047 (2026-12-24). **Local validation, exact-source CI and owner-reported installed diagnostics PASS.** All 59 local checks passed. In isolated storage, a failed Timeline save created no request. A failed Journal save left one durable fact, blocked further Journal writes and recovered exactly one request on reload. Verified duplicate suppression, estimated lifecycle registration, idempotent reconciliation, Timeline-only baselines, detached counts and invalidation on either publication. Existing claim, stale approval, cancellation, recovery and segment tests remain in the suite.
 
-Installed checks NOT TESTED for this build. Upgrade a compatible v5 Journal installation without reset, check startup and monitoring, run all seven E2E groups (14 scenarios) and lock contention. Verify fixture cleanup, Repairs and the Orphanic scan gate. A simulated store failure does not establish crash safety during live database writes.
+[CI #203](https://github.com/Combinatix/entity-history-migrator/actions/runs/51559324585) passed static validation, native HA compatibility, isolated reset/Repair regression, disposable InfluxDB regression and [packaging](https://github.com/Combinatix/entity-history-migrator/actions/runs/51559324585/artifacts/17756473085) at `d04601574f82cc486eaafa1ac1477d431cd8b40b`.
+
+Owner-reported installed synthetic diagnostic results (2026-12-24): E2E All 14/14 PASS, every fixture cleanup verified, no failures or skips; lock contention PASS, two tasks and peak concurrency one. Keep the existing diagnostic coverage and timing. Independent database comparison, live write interruption, restart recovery during destructive writes and manual Repair UI acceptance remain open. No production trace or identifiers are published.
