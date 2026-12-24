@@ -23,8 +23,7 @@ from .const import (
     WORKER_POLL_INTERVAL,
 )
 from .enums import JournalStatus as Status, RepairDecision, WorkerInstruction
-from .migrator.journal import DeletionRequest, JournalEntry
-from .migrator.eventor import Eventor
+from .migrator.eventor import DeletionRequest, Eventor, JournalEntry, TimelineEvent
 from .migrator.ownership import (
     OwnershipInterval, OwnershipTimelineError, derive_ownership_intervals,
 )
@@ -33,7 +32,6 @@ from .migrator.ledger import (
     latest_segment_states, assert_exclusive_scope, append_operation_marker,
     DeletionPlanChanged, deletion_decision_state,
 )
-from .migrator.timeline import TimelineEvent
 from .migrator.repairs import (
     async_create_deletion_issue, async_remove_deletion_issue, async_sync_conflict_issues,
 )

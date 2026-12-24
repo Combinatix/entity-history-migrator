@@ -1,10 +1,10 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-24 (0.9.5.18 Eventor)
+**Last updated:** 2026-12-24 (0.9.5.19 Eventor A2)
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.18` (ST-047)
+**Feature-branch candidate:** `0.9.5.19` (ST-048)
 
-**Previous installed candidate:** `0.9.5.17` (ST-046, grouped E2E 14/14 PASS, lock probe PASS)
+**Previous installed candidate:** `0.9.5.18` (ST-047, E2E 14/14 PASS, lock probe PASS)
 
 **Earlier installed candidate:** `0.9.5.13` (ST-042, grouped E2E 14/14 PASS)
 
@@ -797,3 +797,7 @@ ST-047 (2026-12-24). **Local validation, exact-source CI and owner-reported inst
 [CI #203](https://github.com/Combinatix/entity-history-migrator/actions/runs/51559324585) passed static validation, native HA compatibility, isolated reset/Repair regression, disposable InfluxDB regression and [packaging](https://github.com/Combinatix/entity-history-migrator/actions/runs/51559324585/artifacts/17756473085) at `d04601574f82cc486eaafa1ac1477d431cd8b40b`.
 
 Owner-reported installed synthetic diagnostic results (2026-12-24): E2E All 14/14 PASS, every fixture cleanup verified, no failures or skips; lock contention PASS, two tasks and peak concurrency one. Keep the existing diagnostic coverage and timing. Independent database comparison, live write interruption, restart recovery during destructive writes and manual Repair UI acceptance remain open. No production trace or identifiers are published.
+
+### 0.9.5.19 — Eventor A2
+
+ST-048 (2026-12-24). Local validation PASS. Python 3.12 `scripts/validate.py` produced 61 PASS lines, including the production import boundary and isolated Eventor queries. Four lifecycle requests preserved their order and joined to the original facts. Completed migration evidence survived owner filtering and nested snapshot mutation. Offline `test_plans()` passed separately with HA imports isolated and disposable files. Native HA, CI, InfluxDB, installed E2E, lock contention and reload remain NOT TESTED for this build.

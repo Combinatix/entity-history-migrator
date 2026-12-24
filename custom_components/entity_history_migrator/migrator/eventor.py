@@ -4,16 +4,23 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 from homeassistant.core import HomeAssistant
 
 from ..enums import JournalStatus as Status
+from . import eventor_storage as storage
 from .journal import DeletionRequest, JournalEntry, ProcessingJournal
 from .timeline import EntityTimeline, TimelineEvent
 
 if TYPE_CHECKING:
     from .manager import AnalysisResult
+
+
+class ProcessingRequest(TypedDict):
+    """Detached lifecycle fact and its corresponding processing state."""
+    event: TimelineEvent
+    job: JournalEntry
 
 
 class Eventor:
@@ -183,17 +190,23 @@ class Eventor:
     async def async_record_baselines(self, identities: tuple[tuple[str, str], ...], timestamp: str) -> int:
         return await self._timeline.async_append_baselines(identities, timestamp)
 
-    def timeline_entries(self) -> tuple[TimelineEvent, ...]:
-        return self._timeline.entries()
+    async def async_get_counts(self) -> dict[str, int]:
+        lifecycle, monitoring = self._timeline.counts()
+        return {"timeline_events": lifecycle, "monitoring_events": monitoring,
+                "journal_revisions": self._journal.count()}
 
-    def monitoring_events(self) -> tuple[dict, ...]:
-        return self._timeline.monitoring_events()
+    async def async_is_empty(self) -> bool:
+        """Test Timeline freshness independently of orphaned processing state."""
+        return not any(self._timeline.counts())
+
+    async def async_get_event_ids(self, kinds: set[str]) -> set[str]:
+        return self._timeline.event_ids(kinds)
 
     def latest_event(self, registry_entry_id: str) -> TimelineEvent | None:
         return self._timeline.latest_event(registry_entry_id)
 
-    def grouped(self) -> dict[str, tuple[TimelineEvent, ...]]:
-        return self._timeline.grouped()
+    async def async_get_latest_events(self) -> dict[str, TimelineEvent]:
+        return self._timeline.latest_events()
 
     def lifecycle_events_through(
         self, registry_entry_id: str, timeline_event_id: str,
@@ -231,8 +244,19 @@ class Eventor:
     def has_processing_state(self) -> bool:
         return self._journal.has_processing_state()
 
-    def journal_entries(self) -> tuple[JournalEntry, ...]:
-        return self._journal.entries()
+    async def async_get_request(self, event_id: str) -> JournalEntry | None:
+        rows = self._journal.entries({event_id})
+        return rows[0] if rows else None
+
+    async def async_get_entity_requests(self, registry_entry_id: str) -> tuple[JournalEntry, ...]:
+        """Include history and pending rows that have no denormalized owner yet."""
+        ids = self._timeline.event_ids({"create", "rename", "delete", "restore"}, registry_entry_id)
+        return self._journal.entries(ids)
+
+    async def async_get_active_requests(self) -> tuple[ProcessingRequest, ...]:
+        """Keep Journal order. The Manager determines eligibility separately."""
+        return tuple(ProcessingRequest(event=self.event_by_id(row["timeline_event_id"]), job=row)
+                     for row in self._journal.active_entries())
 
     async def async_claim_next(self, settling_delay_seconds: int) -> JournalEntry | None:
         return await self._journal.async_claim_next(settling_delay_seconds, self._timeline)

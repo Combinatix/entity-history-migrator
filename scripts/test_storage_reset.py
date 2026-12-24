@@ -52,7 +52,9 @@ class Backend:
 
 
 def envelope(directory, name, version, data):
-    key, _ = reset._LOCAL[name]
+    key = {"Timeline": "entity_history_migrator.timeline", "Journal": "entity_history_migrator.journal"}.get(name)
+    if key is None:
+        key, _ = reset._LOCAL[name]
     path = directory / key
     raw = json.dumps({"key": key, "version": version, "minor_version": 1, "data": data}).encode()
     path.write_bytes(raw)

@@ -190,6 +190,7 @@ def run_tests(component):
             return Eventor(timeline, state)
 
         service = await reopen()
+        assert await service.async_is_empty()
         for failing in (tl_store, jr_store):
             failing.fail = True
             try:
@@ -199,24 +200,24 @@ def run_tests(component):
             else:
                 raise AssertionError("Registration failure was hidden")
             failing.fail = False
-            assert not service.journal_entries() and not jr_store.saves
-            assert len(service.timeline_entries()) == int(failing is jr_store)
+            assert not (await service.async_get_entity_requests("fault")) and not jr_store.saves
+            assert (await service.async_get_counts())["timeline_events"] == int(failing is jr_store)
             assert service.healthy == (failing is tl_store)
             service = await reopen()
         await service.async_reconcile()
         fact = service.latest_event("fault")
-        assert [row["timeline_event_id"] for row in service.journal_entries()] == [fact["id"]]
+        assert [row["timeline_event_id"] for row in (await service.async_get_entity_requests("fault"))] == [fact["id"]]
         await service.async_record_rename("fault", "counter.fault", "counter.next", t1, boundary_estimated=True)
         assert service.current_entries()[0]["status"] == "pending"
         assert service.summary()["queued"] == 1
         await service.async_record_delete("fault", "counter.next", t2, boundary_estimated=True)
         restore = await service.async_record_restore("fault", "counter.next", t3, boundary_estimated=True)
         assert restore["event_type"] == "restore" and restore["boundary_estimated"]
-        assert not service.current_entries() and len(service.journal_entries()) == 4
+        assert not service.current_entries() and len((await service.async_get_entity_requests("fault"))) == 4
         service = await reopen()
         await service.async_reconcile()
-        assert [r["timeline_event_id"] for r in service.journal_entries()] == [
-            event["id"] for event in service.timeline_entries()]
+        assert [r["timeline_event_id"] for r in (await service.async_get_entity_requests("fault"))] == [
+            event["id"] for event in service.lifecycle_events_through("fault", restore["id"])]
         saves = jr_store.saves
         await service.async_reconcile()
         assert jr_store.saves == saves
@@ -228,13 +229,13 @@ def run_tests(component):
         facts = scope["EntityTimeline"](None, store=scope["_DiagnosticTimelineStore"]())
         eventor = Eventor(facts, journal)
         await eventor.async_record_baselines((("baseline", "counter.baseline"),), t0)
-        assert not eventor.journal_entries()
+        assert not (await eventor.async_get_counts())["journal_revisions"]
         created = await eventor.async_record_creation("owner", "counter.old", t0)
         rename = await eventor.async_record_rename("owner", "counter.old", "counter.new", t1)
         deleted = await eventor.async_record_delete("owner", "counter.new", t2)
         restored = await eventor.async_record_creation("owner", "counter.new", t3)
         events = (created, rename, deleted, restored)
-        assert [row["timeline_event_id"] for row in eventor.journal_entries()] == [e["id"] for e in events]
+        assert [row["timeline_event_id"] for row in (await eventor.async_get_entity_requests("owner"))] == [e["id"] for e in events]
         assert await eventor.async_record_creation("owner", "counter.new", t3) is None
         for event in events:
             expected = {"timeline_event_id": event["id"], "status": "pending",
@@ -245,6 +246,20 @@ def run_tests(component):
         assert [r["timeline_event_id"] for r in journal.entries()] == [e["id"] for e in events]
         assert all(r["status"] == "pending" for r in journal.entries())
         assert facts.current_rename_revision("owner") is None
+        assert not await eventor.async_is_empty()
+        assert await eventor.async_get_counts() == {
+            "timeline_events": 5, "journal_revisions": 4, "monitoring_events": 0}
+        assert not await eventor.async_get_entity_requests("baseline")
+        assert await eventor.async_get_request("unknown") is None
+        assert await eventor.async_get_event_ids({"create", "restore"}) == {created["id"], restored["id"]}
+        assert (await eventor.async_get_latest_events())["owner"] == restored
+        active = await eventor.async_get_active_requests()
+        assert tuple(item["event"] for item in active) == events
+        assert tuple(item["job"] for item in active) == journal.entries()
+        active[0]["job"]["status"] = "failed"
+        active[0]["event"]["entity_id"] = "counter.modified"
+        assert eventor.event_by_id(created["id"]) == created
+        assert (await eventor.async_get_request(created["id"]))["status"] == "pending"
         assert eventor.has_pending_lifecycle()
         from unittest.mock import AsyncMock
         manager = scope["MigratorManager"].__new__(scope["MigratorManager"])
@@ -268,6 +283,24 @@ def run_tests(component):
         await journal.async_mark_handled({deleted["id"]}, startup=True)
         assert [r["status"] for r in journal.entries()] == ["handled", "superseded", "handled", "handled"]
         assert await eventor.async_claim_next(0) is None
+        assert not await eventor.async_get_active_requests()
+        assert await eventor.async_get_entity_requests("owner") == journal.entries()
+        # Completed write evidence remains available without unrelated owners.
+        mixed = Journal.__new__(Journal)
+        completed = {**journal.entries()[1], **journal._rename_context(rename),
+                     "status": "completed", "write_attempts": 1, "operation_id": "op",
+                     "analysis_windows": [{"source": "counter.old"}]}
+        unrelated = {**created, "id": "other", "registry_entry_id": "other-owner"}
+        mixed._entries = [journal._new_entry(unrelated), completed]
+        timeline_view = scope["EntityTimeline"](None, store=tl_store)
+        timeline_view._set_events([*events, unrelated])
+        view = Eventor(timeline_view, mixed)
+        history = await view.async_get_entity_requests("owner")
+        assert history == (completed,)
+        history[0]["analysis_windows"][0]["source"] = "modified"
+        assert (await view.async_get_request(rename["id"]))["analysis_windows"][0]["source"] == "counter.old"
+        assert [r["event"]["id"] for r in await view.async_get_active_requests()] == ["other"]
+        print("PASS  Eventor A2 targeted queries, joined active requests, isolation and retained history")
         # Simulate the missing second write by losing one row at a time.
         original = journal.entries()
         for missing in events:

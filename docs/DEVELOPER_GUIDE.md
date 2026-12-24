@@ -1,12 +1,12 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.5.18 · **Updated:** 2026-12-24
+**Source candidate:** 0.9.5.19 · **Updated:** 2026-12-24
 
 Technical reference for the current source, architectural constraints and planned design. [ROADMAP](../ROADMAP.md) owns milestone status; [TESTS](../TESTS.md) owns evidence; [CONTRIBUTING](../CONTRIBUTING.md) owns development policy. The three parts below distinguish implemented behavior, architectural rules and planned or open work.
 
 ## Current Architecture
 
-This part describes the implemented 0.9.5.18 source. Design constraints and future behavior are documented separately below.
+This part describes the implemented 0.9.5.19 source. Design constraints and future behavior are documented separately below.
 
 ### Architecture
 
@@ -95,7 +95,9 @@ Cached Orphanic results are invalidated on Registry change. Scanning stays block
 
 #### Eventor
 
-`migrator/eventor.py` owns one EntityTimeline and one ProcessingJournal per config entry. The runtime exposes only `eventor` for both stores. Sensors, diagnostics, Repairs, Manager, Worker and MonitoringCoverage use that instance. Storage preflight and reset still inspect raw schemas before normal setup.
+`migrator/eventor.py` owns one EntityTimeline and one ProcessingJournal per config entry. The runtime exposes only `eventor` for both stores. Sensors, diagnostics, Repairs, Manager, Worker and MonitoringCoverage use that instance. Before setup, the reset coordinator uses the public `eventor.storage` interface in its executor for Timeline and Journal versions, inspection, migration evidence, verified export and removal. Shared HA Store snapshots live in `storage_snapshot.py`. The coordinator owns scope, confirmation, fingerprint checks, backup sequencing and Ledger handling.
+
+A2 exposes JournalEntry, TimelineEvent, DeletionRequest and ProcessingRequest through Eventor. `async_get_active_requests()` returns detached event/job pairs in Journal order, including stale active revisions for supersession. This query does not claim work. `async_get_entity_requests()` joins by lifecycle IDs, retaining completed plans and rows without a registry ID. Single request lookup returns None on a miss. Startup uses latest events, event IDs, counts and a Timeline-only freshness check so missing Timeline evidence remains detectable. Consumers never need full Journal or Timeline copies. The JSON stores still reside in memory and Journal selection still scans rows. Future persistent queries must run outside the HA event loop.
 
 `Eventor.async_load()` loads both stores without reconciling. Setup checks the clean-start conditions and verifies Ledger identity before calling `eventor.async_reconcile()`. The existing Journal recovery routine runs under its own lock. Startup deletion handling remains in Manager.
 

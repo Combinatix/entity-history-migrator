@@ -8,6 +8,7 @@ On failure/cancellation retain the fixture and trace for diagnosis.
 from __future__ import annotations
 
 import asyncio
+from inspect import isawaitable
 from collections import Counter as Multiset
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -232,6 +233,8 @@ class LiveSuite:
         while True:
             self.check()
             value = predicate()
+            if isawaitable(value):
+                value = await value
             if value:
                 return value
             if monotonic() >= deadline:
@@ -280,8 +283,7 @@ class LiveSuite:
             require(not await self.read(self.backend.list_ledger_entries_by_physical, alias)
                     and not await self.read(self.backend.list_ledger_entries_by_logical, alias),
                     f"Generated alias has Ledger evidence: {alias}")
-        require(not any(event.get("entity_id") in aliases or event.get("previous_entity_id") in aliases
-                        for event in self.eventor.timeline_entries()), "Generated alias has Timeline evidence")
+        require(self.eventor.known_entity_ids().isdisjoint(aliases), "Generated alias has Timeline evidence")
         require(self.registry.async_get_entity_id("counter", "counter", unique) is None
                 and ("counter", "counter", unique) not in self.registry.deleted_entities,
                 "Generated unique ID already exists")
@@ -369,14 +371,13 @@ class LiveSuite:
         return event
 
     async def verify_migration(self, fixture, event):
-        def completed():
-            for row in self.eventor.journal_entries():
-                if row["timeline_event_id"] != event["id"]:
-                    continue
-                require(row["status"] not in {"failed", "conflict", "ignored", "superseded", "no_source"},
-                        f"Unexpected migration status: {row['status']}")
-                return row if row["status"] == "completed" else None
-            return None
+        async def completed():
+            row = await self.eventor.async_get_request(event["id"])
+            if row is None:
+                return None
+            require(row["status"] not in {"failed", "conflict", "ignored", "superseded", "no_source"},
+                    f"Unexpected migration status: {row['status']}")
+            return row if row["status"] == "completed" else None
         job = await self.wait("Worker migration completion", completed)
         await self.idle()
         self.assert_owner(fixture)
@@ -432,7 +433,7 @@ class LiveSuite:
                     "Deletion decision already exists")
             lifecycle = self.eventor.lifecycle_events_through(fixture.owner, event["id"])
             plan = await async_run_write(self.hass, prepare_deletion_history, self.backend,
-                                         event, lifecycle, self.eventor.journal_entries())
+                                         event, lifecycle, await self.eventor.async_get_entity_requests(fixture.owner))
             require(bool(plan), "No proven segments for deletion decision")
             snapshots = {}
             for alias in fixture.aliases:
@@ -549,8 +550,7 @@ class LiveSuite:
                 delays[fixture.owner] = 3600
                 try:
                     first = await self.rename(fixture, fixture.aliases[1], wait=False)
-                    first_job = next((row for row in self.eventor.journal_entries()
-                                      if row["timeline_event_id"] == first["id"]), None)
+                    first_job = await self.eventor.async_get_request(first["id"])
                     require(first_job is not None and first_job["status"] in {"pending", "retry", "analyzing", "ready"},
                             "Intermediate rename already executed")
                     intermediate_alias = fixture.current
@@ -560,8 +560,8 @@ class LiveSuite:
                 finally:
                     delays[fixture.owner] = previous_delay
                 await self.verify_migration(fixture, final)
-                prior = next(row for row in self.eventor.journal_entries() if row["timeline_event_id"] == first["id"])
-                require(prior["status"] == "superseded", "Intermediate rename was not superseded")
+                prior = await self.eventor.async_get_request(first["id"])
+                require(prior is not None and prior["status"] == "superseded", "Intermediate rename was not superseded")
             elif name in {"migration_keep", "migration_restore", "migration_restore_rename"}:
                 await self.keep(fixture)
                 if name != "migration_keep":

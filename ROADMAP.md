@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.5.18 (Eventor phase 1, unreleased)
+**Current source:** 0.9.5.19 (Eventor A2, unreleased)
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-24
 
@@ -9,7 +9,7 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator, read-only Orphanic, shared history lock and diagnostics | Baseline accepted. Full safety validation remains open. |
-| 0.9.x | History ownership and aggregated Migrator Repairs | 0.9.5.18 local validation, CI and installed diagnostics passed (ST-047). Eventor phase 1 verified; Manager refactoring and ownership redesign pending. |
+| 0.9.x | History ownership and aggregated Migrator Repairs | 0.9.5.18 local validation, CI and installed diagnostics passed (ST-047). Eventor A2 local checks passed (ST-048). Manager Processing Loop is next. |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -43,6 +43,7 @@ See [CHANGELOG](CHANGELOG.md) for build details and [TESTS](TESTS.md) for CI and
 | 0.9.5.16 | Submit the acknowledged Advanced Reset directly without an intermediate menu. |
 | 0.9.5.17 | Reuse Timeline indexes, share status projections and consolidate repeated code. |
 | 0.9.5.18 | Eventor phase 1: shared interface to two independent stores. CI and installed E2E 14/14 PASS; lock and all 16 fixture cleanup assertions passed (ST-047). |
+| 0.9.5.19 | Eventor A2 exposes scoped queries and offline storage operations. Installed validation pending (ST-048). |
 
 **E2E audit (2026-12-16).** All seven groups passed with 16 verified fixture cleanups. Runtime fell from 473.306 s to 347.603 s (26.6% reduction), short of the 118.327 s target. Full Orphanic scans and asynchronous native recording dominate. Keep one suite with full verification. Further scan optimization and frontend timeout redesign are deferred. Any inventory query change requires equivalent counts and time bounds.
 
@@ -66,7 +67,7 @@ Design the replacement OA from actual callers. See [ownership analysis design](d
 
 #### Migrator workflow review — current and target (2026-12-24)
 
-**AS-IS — 0.9.5.18**
+**AS-IS — 0.9.5.19**
 
 The Listener captures and serializes changes. Eventor saves each fact to Timeline before registering its pending Journal request. The independent Manager and Worker use Eventor to access the queue. Rename analysis and classification still share one save.
 

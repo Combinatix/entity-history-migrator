@@ -25,11 +25,11 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.instance_id import async_get as async_get_instance_id
 
 from .backends import create_backend
+from .migrator.eventor import storage as eventor_storage
+from .storage_snapshot import LocalState, read_snapshots
 from .helpers import async_run_write
 from .const import (
-    DOMAIN, TIMELINE_STORAGE_KEY, TIMELINE_SCHEMA_VERSION,
-    JOURNAL_STORAGE_KEY, JOURNAL_SCHEMA_VERSION,
-    MONITORING_STORAGE_KEY, MONITORING_SCHEMA_VERSION,
+    DOMAIN, MONITORING_STORAGE_KEY, MONITORING_SCHEMA_VERSION,
     ORPHANIC_STORAGE_KEY, ORPHANIC_SCHEMA_VERSION, LEDGER_SCHEMA_VERSION,
 )
 
@@ -38,22 +38,13 @@ ISSUE_ID = "storage_schema"
 _LOCK_KEY = f"{DOMAIN}_storage_reset_lock"
 BACKUP_DIR = "ehm_metadata_backups"
 _LOCAL = {
-    "Timeline": (TIMELINE_STORAGE_KEY, TIMELINE_SCHEMA_VERSION),
-    "Journal": (JOURNAL_STORAGE_KEY, JOURNAL_SCHEMA_VERSION),
     "Monitoring": (MONITORING_STORAGE_KEY, MONITORING_SCHEMA_VERSION),
     "Orphanic": (ORPHANIC_STORAGE_KEY, ORPHANIC_SCHEMA_VERSION),
 }
-_REQUIRED = {**{name: version for name, (_, version) in _LOCAL.items()},
+_REQUIRED = {**eventor_storage.versions(),
+             **{name: version for name, (_, version) in _LOCAL.items()},
              "Ledger": LEDGER_SCHEMA_VERSION}
 _COHORT = {"Timeline", "Journal", "Monitoring", "Ledger"}
-
-
-@dataclass(frozen=True)
-class LocalState:
-    path: Path
-    raw: bytes
-    version: int
-    data: object
 
 
 @dataclass(frozen=True)
@@ -67,13 +58,7 @@ class ResetPlan:
 
     @property
     def migration_summary(self) -> str:
-        rows = {r.get("operation_id"): r for r in self.local["Journal"].data["entries"]
-                if isinstance(r.get("operation_id"), str)}
-        return "\n".join(
-            f"- `{rows[op]['old_entity_id']}` → `{rows[op]['new_entity_id']}` "
-            f"({rows[op]['status']}, `{op}`)"
-            for _, _, op in self.migrations
-        )
+        return eventor_storage.migration_summary(self.local, self.migrations)
 
     @property
     def version_summary(self) -> str:
@@ -88,32 +73,10 @@ class ResetPlan:
         info = {
             "migrations": self.migrations, "versions": self.versions, "scope": self.scope,
             "storage_identity": self.storage_identity, "ledger": self.ledger_measurement,
-            "local": {name: hashlib.sha256(state.raw).hexdigest()
+            "local": {name: state.fingerprint
                       for name, state in self.local.items()},
         }
         return hashlib.sha256(json.dumps(info, sort_keys=True).encode()).hexdigest()
-
-
-def read_local_state(directory: Path) -> dict[str, LocalState]:
-    """Read only our four explicitly named files, never all HA storage."""
-    result = {}
-    for name, (key, _) in _LOCAL.items():
-        path = directory / key
-        try:
-            if path.is_symlink():
-                raise ValueError(f"{name} storage is a symbolic link")
-            raw = path.read_bytes()
-        except FileNotFoundError:
-            continue
-        envelope = json.loads(raw)
-        if (not isinstance(envelope, dict) or envelope.get("key") != key
-                or type(envelope.get("version")) is not int
-                or envelope["version"] < 1 or "data" not in envelope
-                or type(envelope.get("minor_version", 1)) is not int
-                or envelope.get("minor_version", 1) != 1):
-            raise ValueError(f"Invalid {name} storage envelope; restore matching metadata")
-        result[name] = LocalState(path, raw, envelope["version"], envelope["data"])
-    return result
 
 
 def reset_scope(versions: dict[str, int | None]) -> tuple[str, ...]:
@@ -134,60 +97,11 @@ def reset_scope(versions: dict[str, int | None]) -> tuple[str, ...]:
     return tuple(name for name in _REQUIRED if name in older)
 
 
-def inspect_journal_reset(local: dict[str, LocalState]) -> tuple[tuple[str, str, str], ...]:
-    """Inspect raw old metadata only for evidence of unfinished operations.
-
-    This is not a legacy loader. Unknown or incomplete evidence is a blocker.
-    """
-    if "Journal" not in local:
-        timeline = local.get("Timeline")
-        if timeline and isinstance(timeline.data, list) and any(
-                isinstance(event, dict) and event.get("event_type") == "rename"
-                for event in timeline.data):
-            raise ValueError("Timeline has renames without Journal; restore matching metadata")
-        return ()
-    data = local["Journal"].data
-    if (not isinstance(data, dict) or not isinstance(data.get("entries"), list)
-            or not isinstance(data.get("deletion_requests"), list)):
-        raise ValueError("Cannot establish that the old Journal has no unfinished operations")
-    if data["deletion_requests"]:
-        raise ValueError("Journal contains unfinished deletion requests; resolve them before reset")
-    migrations = []
-    timeline = local.get("Timeline")
-    for row in data["entries"]:
-        if not isinstance(row, dict):
-            raise ValueError("Invalid Journal operation evidence")
-        attempts = row.get("write_attempts", 0)
-        if type(attempts) is not int or attempts < 0:
-            raise ValueError("Invalid Journal write attempts")
-        if row.get("status") == "migrating" or (
-                (attempts or row.get("write_started_at")) and row.get("status") != "completed"):
-            identity = tuple(row.get(k) for k in ("registry_entry_id", "timeline_event_id", "operation_id"))
-            if (row.get("module") != "migrator" or row.get("status") not in
-                    ("failed", "migrating", "superseded") or not attempts
-                    or not all(isinstance(v, str) and v.strip() for v in identity)
-                    or not timeline or not isinstance(timeline.data, list)
-                    or not all(isinstance(row.get(k), str) and row[k].strip()
-                               for k in ("old_entity_id", "new_entity_id", "write_started_at"))):
-                raise ValueError("Incomplete migration identity or state; reset is blocked")
-            owner, event_id, op = identity
-            matches = [e for e in timeline.data if isinstance(e, dict) and e.get("id") == event_id]
-            if (len(matches) != 1 or matches[0].get("event_type") != "rename"
-                    or matches[0].get("registry_entry_id") != owner
-                    or matches[0].get("previous_entity_id") != row["old_entity_id"]
-                    or matches[0].get("entity_id") != row["new_entity_id"]
-                    or any(other is not row and isinstance(other, dict) and
-                           (other.get("operation_id") == op or other.get("timeline_event_id") == event_id)
-                           for other in data["entries"])):
-                raise ValueError("Migration does not match a unique Timeline rename; reset is blocked")
-            migrations.append(identity)
-    return tuple(migrations)
-
-
 def inspect_storage(directory: Path, backend) -> ResetPlan:
-    local = read_local_state(directory)
+    local = eventor_storage.inspect_storage(directory)
+    local.update(read_snapshots(directory, _LOCAL))
     ledger = backend.ledger_schema_version()
-    versions = {name: local[name].version if name in local else None for name in _LOCAL}
+    versions = {name: local[name].version if name in local else None for name in _REQUIRED if name != "Ledger"}
     versions["Ledger"] = ledger
     scope = reset_scope(versions)
     # Detect a lost/partially reset cohort. Never turn missing evidence into a reset.
@@ -199,7 +113,7 @@ def inspect_storage(directory: Path, backend) -> ResetPlan:
         raise ValueError("Timeline is missing while dependent ownership metadata exists")
     migrations = ()
     if set(scope) & {"Timeline", "Journal", "Ledger"}:
-        migrations = inspect_journal_reset(local)
+        migrations = eventor_storage.inspect_reset(local)
         backend.assert_ledger_reset_safe(reviewed=migrations)
     return ResetPlan(versions, scope, local, backend.storage_identity, backend.ledger_measurement, migrations)
 
@@ -248,7 +162,10 @@ def execute_reset(directory: Path, backup_root: Path, backend,
     for name in plan.scope:
         if name in current.local:
             state = current.local[name]
-            _write_backup(backup / state.path.name, state.raw)
+            if name in _LOCAL:
+                state.export_storage(backup, _write_backup)
+            else:
+                eventor_storage.export_storage(name, state, backup, _write_backup)
     if ledger_export is not None:
         _write_backup(backup / (plan.ledger_measurement + ".csv"), ledger_export.encode("utf-8"))
     _write_backup(backup / "manifest.json", json.dumps({
@@ -267,9 +184,10 @@ def execute_reset(directory: Path, backup_root: Path, backend,
     for name in plan.scope:
         state = current.local.get(name)
         if state is not None:
-            if state.path.read_bytes() != state.raw:
-                raise ValueError(f"{name} changed during reset; restore the backup before reload")
-            state.path.unlink()
+            if name in _LOCAL:
+                state.reset_storage(name)
+            else:
+                eventor_storage.reset_storage(name, state)
     _sync_directory(directory)
     _LOGGER.warning("Reset EHM metadata only: %s; backup=%s", ", ".join(plan.scope), backup)
     return backup

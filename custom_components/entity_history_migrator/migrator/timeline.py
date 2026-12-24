@@ -317,6 +317,17 @@ class EntityTimeline:
         """Return a detached snapshot of all lifecycle events."""
         return tuple(dict(item) for item in self._events if "registry_entry_id" in item)
 
+    def counts(self) -> tuple[int, int]:
+        lifecycle = len(self._by_id)
+        return lifecycle, len(self._events) - lifecycle
+
+    def latest_events(self) -> dict[str, TimelineEvent]:
+        return {owner: dict(events[-1]) for owner, events in self._by_registry.items()}
+
+    def event_ids(self, kinds: set[str], owner: str | None = None) -> set[str]:
+        events = self._by_registry.get(owner, ()) if owner is not None else self._by_id.values()
+        return {event["id"] for event in events if event["event_type"] in kinds}
+
     def grouped(self) -> dict[str, tuple[TimelineEvent, ...]]:
         """Return all lifecycle events grouped by stable registry entry ID."""
         return {key: tuple(map(dict, events)) for key, events in self._by_registry.items()}

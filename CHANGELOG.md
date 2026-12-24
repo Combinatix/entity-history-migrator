@@ -2,6 +2,12 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.19 — 2026-12-24 — Eventor A2
+
+- Replace full-store reads in production consumers with scoped history, lookup and count operations. Preserve completed migration evidence for Ledger recovery.
+- Expose detached active requests and public types through Eventor. Route offline inspection, backup and reset of Timeline and Journal through its storage interface.
+- Keep existing schemas, claim policy, Worker priority and timing. Add query regressions and a production import check.
+
 ## 0.9.5.18 — 2026-12-24 — Eventor, phase 1
 
 - Route live and estimated lifecycle registration through Eventor. Load Timeline and Journal together, then reconcile only after Ledger verification.

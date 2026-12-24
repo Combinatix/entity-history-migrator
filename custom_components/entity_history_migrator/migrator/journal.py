@@ -604,6 +604,13 @@ class ProcessingJournal:
 
         return changed
 
+    def count(self) -> int:
+        return len(self._entries)
+
+    def active_entries(self) -> tuple[JournalEntry, ...]:
+        """Include stale active revisions for supersession during admission."""
+        return tuple(deepcopy(row) for row in self._entries if row["status"] in _ACTIVE_STATUSES)
+
     def status_rows(self) -> Iterator[tuple[str, str | None, str]]:
         """Project immutable fields without copying analysis windows."""
         return ((row["timeline_event_id"], row.get("registry_entry_id"), row["status"])

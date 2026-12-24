@@ -16,15 +16,13 @@ from homeassistant.helpers import issue_registry as ir
 from ..backends.base import HistoryBackend
 from ..const import DOMAIN
 from ..enums import JournalStatus as Status, RepairDecision
-from .journal import JournalEntry
-from .eventor import Eventor
+from .eventor import Eventor, JournalEntry, TimelineEvent
 from .ledger import (
     DeletionSegment,
     deletion_decision_state,
     prepare_deletion_history,
     summarize_deletion_segments,
 )
-from .timeline import TimelineEvent
 from ..helpers import format_timestamp, unit_classes
 from ..helpers import async_history_operation, async_run_write
 
@@ -665,15 +663,11 @@ class EntityDeletionRepairFlow(RepairsFlow):
         if config_entry is None or loaded is None:
             return None
         eventor: Eventor = loaded["eventor"]
-        event = next(
-            (
-                item
-                for item in eventor.timeline_entries()
-                if item["id"] == event_id and item["event_type"] == "delete"
-            ),
-            None,
-        )
-        if event is None:
+        try:
+            event = eventor.event_by_id(event_id)
+        except KeyError:
+            return None
+        if event["event_type"] != "delete":
             return None
         return config_entry, eventor, loaded["backend"], event
 
@@ -707,7 +701,7 @@ class EntityDeletionRepairFlow(RepairsFlow):
             )
             plan = await async_run_write(
                 self.hass, prepare_deletion_history, backend, event,
-                lifecycle_events, eventor.journal_entries(),
+                lifecycle_events, await eventor.async_get_entity_requests(event["registry_entry_id"]),
             )
             return state, plan
 

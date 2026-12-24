@@ -12,8 +12,7 @@ from .ownership import HistoryScope, OwnershipTimelineError, closed_ownership_in
 from .segment_model import latest_segment_snapshots, segment_record_id, snapshot_from_entry, validate_snapshot
 
 if TYPE_CHECKING:
-    from .journal import JournalEntry
-    from .timeline import TimelineEvent
+    from .eventor import JournalEntry, TimelineEvent
 
 def evidence_id(*parts: str) -> str:
     """Stable UUID for observations and other system evidence."""

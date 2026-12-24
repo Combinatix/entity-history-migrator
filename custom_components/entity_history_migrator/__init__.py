@@ -105,7 +105,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     eventor = await Eventor.async_load(hass)
     monitoring = MonitoringCoverage(hass, eventor)
-    fresh = not eventor.timeline_entries() and not eventor.monitoring_events()
+    fresh = await eventor.async_is_empty()
     if fresh and (eventor.has_processing_state() or await monitoring.has_saved_state()):
         raise ConfigEntryNotReady("Incomplete EHM clean start: Journal or Monitoring exists without Timeline")
     # Bind this backend to the HA instance before admitting any lifecycle work.
@@ -224,8 +224,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Previously observed active identities that are no longer in the registry
     # are known to be absent, but their exact deletion times are not known.
-    for registry_id, events in eventor.grouped().items():
-        latest = events[-1]
+    for registry_id, latest in (await eventor.async_get_latest_events()).items():
         if registry_id in active_ids or latest["event_type"] == "delete":
             continue
         reconciled_delete = await eventor.async_record_delete(
@@ -485,13 +484,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     hass.data[DOMAIN][entry.entry_id]["processing_tasks"] = (worker_task, manager_task)
 
+    counts = await eventor.async_get_counts()
     _LOGGER.info(
         "Entity History Migrator loaded: backend=%s target=%s events=%d "
         "journal=%d delay=%ss write_enabled=%s deletion_repairs=%s",
         backend.backend_type,
         backend.target_name,
-        len(eventor.timeline_entries()),
-        len(eventor.journal_entries()),
+        counts["timeline_events"],
+        counts["journal_revisions"],
         migration_delay,
         backend.write_enabled,
         create_deletion_repair,

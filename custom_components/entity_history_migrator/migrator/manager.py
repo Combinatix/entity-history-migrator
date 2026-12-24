@@ -27,8 +27,7 @@ from ..helpers import (
 )
 from ..enums import JournalStatus as Status, RepairDecision
 from ..trace import TraceLog
-from .journal import JournalEntry
-from .eventor import Eventor
+from .eventor import Eventor, JournalEntry, TimelineEvent
 from .ledger import (
     LedgerRecoveryRequired, completed_deletion_ids,
     ensure_deletion_history_ledger, ensure_ledger,
@@ -40,7 +39,6 @@ from .repairs import (
     async_remove_deletion_issue, async_sync_conflict_issues,
 )
 from .status import blocking_reason
-from .timeline import TimelineEvent
 
 # Separate Manager diagnostics from physical Worker execution.
 _LOGGER = logging.getLogger(f"{__package__.rpartition('.')[0]}.engine.manager")
@@ -138,7 +136,7 @@ class MigratorManager:
             lifecycle_events = eventor.lifecycle_events_through(registry_entry_id, timeline_event["id"])
             deletion_summary = await _async_run_write(
                 hass, ensure_deletion_history_ledger, backend, timeline_event,
-                lifecycle_events, eventor.journal_entries(),
+                lifecycle_events, await eventor.async_get_entity_requests(registry_entry_id),
             )
         except Exception as err:  # noqa: BLE001
             await eventor.async_mark_failed(event["id"], f"{type(err).__name__}: {err}")
@@ -196,8 +194,7 @@ class MigratorManager:
         create_deletion_repair = self._create_deletion_repair
         # Read positive completion evidence once per registry identity at startup.
         # Incomplete decisions, missing metadata and failed reads retain recovery.
-        handled = {event["id"] for event in eventor.timeline_entries()
-                   if event["event_type"] in {"create", "delete", "restore"}}
+        handled = await eventor.async_get_event_ids({"create", "delete", "restore"})
         completed_by_registry: dict[str, set[str]] = {}
         for deletion_event in eventor.deletion_events():
             request = eventor.deletion_request(
@@ -241,7 +238,7 @@ class MigratorManager:
                     )
                     summary = await _async_run_write(
                         hass, ensure_deletion_history_ledger, backend, deletion_event,
-                        lifecycle_events, eventor.journal_entries(),
+                        lifecycle_events, await eventor.async_get_entity_requests(registry_id),
                     )
                 if create_deletion_repair and not restored_closed:
                     resolved = await hass.async_add_executor_job(
@@ -491,7 +488,7 @@ class MigratorManager:
                 backend,
                 registry_entry_id,
                 events,
-                eventor.journal_entries(),
+                await eventor.async_get_entity_requests(registry_entry_id),
             )
             await trace.async_write(
                 "LEDGER READY "

@@ -670,8 +670,8 @@ async def test_component_interfaces():
                 raise AssertionError("Invalid or deleted migration lifecycle accepted")
     # An ownership exception must still be a permanent failure, never a retry.
     journal_model = SimpleNamespace(async_mark_failed=AsyncMock(), async_mark_retry=AsyncMock(),
-                                    entries=lambda: ())
-    timeline_model = SimpleNamespace(monitoring_healthy=True, lifecycle_events_through=lambda *args: (first, deleted))
+                                    entries=lambda ids: ())
+    timeline_model = SimpleNamespace(event_ids=lambda kinds, owner: set(), monitoring_healthy=True, lifecycle_events_through=lambda *args: (first, deleted))
     async def executor(fn, *args):
         return fn(*args)
     hass = SimpleNamespace(states=SimpleNamespace(get=lambda _: None), async_add_executor_job=executor)

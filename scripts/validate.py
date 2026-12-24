@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import runpy
 import sys
@@ -371,6 +372,25 @@ def main() -> int:
         and "migrator.async_run()" in integration_text,
         "Independent Manager analysis and Worker execution loops share durable Journal admission",
     )
+
+    # Production code must cross the public Eventor boundary.
+    private_modules = {"timeline", "journal", "eventor_storage"}
+    for path in COMPONENT.rglob("*.py"):
+        if path.parent == COMPONENT / "migrator" and path.stem in private_modules | {"eventor"}:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                names = {alias.name.split(".")[-1] for alias in node.names}
+                if isinstance(node, ast.ImportFrom):
+                    names.add((node.module or "").split(".")[-1])
+                if names & private_modules:
+                    raise AssertionError(f"Private Eventor import: {path}:{node.lineno}")
+            if isinstance(node, ast.Attribute) and node.attr in {
+                "_timeline", "_journal", "timeline_entries", "journal_entries"
+            }:
+                raise AssertionError(f"Private or unfiltered access: {path}:{node.lineno}")
+    check(True, "Production modules use the public Eventor interface")
 
     eventor_text = (COMPONENT / "migrator" / "eventor.py").read_text(encoding="utf-8")
     check(
