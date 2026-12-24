@@ -215,11 +215,11 @@ def main() -> int:
             "Failed migrations", "Orphaned entities", "Ignored entities",
         ))
         and '"name": "Migrator"' in sensor_text
-        and sensor_text.count('"name": "Orphanic"') == 3
-        and sensor_text.count('(DOMAIN, f"{entry.entry_id}_orphanic")') == 3
+        and sensor_text.count("orphanic_device_info(entry)") == 3
         and '(DOMAIN, entry.entry_id)' in sensor_text
-        and '(DOMAIN, f"{entry.entry_id}_orphanic")' in button_text
-        and '"name": "Orphanic"' in button_text
+        and button_text.count("orphanic_device_info(entry)") == 2
+        and "orphanic_device_info(entry)" in (COMPONENT / "binary_sensor.py").read_text()
+        and '(DOMAIN, f"{entry.entry_id}_orphanic")' in (COMPONENT / "helpers.py").read_text()
         and 'f"{entry.entry_id}_{key}"' in sensor_text
         and 'f"{entry.entry_id}_orphanic_{key}"' in sensor_text
         and 'f"{entry.entry_id}_orphanic_scan"' in button_text,
@@ -260,8 +260,8 @@ def main() -> int:
         and "self._manager.blocked_reason" in binary_text
         and orphanic_text.count("if reason := self.blocked_reason:") == 3
         and "journal.deletion_request(" in gate_text
-        and "journal.current_entries(timeline)" in gate_text
-        and "journal.entries()" in gate_text
+        and gate_text.count("journal.status_counts(timeline)") == 2
+        and "journal.entries()" not in gate_text
         and "registry.async_remove(entity_id)" in sensor_text,
         "Diagnostic binary sensor and Orphanic scan use the same read-only gate; retired sensors removed",
     )

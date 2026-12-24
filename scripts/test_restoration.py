@@ -44,9 +44,9 @@ def run_tests(component: Path):
     )]
     assert completed(rows) == {"keep", "delete"}
     assert completed([]) == set()
-    life = extract(component / "migrator" / "timeline.py", {"grouped", "restoration_for_deletion"}, {},
+    life = extract(component / "migrator" / "timeline.py", {"_set_events", "grouped", "restoration_for_deletion"}, {},
                    "EntityTimeline")
-    Timeline = type("Timeline", (), {name: life[name] for name in ("grouped", "restoration_for_deletion")})
+    Timeline = type("Timeline", (), {name: life[name] for name in ("_set_events", "grouped", "restoration_for_deletion")})
     journal_methods = {"deletion_request", "async_deletion_request_snapshot",
                        "async_enqueue_deletion_request", "_async_replace_deletion_request"}
     js = extract(component / "migrator" / "journal.py", journal_methods, {"uuid4": uuid4, "deepcopy": deepcopy, "RepairDecision": RepairDecision}, "ProcessingJournal")
@@ -79,9 +79,9 @@ def run_tests(component: Path):
     d2 = fact("d2", "delete", "2026-12-04T10:01:00+00:00", alias="counter.new")
     other_restore = fact("r_other", "restore", "2026-12-04T10:00:08+00:00", registry="different")
     timeline = Timeline()
-    timeline._events = [d1, other_restore]
+    timeline._set_events([d1, other_restore])
     assert timeline.restoration_for_deletion(d1) is None
-    timeline._events.extend([restore, rename, d2])
+    timeline._set_events([*timeline._events, restore, rename, d2])
     assert timeline.restoration_for_deletion(d1) == restore
     assert timeline.restoration_for_deletion(d2) is None
     assert timeline.restoration_for_deletion(rename) is None
@@ -158,7 +158,7 @@ def run_tests(component: Path):
 
         # Approval admitted before restore is being persisted when restore arrives.
         j._deletion_requests = []
-        timeline._events = [d1]
+        timeline._set_events([d1])
         entered, release = asyncio.Event(), asyncio.Event()
         async def slow_save(**kwargs):
             entered.set()
@@ -167,7 +167,7 @@ def run_tests(component: Path):
         approval = asyncio.create_task(j.async_enqueue_deletion_request(
             request(), allow_new=lambda: timeline.restoration_for_deletion(d1) is None))
         await entered.wait()
-        timeline._events.append(restore)
+        timeline._set_events([*timeline._events, restore])
         closure = asyncio.create_task(close(hass, j, timeline, backend, d1))
         await asyncio.sleep(0)
         assert not closure.done()
@@ -178,13 +178,13 @@ def run_tests(component: Path):
 
         # Restore occurs while a new approval is waiting for the Journal lock.
         j._deletion_requests = []
-        timeline._events = [d1]
+        timeline._set_events([d1])
         j._async_save_locked = save
         async with j._lock:
             approval = asyncio.create_task(j.async_enqueue_deletion_request(
                 request(), allow_new=lambda: timeline.restoration_for_deletion(d1) is None))
             await asyncio.sleep(0)
-            timeline._events.append(restore)
+            timeline._set_events([*timeline._events, restore])
         assert not await approval
         assert await close(hass, j, timeline, backend, d1)
         assert not j._deletion_requests

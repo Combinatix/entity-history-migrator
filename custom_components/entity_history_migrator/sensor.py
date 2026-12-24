@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
+from .helpers import orphanic_device_info
 from .migrator.journal import ProcessingJournal
 from .migrator.timeline import EntityTimeline
 from .orphanic.manager import OrphanicManager
@@ -119,7 +120,7 @@ class OrphanicCountSensor(SensorEntity):
         self._attr_name = name
         self._attr_icon = icon
         self._attr_extra_state_attributes = {"description": _ORPHANIC_DESCRIPTIONS[key]}
-        self._attr_device_info = {"identifiers": {(DOMAIN, f"{entry.entry_id}_orphanic")}, "name": "Orphanic", "manufacturer": "Combinatix"}
+        self._attr_device_info = orphanic_device_info(entry)
 
     async def async_update(self) -> None:
         if self._key == "orphaned":
@@ -147,7 +148,7 @@ class OrphanicLastScanSensor(SensorEntity):
     def __init__(self, entry: ConfigEntry, manager: OrphanicManager) -> None:
         self._manager = manager
         self._attr_unique_id = f"{entry.entry_id}_orphanic_last_scan"
-        self._attr_device_info = {"identifiers": {(DOMAIN, f"{entry.entry_id}_orphanic")}, "name": "Orphanic", "manufacturer": "Combinatix"}
+        self._attr_device_info = orphanic_device_info(entry)
 
     async def async_update(self) -> None:
         from datetime import datetime
@@ -171,11 +172,7 @@ class OrphanicStatusSensor(SensorEntity):
     def __init__(self, entry: ConfigEntry, manager: OrphanicManager) -> None:
         self._manager = manager
         self._attr_unique_id = f"{entry.entry_id}_orphanic_scan_status"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, f"{entry.entry_id}_orphanic")},
-            "name": "Orphanic",
-            "manufacturer": "Combinatix",
-        }
+        self._attr_device_info = orphanic_device_info(entry)
 
     async def async_update(self) -> None:
         self._attr_native_value = self._manager.scan_status

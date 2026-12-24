@@ -11,12 +11,18 @@ from homeassistant.helpers import entity_registry as er
 
 from .backends.base import HistoryBackend
 from .const import (
-    CONF_CREATE_DELETION_REPAIR, CONF_TRACE_LOG_ENABLED,
-    DEFAULT_CREATE_DELETION_REPAIR, DEFAULT_TRACE_LOG_ENABLED,
-    DOMAIN, E2E_POLL_INTERVAL, INTER_JOB_DELAY, MIGRATION_TIMEOUT, STATUS_MIGRATING,
-    VERSION, WORKER_POLL_INTERVAL,
+    CONF_CREATE_DELETION_REPAIR,
+    CONF_TRACE_LOG_ENABLED,
+    DEFAULT_CREATE_DELETION_REPAIR,
+    DEFAULT_TRACE_LOG_ENABLED,
+    DOMAIN,
+    E2E_POLL_INTERVAL,
+    INTER_JOB_DELAY,
+    MIGRATION_TIMEOUT,
+    VERSION,
+    WORKER_POLL_INTERVAL,
 )
-from .enums import RepairDecision, WorkerInstruction
+from .enums import JournalStatus as Status, RepairDecision, WorkerInstruction
 from .migrator.journal import DeletionRequest, JournalEntry, ProcessingJournal
 from .migrator.ownership import (
     OwnershipInterval, OwnershipTimelineError, derive_ownership_intervals,
@@ -377,7 +383,7 @@ async def async_execute_claimed_write(
         if not timeline.monitoring_healthy:
             await journal.async_mark_write_failed(job["timeline_event_id"], "Monitoring coverage interrupted")
             return
-        if not _claimed_job_current(hass, timeline, journal, job, STATUS_MIGRATING):
+        if not _claimed_job_current(hass, timeline, journal, job, Status.MIGRATING):
             await journal.async_mark_superseded(job["timeline_event_id"])
             return
         await _async_process_segment_write(

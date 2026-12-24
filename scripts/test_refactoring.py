@@ -24,7 +24,7 @@ from homeassistant.core import split_entity_id
 from homeassistant.util import dt as dt_util, unit_conversion
 
 from custom_components.entity_history_migrator import const, helpers
-from custom_components.entity_history_migrator.enums import RepairDecision, WorkerInstruction
+from custom_components.entity_history_migrator.enums import JournalStatus as Status, RepairDecision, WorkerInstruction
 from custom_components.entity_history_migrator import repairs as dispatch
 from custom_components.entity_history_migrator import sensor, button, binary_sensor, trace, worker
 from custom_components.entity_history_migrator.backends import influxdb_flux as flux
@@ -207,6 +207,8 @@ async def test_imports_and_identity():
     for entity, unique_id, device_id in entities:
         assert entity.unique_id == unique_id
         assert entity.device_info["identifiers"] == {(const.DOMAIN, device_id)}
+        assert entity.device_info["name"] == ("Migrator" if device_id == "test" else "Orphanic")
+        assert entity.device_info["manufacturer"] == "Combinatix"
     assert const.DOMAIN == "entity_history_migrator"
     assert const.TIMELINE_STORAGE_KEY == "entity_history_migrator.timeline" and const.TIMELINE_STORAGE_VERSION == 1
     assert const.JOURNAL_STORAGE_KEY == "entity_history_migrator.journal" and const.JOURNAL_STORAGE_VERSION == 5
@@ -565,9 +567,9 @@ async def test_component_interfaces():
          patch.object(flow, "async_create_entry", return_value="accepted"), \
          patch.object(repairs, "async_sync_conflict_issues"):
         for decision, status, target in (
-            (RepairDecision.DELETE, const.STATUS_APPROVED_DELETE, None),
-            (RepairDecision.ARCHIVE, const.STATUS_APPROVED_CUSTOM_TARGET, "sensor.archive"),
-            (RepairDecision.IGNORE, const.STATUS_IGNORED, None),
+            (RepairDecision.DELETE, Status.APPROVED_DELETE, None),
+            (RepairDecision.ARCHIVE, Status.APPROVED_CUSTOM_TARGET, "sensor.archive"),
+            (RepairDecision.IGNORE, Status.IGNORED, None),
         ):
             assert await flow._async_resolve(decision, custom_target_entity_id=target) == "accepted"
             journal_model.async_set_resolutions.assert_awaited_with(
@@ -823,23 +825,23 @@ async def test_migrator_manager_dispatch():
     latest = SimpleNamespace(current_rename_revision=lambda owner: "current")
     row = {"registry_entry_id": "owner", "timeline_event_id": "current",
            "source_records": 1, "unknown_target_records": 1, "custom_target_entity_id": "sensor.archive"}
-    for status in (const.STATUS_READY, const.STATUS_APPROVED_DELETE, const.STATUS_APPROVED_CUSTOM_TARGET,
-                   const.STATUS_MIGRATING, const.STATUS_CONFLICT, const.STATUS_PENDING,
-                   const.STATUS_APPROVED_MERGE, const.STATUS_NO_SOURCE):
+    for status in (Status.READY, Status.APPROVED_DELETE, Status.APPROVED_CUSTOM_TARGET,
+                   Status.MIGRATING, Status.CONFLICT, Status.PENDING,
+                   Status.APPROVED_MERGE, Status.NO_SOURCE):
         j_real._entries = [{**row, "status": status}]
-        expected = status in (const.STATUS_READY, const.STATUS_APPROVED_DELETE,
-                              const.STATUS_APPROVED_CUSTOM_TARGET, const.STATUS_MIGRATING)
+        expected = status in (Status.READY, Status.APPROVED_DELETE,
+                              Status.APPROVED_CUSTOM_TARGET, Status.MIGRATING)
         assert j_real.has_write_work(latest, True, "test") == expected
         assert not j_real.has_write_work(latest, False, "test")
-    j_real._entries = [{**row, "status": const.STATUS_READY, "timeline_event_id": "old"}]
+    j_real._entries = [{**row, "status": Status.READY, "timeline_event_id": "old"}]
     assert not j_real.has_write_work(latest, True, "test")
     j_real._deletion_requests = [{"storage_identity": "test", "status": "queued"}]
     assert j_real.has_write_work(latest, False, "test")
 
     classify = migrator_manager.MigratorManager._classify
-    assert classify({"source_records": 1, "unknown_target_records": 0}) == const.STATUS_READY
-    assert classify({"source_records": 0, "unknown_target_records": 1}) == const.STATUS_CONFLICT
-    assert classify({"source_records": 0, "unknown_target_records": 0}) == const.STATUS_NO_SOURCE
+    assert classify({"source_records": 1, "unknown_target_records": 0}) == Status.READY
+    assert classify({"source_records": 0, "unknown_target_records": 1}) == Status.CONFLICT
+    assert classify({"source_records": 0, "unknown_target_records": 0}) == Status.NO_SOURCE
     print("PASS  Independent Manager and Worker loops, write priority, shared history lock and reload guards")
 
 
@@ -855,12 +857,12 @@ async def test_e2e_settling_scope():
     j._async_save_locked = AsyncMock()
     now = datetime.now(UTC)
     timeline_model = SimpleNamespace(current_rename_revision=lambda owner: owner)
-    def row(owner, age, status=const.STATUS_PENDING, retry_at=None):
+    def row(owner, age, status=Status.PENDING, retry_at=None):
         return {"registry_entry_id": owner, "timeline_event_id": owner,
                 "rename_timestamp": (now - timedelta(seconds=age)).isoformat(),
                 "status": status, "attempts": 0, "last_error": None, "next_retry_at": retry_at}
     j._entries = [row("ordinary", 10), row("rapid", 1.5), row("fixture", 1.5),
-                  row("retry", 10, const.STATUS_RETRY, (now + timedelta(seconds=60)).isoformat())]
+                  row("retry", 10, Status.RETRY, (now + timedelta(seconds=60)).isoformat())]
     j.diagnostic_delays = {"rapid": const.E2E_RAPID_SETTLING_DELAY,
                            "fixture": const.E2E_SETTLING_DELAY, "retry": const.E2E_SETTLING_DELAY}
     def event_by_id(owner):

@@ -1,15 +1,15 @@
 # Roadmap
 
-**Current source:** 0.9.5.16 (Advanced Reset submission fix, unreleased)
+**Current source:** 0.9.5.17 (internal cleanup and indexed diagnostics, unreleased)
 **Last stable packaged baseline:** 0.7.13  
-**Updated:** 2026-12-23
+**Updated:** 2026-12-24
 
 Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator, read-only Orphanic, shared history lock and diagnostics | Baseline accepted. Full safety validation remains open. |
-| 0.9.x | History ownership and aggregated Migrator Repairs | 0.9.5.16 CI #199 passed. Installed acceptance pending (ST-045). Ownership redesign pending. |
+| 0.9.x | History ownership and aggregated Migrator Repairs | 0.9.5.17 validation pending (ST-046). Ownership redesign pending. |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -41,8 +41,11 @@ See [CHANGELOG](CHANGELOG.md) for build details and [TESTS](TESTS.md) for CI and
 | 0.9.5.14 | Unified lifecycle registration and restart recovery in Journal v5. Existing Manager loop and independent Worker retained. |
 | 0.9.5.15 | Review and explicitly abandon identifiable unresolved migrations in the native metadata Reset Repair. |
 | 0.9.5.16 | Submit the acknowledged Advanced Reset directly without an intermediate menu. |
+| 0.9.5.17 | Reuse Timeline indexes, share status projections and consolidate repeated code. |
 
 **E2E audit (2026-12-16).** All seven groups passed with 16 verified fixture cleanups. Runtime fell from 473.306 s to 347.603 s (26.6% reduction), short of the 118.327 s target. Full Orphanic scans and asynchronous native recording dominate. Keep one suite with full verification. Further scan optimization and frontend timeout redesign are deferred. Any inventory query change requires equivalent counts and time bounds.
+
+**Audit follow-up (ST-045).** Review visibility of failed Delete metadata work with Repairs disabled. Profile initial Manager wake-up and reset stages before changing timing.
 
 **Deferred diagnostics.** Retain the 60-second heartbeat pending event-driven diagnostic updates and clean shutdown monitoring changes. Orphanic rename and deletion groups remain unimplemented.
 

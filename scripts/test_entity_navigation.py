@@ -501,7 +501,7 @@ def run_tests(component: Path) -> None:
     # Load and save the actual manager storage methods with isolated HA stubs.
     storage_nodes = [node for node in manager_ast.body
                      if isinstance(node, ast.AsyncFunctionDef)
-                     and node.name in {"async_load", "_async_save", "async_ignore", "async_unignore"}]
+                     and node.name in {"async_load", "_async_save", "async_ignore", "async_unignore", "_async_update_ignore"}]
     storage_scope = {"_LOGGER": logging.getLogger(__name__)}
     exec(compile(ast.Module(body=storage_nodes, type_ignores=[]), "<Ignore List store>", "exec"),
          storage_scope)
@@ -521,6 +521,7 @@ def run_tests(component: Path) -> None:
                                 _clear_pending=0,
                                 _store=SimpleNamespace(async_load=load, async_save=save))
         cache.sync_issue = lambda: issues.append(bool(cache._records))
+        cache._async_update_ignore = lambda ids, **kw: storage_scope["_async_update_ignore"](cache, ids, **kw)
         cache._async_save = lambda: storage_scope["_async_save"](cache)
         await storage_scope["async_load"](cache)
         assert cache._records == {} and cache._last_scan is None
@@ -728,12 +729,9 @@ def run_tests(component: Path) -> None:
 
     # Test the real read-only status projection and gate with isolated HA stubs.
     status_tree = ast.parse((component / "migrator" / "status.py").read_text(encoding="utf-8"))
-    constants_tree = ast.parse((component / "const.py").read_text(encoding="utf-8"))
-    status_scope = {"Counter": Counter, "DOMAIN": "entity_history_migrator",
-                    "ISSUE_PREFIX": "history_conflict_", "DELETION_ISSUE_FAMILY": "entity_deleted_"}
-    for node in constants_tree.body:
-        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id.startswith("STATUS_"):
-            status_scope[node.targets[0].id] = ast.literal_eval(node.value)
+    status_scope = {"Status": runpy.run_path(str(component / "enums.py"))["JournalStatus"],
+                    "DOMAIN": "entity_history_migrator", "ISSUE_PREFIX": "history_conflict_",
+                    "DELETION_ISSUE_FAMILY": "entity_deleted_"}
     issues = {}
     status_scope["ir"] = SimpleNamespace(async_get=lambda _: SimpleNamespace(issues=issues))
     nodes = [node for node in status_tree.body if isinstance(node, (ast.Assign, ast.FunctionDef))]
@@ -741,7 +739,8 @@ def run_tests(component: Path) -> None:
     current = [{"status": "ready", "ready_windows": 4}, {"status": "conflict"}, {"status": "failed"}]
     history = current + [{"status": "completed"}, {"status": "completed"}, {"status": "ignored"}, {"status": "no_source"}]
     requests = {}
-    journal = SimpleNamespace(healthy=True, current_entries=lambda _: current, entries=lambda: history,
+    journal = SimpleNamespace(healthy=True, status_counts=lambda _: (
+        Counter(r["status"] for r in current), Counter(r["status"] for r in history)),
                               deletion_request=lambda storage, event: requests.get((storage, event)))
     timeline = SimpleNamespace(deletion_events=lambda: [{"id": "delete-1"}])
     counts = status_scope["diagnostic_counts"](journal, timeline)

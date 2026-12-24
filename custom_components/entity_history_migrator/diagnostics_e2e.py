@@ -22,6 +22,7 @@ from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 
+from .diagnostics_tests import test_summary
 from .backends.influxdb_flux import CONF_INFLUXDB_ENTRY_ID, InfluxDBFluxBackend
 from .const import (
     CONF_BACKEND_CONFIG, DOMAIN, E2E_POLL_INTERVAL, E2E_RAPID_SETTLING_DELAY,
@@ -674,12 +675,8 @@ async def _async_run_e2e(hass, entry, trace, test):
         results[name] = result
         await trace.async_write(f"E2E run={run_id} {result['result']} test={name} "
                                 f"elapsed={result['elapsed_seconds']}s reason={result.get('reason', '-')}")
-    counts = {status: sum(row["result"] == status for row in results.values())
-              for status in ("PASS", "FAIL", "SKIP", "ERROR")}
-    status = next((value for value in ("ERROR", "FAIL", "SKIP") if counts[value]), "PASS")
-    summary = {"run_id": run_id, "test": test, "result": status, "total": len(results),
-               "passed": counts["PASS"], "failed": counts["FAIL"], "skipped": counts["SKIP"],
-               "errors": counts["ERROR"], "elapsed_seconds": round(monotonic() - started, 3),
-               "tests": results}
-    await trace.async_write(f"E2E run={run_id} DONE {status} passed={counts['PASS']}/{len(results)}")
+    summary = test_summary(test, run_id, results, started)
+    await trace.async_write(
+        f"E2E run={run_id} DONE {summary['result']} passed={summary['passed']}/{len(results)}"
+    )
     return summary

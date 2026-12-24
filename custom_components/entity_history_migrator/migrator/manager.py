@@ -13,15 +13,19 @@ from homeassistant.core import HomeAssistant
 
 from ..backends.base import HistoryBackend, LedgerEntry
 from ..const import (
-    CONF_MIGRATION_DELAY, DEFAULT_MIGRATION_DELAY,
-    DOMAIN, E2E_POLL_INTERVAL, INTER_JOB_DELAY, STATUS_ANALYZING,
-    STATUS_CONFLICT, STATUS_NO_SOURCE, STATUS_READY, VERSION, WORKER_POLL_INTERVAL,
+    CONF_MIGRATION_DELAY,
+    DEFAULT_MIGRATION_DELAY,
+    DOMAIN,
+    E2E_POLL_INTERVAL,
+    INTER_JOB_DELAY,
+    VERSION,
+    WORKER_POLL_INTERVAL,
 )
 from ..helpers import (
     async_history_operation, async_run_write as _async_run_write,
     claimed_job_current as _claimed_job_current,
 )
-from ..enums import RepairDecision
+from ..enums import JournalStatus as Status, RepairDecision
 from ..trace import TraceLog
 from .journal import JournalEntry, ProcessingJournal
 from .ledger import (
@@ -424,10 +428,10 @@ class MigratorManager:
     def _classify(result: AnalysisResult) -> str:
         """Classify the complete current timeline."""
         if result["unknown_target_records"] > 0:
-            return STATUS_CONFLICT
+            return Status.CONFLICT
         if result["source_records"] == 0:
-            return STATUS_NO_SOURCE
-        return STATUS_READY
+            return Status.NO_SOURCE
+        return Status.READY
 
     async def _async_process_analysis(self, job: JournalEntry) -> None:
         """Analyze one claimed revision while holding the shared history lock."""
@@ -439,7 +443,7 @@ class MigratorManager:
         if not timeline.monitoring_healthy:
             await journal.async_mark_failed(revision, "Monitoring coverage interrupted")
             return
-        if not _claimed_job_current(hass, timeline, journal, job, STATUS_ANALYZING):
+        if not _claimed_job_current(hass, timeline, journal, job, Status.ANALYZING):
             await journal.async_mark_superseded(revision)
             return
 

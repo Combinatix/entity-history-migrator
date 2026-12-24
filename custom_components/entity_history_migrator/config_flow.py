@@ -18,6 +18,7 @@ from .backends import describe_connection
 from .backends.influxdb_flux import (
     CONF_INFLUXDB_ENTRY_ID,
     InfluxConnectionSettings,
+    connection_fields,
     get_connection_settings,
     home_assistant_influxdb_entries,
     validate_connection_data,
@@ -44,12 +45,7 @@ def _connection_summary(settings: InfluxConnectionSettings | None) -> str:
     """Describe the inherited connection without exposing the token."""
     if settings is None:
         return "No linked Home Assistant InfluxDB v2 connection is available."
-    return (
-        f"URL: {settings['url']}\n"
-        f"Organization: {settings['organization']}\n"
-        f"Bucket: {settings['bucket']}\n"
-        f"Verify SSL: {'Yes' if settings['verify_ssl'] else 'No'}"
-    )
+    return "\n".join(connection_fields(settings))
 
 
 def _settling_delay_schema():

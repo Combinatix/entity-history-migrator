@@ -134,6 +134,18 @@ async def async_test_lock_contention(
     return result
 
 
+def test_summary(test, run_id, results, started):
+    counts = {status: sum(r["result"] == status for r in results.values())
+              for status in ("PASS", "FAIL", "SKIP", "ERROR")}
+    status = next((v for v in ("ERROR", "FAIL", "SKIP") if counts[v]), "PASS")
+    return {
+        "test": test, "run_id": run_id, "result": status, "total": len(results),
+        "passed": counts["PASS"], "failed": counts["FAIL"],
+        "skipped": counts["SKIP"], "errors": counts["ERROR"],
+        "elapsed_seconds": round(monotonic() - started, 3), "tests": results,
+    }
+
+
 async def async_run_diagnostics(hass, trace, test: str, hold_seconds: int, concurrent_tasks: int) -> ServiceResponse:
     """Run live-instance checks; retain the all-summary and single-test responses."""
     run_id = uuid4().hex[:12]
@@ -175,16 +187,10 @@ async def async_run_diagnostics(hass, trace, test: str, hold_seconds: int, concu
     if test != "all":
         return results[test]
 
-    counts = {status: sum(r["result"] == status for r in results.values())
-              for status in ("PASS", "FAIL", "SKIP", "ERROR")}
-    status = next((v for v in ("ERROR", "FAIL", "SKIP") if counts[v]), "PASS")
-    summary = {"test": "all", "run_id": run_id, "result": status,
-               "total": len(results), "passed": counts["PASS"], "failed": counts["FAIL"],
-               "skipped": counts["SKIP"], "errors": counts["ERROR"],
-               "elapsed_seconds": round(monotonic() - started, 3), "tests": results}
+    summary = test_summary(test, run_id, results, started)
     await trace.async_write(
-        f"TEST all run={run_id} {status} passed={counts['PASS']}/{len(results)} "
-        f"failed={counts['FAIL']} skipped={counts['SKIP']} errors={counts['ERROR']} "
+        f"TEST all run={run_id} {summary['result']} passed={summary['passed']}/{len(results)} "
+        f"failed={summary['failed']} skipped={summary['skipped']} errors={summary['errors']} "
         f"elapsed={summary['elapsed_seconds']}s"
     )
     return summary

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections import Counter
 from copy import deepcopy
 import asyncio
 import json
@@ -16,7 +17,11 @@ from uuid import uuid4
 
 def run_tests(component):
     enums = runpy.run_path(str(component / "enums.py"))
+    persisted = ("handled pending analyzing retry ready migrating completed conflict no_source "
+                 "failed superseded approved_merge approved_delete approved_custom_target ignored").split()
+    assert sorted(json.loads(json.dumps(list(enums["JournalStatus"])))) == sorted(persisted)
     scope = {
+        "Status": enums["JournalStatus"], "Counter": Counter,
         "RepairDecision": enums["RepairDecision"], "WorkerInstruction": enums["WorkerInstruction"],
         "deepcopy": deepcopy, "asyncio": asyncio, "json": json, "hashlib": hashlib, "uuid4": uuid4, "Any": Any, "datetime": datetime,
         "Literal": Literal, "NotRequired": NotRequired, "TypedDict": TypedDict,
@@ -45,10 +50,10 @@ def run_tests(component):
     # Current-format Journal admission and crash recovery without HA storage.
     execute(component / "const.py", lambda n:
             isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and
-            (t.id.startswith("STATUS_") or t.id == "JOURNAL_SCHEMA") for t in n.targets))
+            t.id == "JOURNAL_SCHEMA" for t in n.targets))
     execute(component / "migrator" / "journal.py", lambda n:
             (isinstance(n, ast.ClassDef) and n.name == "ProcessingJournal")
-            or (isinstance(n, ast.Assign) and any(isinstance(x, ast.Name) and x.id in {"_ACTIVE_STATUSES", "_MERGE_DISABLED"} for x in n.targets)))
+            or (isinstance(n, ast.Assign) and any(isinstance(x, ast.Name) and x.id in {"_JOURNAL_STATUSES", "_ACTIVE_STATUSES", "_MERGE_DISABLED"} for x in n.targets)))
 
     # Exercise the production Ledger audit filtering and write-plan admission
     # without any database or Home Assistant runtime.
@@ -241,13 +246,30 @@ def run_tests(component):
                                                 datetime.now(UTC).isoformat())
         await journal.async_reconcile(facts)
         assert await journal.async_claim_next(3600, facts) is None
+        # Repeated sensor reads must reuse counts without exposing mutable state.
+        current, history = journal.status_counts(facts)
+        assert current == {"pending": 1}
+        assert history == Counter(row["status"] for row in journal.entries())
+        current.clear()
+        history.clear()
+        cached = journal._counts
+        assert journal.status_counts(facts)[0] == {"pending": 1} and journal._counts is cached
         claim = await journal.async_claim_next(0, facts)
+        assert journal.status_counts(facts)[0] == {"analyzing": 1}
         assert claim["timeline_event_id"] == latest["id"] and claim["new_entity_id"] == "counter.last"
         await manager._async_process_request(claim)
         manager._async_process_analysis.assert_awaited_once_with(claim)
         await journal.async_load()
         await journal.async_reconcile(facts)
         assert journal.entries()[-1]["status"] == "pending"
+        assert journal.status_counts(facts)[0] == {"pending": 1}
+        snapshot = facts.grouped()
+        snapshot["owner"][-1]["event_type"] = "delete"
+        assert facts.current_rename_revision("owner") == latest["id"]
+        await facts.async_append_delete("owner", "counter.last", datetime.now(UTC).isoformat())
+        assert not journal.status_counts(facts)[0]  # Timeline changed before registration.
+        assert journal.status_counts(facts)[1] == Counter(r["status"] for r in journal.entries())
+        print("PASS  Stored status values, detached counts and Journal/Timeline invalidation")
         print("PASS  Four-event registration, deduplication, delayed claim and restart recovery")
 
         # Registration is append-only. Processing supersedes stale work.

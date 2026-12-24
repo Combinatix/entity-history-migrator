@@ -6,6 +6,7 @@ from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.const import EntityCategory
 
 from .const import DOMAIN
+from .helpers import orphanic_device_info
 from .orphanic.manager import OrphanicManager
 
 SCAN_INTERVAL = timedelta(seconds=5)
@@ -31,11 +32,7 @@ class OrphanicBlockedSensor(BinarySensorEntity):
     def __init__(self, entry, manager):
         self._manager = manager
         self._attr_unique_id = f"{entry.entry_id}_orphanic_blocked_by_migrator"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, f"{entry.entry_id}_orphanic")},
-            "name": "Orphanic",
-            "manufacturer": "Combinatix",
-        }
+        self._attr_device_info = orphanic_device_info(entry)
 
     async def async_update(self):
         reason = self._manager.blocked_reason

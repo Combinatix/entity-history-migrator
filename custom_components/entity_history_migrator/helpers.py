@@ -17,6 +17,15 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 
+def orphanic_device_info(entry) -> dict:
+    """Return fresh device metadata for all Orphanic platforms."""
+    return {
+        "identifiers": {(DOMAIN, f"{entry.entry_id}_orphanic")},
+        "name": "Orphanic",
+        "manufacturer": "Combinatix",
+    }
+
+
 def unit_classes(unit: str) -> set[str]:
     """Return every HA conversion class that recognizes this unit."""
     return {

@@ -2,6 +2,12 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.17 — 2026-12-24 — Internal cleanup and indexed diagnostics
+
+- Reuse the ordered Timeline index for restoration and grouping. Derive counts once per published Journal and Timeline snapshot for sensors and the scan gate.
+- Share JournalStatus string values, failure handling, deletion marker construction, Ignore List updates, Orphanic device information, connection fields, count queries and diagnostic summaries. Remove the unused Orphanic issue removal wrapper.
+- Keep existing schemas, identity strings, decision rules, scan intervals and cancellation handling. No new files.
+
 ## 0.9.5.16 — 2026-12-23 — Advanced Reset submission fix
 
 - Fix the unknown step on checked Submit by removing the second confirmation menu. Submit now starts the reviewed backup and reset once. The checkbox wording, reset scope and storage schemas are unchanged.

@@ -280,24 +280,6 @@ def _pending_deletion_record_count(
     return fallback
 
 
-def _append_deletion_intent(
-    backend: HistoryBackend,
-    event: TimelineEvent,
-    *,
-    decision: str,
-    record_count: int,
-    operation_id: str,
-) -> None:
-    """Persist the selected action before any per-segment work begins."""
-    kind = "deleted_keep_pending" if decision == "keep" else "deleted_delete_pending"
-    append_operation_marker(
-        backend, registry_entry_id=str(event["registry_entry_id"]),
-        timeline_event_id=str(event["id"]), operation_id=operation_id,
-        entity_id=str(event["entity_id"]), timestamp=str(event["event_timestamp"]),
-        marker=kind, record_count=record_count,
-    )
-
-
 def deletion_history_segments(
     backend: HistoryBackend,
     event: TimelineEvent,
@@ -356,7 +338,7 @@ def summarize_deletion_segments(
     }
 
 
-def _append_deletion_completion(
+def _append_deletion_marker(
     backend: HistoryBackend,
     event: TimelineEvent,
     *,
@@ -364,7 +346,7 @@ def _append_deletion_completion(
     total_records: int,
     operation_id: str,
 ) -> None:
-    """Record completion after all intervals have been processed."""
+    """Record intent or completion for the exact deletion event."""
     append_operation_marker(
         backend, registry_entry_id=str(event["registry_entry_id"]),
         timeline_event_id=str(event["id"]), operation_id=operation_id,
@@ -405,11 +387,12 @@ def keep_deletion_history(
         else count
     )
     if state is None:
-        _append_deletion_intent(
-            backend, event, decision="keep", record_count=total_records, operation_id=operation_id
+        _append_deletion_marker(
+            backend, event, decision_kind="deleted_keep_pending",
+            total_records=total_records, operation_id=operation_id,
         )
     # Keep does not change ownership, location or segment state.
-    _append_deletion_completion(
+    _append_deletion_marker(
         backend, event, decision_kind="deleted_keep_complete",
         total_records=total_records, operation_id=operation_id,
     )
@@ -477,8 +460,9 @@ def delete_deletion_history(
         else approved_count
     )
     if state is None:
-        _append_deletion_intent(
-            backend, event, decision="delete", record_count=total_records, operation_id=operation_id
+        _append_deletion_marker(
+            backend, event, decision_kind="deleted_delete_pending",
+            total_records=total_records, operation_id=operation_id,
         )
     evidence = backend.list_ledger_entries_by_operation(operation_id)
     intents = {row["marker"]: row["record_count"] for row in evidence
@@ -530,7 +514,7 @@ def delete_deletion_history(
             )
         )
 
-    _append_deletion_completion(
+    _append_deletion_marker(
         backend, event, decision_kind="deleted_delete_complete",
         total_records=total_records, operation_id=operation_id,
     )

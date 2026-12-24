@@ -22,3 +22,23 @@ class WorkerInstruction(StrEnum):
     KEEP_HISTORY = "keep"
     DELETE_HISTORY = "delete_history"
     MERGE = "merge"
+
+
+class JournalStatus(StrEnum):
+    """Lifecycle and Rename processing states persisted verbatim in Journal v5."""
+
+    HANDLED = "handled"
+    PENDING = "pending"
+    ANALYZING = "analyzing"
+    RETRY = "retry"
+    READY = "ready"
+    MIGRATING = "migrating"
+    COMPLETED = "completed"
+    CONFLICT = "conflict"
+    NO_SOURCE = "no_source"
+    FAILED = "failed"
+    SUPERSEDED = "superseded"
+    APPROVED_MERGE = "approved_merge"
+    APPROVED_DELETE = "approved_delete"
+    APPROVED_CUSTOM_TARGET = "approved_custom_target"
+    IGNORED = "ignored"

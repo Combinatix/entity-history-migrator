@@ -53,6 +53,16 @@ class InfluxConnectionSettings(TypedDict):
     verify_ssl: bool
 
 
+def connection_fields(settings: InfluxConnectionSettings) -> tuple[str, ...]:
+    """Only non-secret connection fields shared by both configuration views."""
+    return (
+        f"URL: {settings['url']}",
+        f"Organization: {settings['organization']}",
+        f"Bucket: {settings['bucket']}",
+        f"Verify SSL: {'Yes' if settings['verify_ssl'] else 'No'}",
+    )
+
+
 def home_assistant_influxdb_entries(hass: HomeAssistant) -> list[ConfigEntry]:
     """Return enabled Home Assistant InfluxDB v2 entries with connection data."""
     return [
@@ -287,10 +297,7 @@ class InfluxDBFluxBackend(HistoryBackend):
         """Connection information for the UI, without authentication data."""
         return (
             "Inherited from the Home Assistant InfluxDB integration.",
-            f"URL: {self.settings['url']}",
-            f"Organization: {self.settings['organization']}",
-            f"Bucket: {self.settings['bucket']}",
-            f"Verify SSL: {'Yes' if self.settings['verify_ssl'] else 'No'}",
+            *connection_fields(self.settings),
         )
 
     @property
@@ -340,14 +347,17 @@ class InfluxDBFluxBackend(HistoryBackend):
         start: str,
         stop: str,
     ) -> tuple[int, set[str]]:
+        return self._count(entity_id, _flux_time(start), _flux_time(stop))
+
+    def _count(self, entity_id: str, start: str, stop: str | None) -> tuple[int, set[str]]:
         client = self._new_client()
         try:
             tables = client.query_api().query(
                 _count_query(
                     self.settings["bucket"],
                     entity_id,
-                    start=_flux_time(start),
-                    stop=_flux_time(stop),
+                    start=start,
+                    stop=stop,
                 ),
                 org=self.settings["organization"],
             )
@@ -384,21 +394,7 @@ class InfluxDBFluxBackend(HistoryBackend):
             client.close()
 
     def count_all_history(self, entity_id: str) -> int:
-        client = self._new_client()
-        try:
-            tables = client.query_api().query(
-                _count_query(
-                    self.settings["bucket"],
-                    entity_id,
-                    start=_EPOCH,
-                    stop=None,
-                ),
-                org=self.settings["organization"],
-            )
-            total, _ = _count_records_and_units(tables)
-            return total
-        finally:
-            client.close()
+        return self._count(entity_id, _EPOCH, None)[0]
 
     def history_time_bounds(
         self, entity_id: str

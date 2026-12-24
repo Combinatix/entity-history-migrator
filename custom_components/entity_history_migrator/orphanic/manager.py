@@ -258,37 +258,34 @@ class OrphanicManager:
 
     async def async_ignore(self, entity_ids: list[str]) -> bool:
         """Add currently detected orphan IDs to the independent ignore list."""
-        async with self._state_lock:
-            selected = set(entity_ids)
-            if self._clear_pending or not selected or not selected.issubset(set(self._records) - self._ignored):
-                return False
-            previous = set(self._ignored)
-            self._ignored.update(selected)
-            try:
-                await self._async_save()
-            except Exception:
-                self._ignored = previous
-                raise
-            self.sync_issue()
-        await self._async_trace(f"IGNORE count={len(selected)} ids={','.join(sorted(selected))}")
-        return True
+        return await self._async_update_ignore(entity_ids, remove=False)
 
     async def async_unignore(self, entity_ids: list[str]) -> bool:
-        """Remove selected ignored IDs; a new scan can expose them again."""
+        """Remove ignored IDs and request a new scan."""
+        return await self._async_update_ignore(entity_ids, remove=True)
+
+    async def _async_update_ignore(self, entity_ids: list[str], *, remove: bool) -> bool:
+        selected = set(entity_ids)
         async with self._state_lock:
-            selected = set(entity_ids)
-            if not selected or not selected.issubset(self._ignored):
-                return False
-            previous = set(self._ignored)
-            self._ignored.difference_update(selected)
+            previous = self._ignored
+            if remove:
+                if not selected or not selected <= previous:
+                    return False
+                self._ignored = previous - selected
+            else:
+                if self._clear_pending or not selected or not selected.issubset(self._records) or not selected.isdisjoint(previous):
+                    return False
+                self._ignored = previous | selected
             try:
                 await self._async_save()
             except Exception:
                 self._ignored = previous
                 raise
             self.sync_issue()
-        self.request_scan()
-        await self._async_trace(f"REMOVE IGNORE count={len(selected)} ids={','.join(sorted(selected))}")
+        if remove:
+            self.request_scan()
+        action = "REMOVE IGNORE" if remove else "IGNORE"
+        await self._async_trace(f"{action} count={len(selected)} ids={','.join(sorted(selected))}")
         return True
 
     async def async_clear_records(self, entity_ids: list[str]) -> bool:
@@ -306,6 +303,3 @@ class OrphanicManager:
             self.sync_issue()
         await self._async_trace(f"CLEAR RECORDS count={len(selected)} ids={','.join(sorted(selected))}")
         return True
-
-    def remove_issue(self) -> None:
-        ir.async_delete_issue(self.hass, DOMAIN, _ISSUE_ID)

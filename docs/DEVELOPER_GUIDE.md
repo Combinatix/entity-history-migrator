@@ -1,12 +1,12 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.5.16 · **Updated:** 2026-12-23
+**Source candidate:** 0.9.5.17 · **Updated:** 2026-12-24
 
 Technical reference for the current source, architectural constraints and planned design. [ROADMAP](../ROADMAP.md) owns milestone status; [TESTS](../TESTS.md) owns evidence; [CONTRIBUTING](../CONTRIBUTING.md) owns development policy. The three parts below distinguish implemented behavior, architectural rules and planned or open work.
 
 ## Current Architecture
 
-This part describes the implemented 0.9.5.16 source. Design constraints and future behavior are documented separately below.
+This part describes the implemented 0.9.5.17 source. Design constraints and future behavior are documented separately below.
 
 ### Architecture
 
@@ -125,7 +125,9 @@ Worker entry point is `async_worker(...)`. The existing execution functions `asy
 4. Approved resolution of deleted entity history.
 Manager admits analysis under the shared history lock only when no currently executable write or queued deletion decision takes precedence. The read-only Journal admission check reuses the actual write candidate predicate. This preserves existing priority at admission, not a globally atomic scheduling snapshot: newly approved work during analysis waits and is revalidated. Merge is disabled in UI, admission and execution for this candidate.
 
-Shared interface enums live in `enums.py`. `RepairDecision` represents Migrator user choices (`KEEP`, `DELETE`, `ARCHIVE`, `IGNORE`, `MERGE`); each Repair accepts only its supported subset. Conflict decisions still map to the existing Journal resolution statuses at the Repair boundary; future centralized decision policies remain deferred. `WorkerInstruction` represents admitted execution: `MIGRATE` (`ready`), `DELETE_CONFLICT_AND_MIGRATE` (`delete`), `ARCHIVE_AND_MIGRATE` (`custom_target`), `KEEP_HISTORY` (`keep`), `DELETE_HISTORY` (`delete_history`, runtime-only), and disabled `MERGE` (`merge`). The existing `DeletionRequest.decision` remains a plain `keep` or `delete` value; Worker maps that approved decision to a separate instruction and validates the pair before invoking Ledger execution. `JournalEntry.write_operation` remains the original plain string, with context-specific admission and restart recovery. No new persistent fields or status enums. Invalid stored deletion decisions block Journal load; invalid interrupted migration instructions retain the failed outcome. Manager and Worker share `OwnershipTimelineError` from `migrator/ownership.py`; Timeline storage and failure handling are unchanged. Standard HA engine logger categories are `.engine.manager` and `.engine.worker`; Registry logging and TraceLog retain their existing categories and formats.
+Shared interface enums live in `enums.py`. `RepairDecision` represents Migrator user choices (`KEEP`, `DELETE`, `ARCHIVE`, `IGNORE`, `MERGE`); each Repair accepts only its supported subset. Conflict decisions still map to the existing Journal resolution statuses at the Repair boundary; future centralized decision policies remain deferred. `WorkerInstruction` represents admitted execution: `MIGRATE` (`ready`), `DELETE_CONFLICT_AND_MIGRATE` (`delete`), `ARCHIVE_AND_MIGRATE` (`custom_target`), `KEEP_HISTORY` (`keep`), `DELETE_HISTORY` (`delete_history`, runtime-only), and disabled `MERGE` (`merge`). The existing `DeletionRequest.decision` remains a plain `keep` or `delete` value; Worker maps that approved decision to a separate instruction and validates the pair before invoking Ledger execution. `JournalEntry.write_operation` remains the original plain string, with context-specific admission and restart recovery. JournalStatus is a shared StrEnum with the same 15 persisted strings. Deletion requests retain their own status vocabulary. Invalid stored deletion decisions block Journal load; invalid interrupted migration instructions retain the failed outcome. Manager and Worker share `OwnershipTimelineError` from `migrator/ownership.py`; Timeline storage and failure handling are unchanged. Standard HA engine logger categories are `.engine.manager` and `.engine.worker`; Registry logging and TraceLog retain their existing categories and formats.
+
+Timeline publishes its per-owner index in timestamp order. Restore lookup checks the immediate successor in that index. Grouped results remain detached. Journal.status_counts returns copies of two small counters for current Rename revisions and retained history. Publication of a Journal snapshot invalidates them, as does a change to the in-memory Timeline revision token. Sensors and the Orphanic gate reuse these counts. HA issues and deletion decisions are still checked live.
 
 Idle poll: 5 s; inter-job delay: 1 s; rename settling delay: 0–3600 s (default 60).
 

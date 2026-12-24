@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
@@ -21,24 +22,9 @@ from ..const import (
     JOURNAL_STORAGE_VERSION,
     RETRY_BASE_SECONDS,
     RETRY_MAX_SECONDS,
-    STATUS_ANALYZING,
-    STATUS_APPROVED_CUSTOM_TARGET,
-    STATUS_APPROVED_DELETE,
-    STATUS_APPROVED_MERGE,
-    STATUS_CONFLICT,
-    STATUS_FAILED,
-    STATUS_COMPLETED,
-    STATUS_MIGRATING,
-    STATUS_NO_SOURCE,
-    STATUS_IGNORED,
-    STATUS_HANDLED,
-    STATUS_PENDING,
-    STATUS_READY,
-    STATUS_RETRY,
-    STATUS_SUPERSEDED,
 )
 from .timeline import EntityTimeline, TimelineEvent
-from ..enums import RepairDecision, WorkerInstruction
+from ..enums import JournalStatus as Status, RepairDecision, WorkerInstruction
 from .ownership import GapCheck
 
 if TYPE_CHECKING:
@@ -47,10 +33,11 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__.replace('.migrator.', '.engine.'))
 
+_JOURNAL_STATUSES = frozenset(Status)
 _ACTIVE_STATUSES = frozenset({
-    STATUS_PENDING, STATUS_ANALYZING, STATUS_READY, STATUS_MIGRATING,
-    STATUS_APPROVED_CUSTOM_TARGET, STATUS_APPROVED_DELETE, STATUS_APPROVED_MERGE,
-    STATUS_RETRY, STATUS_CONFLICT,
+    Status.PENDING, Status.ANALYZING, Status.READY, Status.MIGRATING,
+    Status.APPROVED_CUSTOM_TARGET, Status.APPROVED_DELETE, Status.APPROVED_MERGE,
+    Status.RETRY, Status.CONFLICT,
 })
 _MERGE_DISABLED = "Merge is disabled in this development build"
 
@@ -173,10 +160,7 @@ class ProcessingJournal:
                or not isinstance(item.get("timeline_event_id"), str) or not item["timeline_event_id"]
                or type(item.get("attempts")) is not int or item["attempts"] < 0
                or "last_error" not in item or not isinstance(item["last_error"], (str, type(None)))
-               or item.get("status") not in _ACTIVE_STATUSES | {
-                   STATUS_SUPERSEDED, STATUS_COMPLETED, STATUS_NO_SOURCE, STATUS_IGNORED,
-                   STATUS_FAILED, STATUS_HANDLED,
-               }
+               or item.get("status") not in _JOURNAL_STATUSES
                or (item.get("write_attempts") and not item.get("operation_id"))
                for item in raw_entries):
             raise ValueError("Invalid current-format migration operation identity")
@@ -186,6 +170,7 @@ class ProcessingJournal:
         if any(item.get("decision") not in (RepairDecision.DELETE, RepairDecision.KEEP)
                for item in requests):
             raise ValueError("Invalid current-format deletion decision")
+        self._counts = None
         self._entries = raw_entries
         self._deletion_requests = requests
         self._gap_checks = checks
@@ -219,41 +204,41 @@ class ProcessingJournal:
                 entry = dict(row) if row is not None else self._new_entry(event)
                 entries.append(entry)
                 if event["event_type"] != "rename":
-                    if entry["status"] not in {STATUS_PENDING, STATUS_ANALYZING, STATUS_HANDLED, STATUS_FAILED} or entry.get("write_attempts"):
+                    if entry["status"] not in {Status.PENDING, Status.ANALYZING, Status.HANDLED, Status.FAILED} or entry.get("write_attempts"):
                         raise ValueError("Invalid lifecycle request state")
-                    if entry["status"] == STATUS_ANALYZING:
-                        entry["status"] = STATUS_PENDING
+                    if entry["status"] == Status.ANALYZING:
+                        entry["status"] = Status.PENDING
                     continue
                 context = self._rename_context(event)
                 if any(entry.get(key, value) != value for key, value in context.items()):
                     raise ValueError("Journal rename does not match Timeline")
-                if entry["status"] == STATUS_HANDLED:
+                if entry["status"] == Status.HANDLED:
                     raise ValueError("Rename cannot use the lifecycle-only handled status")
-                if entry["status"] not in {STATUS_PENDING, STATUS_SUPERSEDED} and not context.keys() <= entry.keys():
+                if entry["status"] not in {Status.PENDING, Status.SUPERSEDED} and not context.keys() <= entry.keys():
                     raise ValueError("Missing rename context")
                 if timeline.current_rename_revision(event["registry_entry_id"]) != event["id"]:
                     if entry["status"] in _ACTIVE_STATUSES:
-                        entry["status"] = STATUS_SUPERSEDED
+                        entry["status"] = Status.SUPERSEDED
                         entry["next_retry_at"] = None
                     continue
 
-                if entry["status"] == STATUS_ANALYZING:
-                    entry["status"] = STATUS_PENDING
+                if entry["status"] == Status.ANALYZING:
+                    entry["status"] = Status.PENDING
                     entry["last_error"] = (
                         "Recovered after Home Assistant restart while analyzing"
                     )
                     entry["next_retry_at"] = None
 
-                if entry["status"] == STATUS_MIGRATING:
+                if entry["status"] == Status.MIGRATING:
                     # Do not guess which write step completed before a crash.
                     # Restore the approved operation and let the writer infer
                     # progress from verified source/target counts in the DB.
                     operation = entry.get("write_operation")
                     entry["status"] = {
-                        WorkerInstruction.MIGRATE: STATUS_READY,
-                        WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE: STATUS_APPROVED_DELETE,
-                        WorkerInstruction.ARCHIVE_AND_MIGRATE: STATUS_APPROVED_CUSTOM_TARGET,
-                    }.get(operation, STATUS_FAILED)
+                        WorkerInstruction.MIGRATE: Status.READY,
+                        WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE: Status.APPROVED_DELETE,
+                        WorkerInstruction.ARCHIVE_AND_MIGRATE: Status.APPROVED_CUSTOM_TARGET,
+                    }.get(operation, Status.FAILED)
                     entry["last_error"] = (
                         "Recovered after Home Assistant restart while migrating"
                     )
@@ -291,13 +276,13 @@ class ProcessingJournal:
                 owner = event["registry_entry_id"]
                 if event["event_type"] == "rename":
                     if timeline.current_rename_revision(owner) != event["id"]:
-                        entries[index] = {**row, "status": STATUS_SUPERSEDED, "next_retry_at": None}
+                        entries[index] = {**row, "status": Status.SUPERSEDED, "next_retry_at": None}
                         changed = True
                         continue
                     delay = (self.diagnostic_delays or {}).get(owner, settling_delay_seconds)
                     if datetime.fromisoformat(event["event_timestamp"]) > now - timedelta(seconds=delay):
                         continue
-                if selected is not None or row["status"] not in {STATUS_PENDING, STATUS_RETRY}:
+                if selected is not None or row["status"] not in {Status.PENDING, Status.RETRY}:
                     continue
                 retry_at = row.get("next_retry_at")
                 if retry_at and datetime.fromisoformat(retry_at) > now:
@@ -313,7 +298,7 @@ class ProcessingJournal:
             entry = entries[index] = dict(entries[index])
             if event["event_type"] == "rename":
                 entry.update(self._rename_context(event))
-            entry["status"] = STATUS_ANALYZING
+            entry["status"] = Status.ANALYZING
             entry["attempts"] += 1
             entry["last_error"] = None
             entry["next_retry_at"] = None
@@ -339,11 +324,11 @@ class ProcessingJournal:
     def has_write_work(self, timeline: EntityTimeline, write_enabled: bool, storage_identity: str) -> bool:
         """Preserve write-before-analysis admission without claiming a Worker job."""
         if write_enabled and (
-            any(entry["status"] == STATUS_MIGRATING for entry in self.current_entries(timeline))
+            any(entry["status"] == Status.MIGRATING for entry in self.current_entries(timeline))
             or any(self._write_candidates(timeline, status, operation) for status, operation in (
-                (STATUS_APPROVED_CUSTOM_TARGET, WorkerInstruction.ARCHIVE_AND_MIGRATE),
-                (STATUS_APPROVED_DELETE, WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE),
-                (STATUS_READY, WorkerInstruction.MIGRATE),
+                (Status.APPROVED_CUSTOM_TARGET, WorkerInstruction.ARCHIVE_AND_MIGRATE),
+                (Status.APPROVED_DELETE, WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE),
+                (Status.READY, WorkerInstruction.MIGRATE),
             ))
         ):
             return True
@@ -357,9 +342,9 @@ class ProcessingJournal:
             return None
         operation = WorkerInstruction(operation)
         expected_status = {
-            WorkerInstruction.MIGRATE: STATUS_READY,
-            WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE: STATUS_APPROVED_DELETE,
-            WorkerInstruction.ARCHIVE_AND_MIGRATE: STATUS_APPROVED_CUSTOM_TARGET,
+            WorkerInstruction.MIGRATE: Status.READY,
+            WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE: Status.APPROVED_DELETE,
+            WorkerInstruction.ARCHIVE_AND_MIGRATE: Status.APPROVED_CUSTOM_TARGET,
         }.get(operation)
         if expected_status is None or expected_status != status:
             raise ValueError("Unsupported or mismatched migration instruction")
@@ -374,7 +359,7 @@ class ProcessingJournal:
             selected = min(candidates, key=lambda item: item["rename_timestamp"])
             entries = [dict(item) for item in self._entries]
             entry = self._find(selected["timeline_event_id"], entries)
-            entry["status"] = STATUS_MIGRATING
+            entry["status"] = Status.MIGRATING
             entry["write_operation"] = operation.value
             entry.setdefault("operation_id", str(uuid4()))
             entry["module"] = "migrator"
@@ -394,16 +379,16 @@ class ProcessingJournal:
             return deepcopy(entry)
 
     async def async_claim_ready_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
-        return await self._async_claim_write(timeline, STATUS_READY, WorkerInstruction.MIGRATE)
+        return await self._async_claim_write(timeline, Status.READY, WorkerInstruction.MIGRATE)
 
     async def async_claim_merge_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
         return None  # Merge is disabled in this development build.
 
     async def async_claim_delete_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
-        return await self._async_claim_write(timeline, STATUS_APPROVED_DELETE, WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE)
+        return await self._async_claim_write(timeline, Status.APPROVED_DELETE, WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE)
 
     async def async_claim_custom_target_for_write(self, timeline: EntityTimeline) -> JournalEntry | None:
-        return await self._async_claim_write(timeline, STATUS_APPROVED_CUSTOM_TARGET, WorkerInstruction.ARCHIVE_AND_MIGRATE)
+        return await self._async_claim_write(timeline, Status.APPROVED_CUSTOM_TARGET, WorkerInstruction.ARCHIVE_AND_MIGRATE)
 
     async def async_mark_write_completed(
         self,
@@ -418,14 +403,14 @@ class ProcessingJournal:
                 timeline.current_rename_revision(entry["registry_entry_id"])
                 != timeline_event_id
             ):
-                entry["status"] = STATUS_SUPERSEDED
+                entry["status"] = Status.SUPERSEDED
                 entry["last_error"] = (
                     "Write completed after a newer rename revision appeared"
                 )
                 await self._async_save_locked(entries=entries)
                 return False
 
-            entry["status"] = STATUS_COMPLETED
+            entry["status"] = Status.COMPLETED
             entry["last_error"] = None
             entry["next_retry_at"] = None
             entry["write_completed_at"] = datetime.now(UTC).isoformat()
@@ -438,15 +423,7 @@ class ProcessingJournal:
         error: str,
     ) -> None:
         """Persist a write failure without automatic retry."""
-        async with self._lock:
-            entries = [dict(item) for item in self._entries]
-            entry = self._find(timeline_event_id, entries)
-            if entry["status"] == STATUS_SUPERSEDED:
-                return
-            entry["status"] = STATUS_FAILED
-            entry["last_error"] = f"Write failed: {error}"
-            entry["next_retry_at"] = None
-            await self._async_save_locked(entries=entries)
+        await self.async_mark_failed(timeline_event_id, f"Write failed: {error}")
 
     async def async_finish(
         self,
@@ -461,7 +438,7 @@ class ProcessingJournal:
             entries = [dict(item) for item in self._entries]
             entry = self._find(timeline_event_id, entries)
 
-            if entry["status"] == STATUS_SUPERSEDED:
+            if entry["status"] == Status.SUPERSEDED:
                 return False
 
             entry["status"] = status
@@ -514,18 +491,18 @@ class ProcessingJournal:
         async with self._lock:
             entries = [dict(item) for item in self._entries]
             entry = self._find(timeline_event_id, entries)
-            entry["status"] = STATUS_SUPERSEDED
+            entry["status"] = Status.SUPERSEDED
             entry["next_retry_at"] = None
             await self._async_save_locked(entries=entries)
 
     async def async_mark_handled(self, event_ids: set[str], *, startup: bool = False) -> None:
         """Finish lifecycle handling only. Keep/Delete approvals have their own state."""
-        eligible = {STATUS_PENDING, STATUS_ANALYZING}
+        eligible = {Status.PENDING, Status.ANALYZING}
         if startup:
-            eligible.add(STATUS_FAILED)
+            eligible.add(Status.FAILED)
         async with self._lock:
             entries = [
-                {**row, "status": STATUS_HANDLED, "last_error": None}
+                {**row, "status": Status.HANDLED, "last_error": None}
                 if row["timeline_event_id"] in event_ids and row["status"] in eligible
                 else row for row in self._entries
             ]
@@ -534,7 +511,7 @@ class ProcessingJournal:
 
     def has_pending_lifecycle(self, timeline: EntityTimeline) -> bool:
         """Keep scans and diagnostic fixtures behind deferred lifecycle handling."""
-        return any(row["status"] in {STATUS_PENDING, STATUS_ANALYZING}
+        return any(row["status"] in {Status.PENDING, Status.ANALYZING}
                    and timeline.event_by_id(row["timeline_event_id"])["event_type"] != "rename"
                    for row in self._entries)
 
@@ -548,7 +525,7 @@ class ProcessingJournal:
             entries = [dict(item) for item in self._entries]
             entry = self._find(timeline_event_id, entries)
 
-            if entry["status"] == STATUS_SUPERSEDED:
+            if entry["status"] == Status.SUPERSEDED:
                 return 0, datetime.now(UTC).isoformat()
 
             # attempts increments when claimed: 1=>30s, 2=>60s, 3=>120s...
@@ -556,7 +533,7 @@ class ProcessingJournal:
             delay = min(RETRY_BASE_SECONDS * (2**exponent), RETRY_MAX_SECONDS)
             retry_at = datetime.now(UTC) + timedelta(seconds=delay)
 
-            entry["status"] = STATUS_RETRY
+            entry["status"] = Status.RETRY
             entry["last_error"] = error
             entry["next_retry_at"] = retry_at.isoformat()
             await self._async_save_locked(entries=entries)
@@ -567,9 +544,9 @@ class ProcessingJournal:
         async with self._lock:
             entries = [dict(item) for item in self._entries]
             entry = self._find(timeline_event_id, entries)
-            if entry["status"] == STATUS_SUPERSEDED:
+            if entry["status"] == Status.SUPERSEDED:
                 return
-            entry["status"] = STATUS_FAILED
+            entry["status"] = Status.FAILED
             entry["last_error"] = error
             entry["next_retry_at"] = None
             await self._async_save_locked(entries=entries)
@@ -585,14 +562,14 @@ class ProcessingJournal:
     ) -> int:
         """Resolve current conflict revisions in one atomic journal save."""
         if resolution not in {
-            STATUS_APPROVED_CUSTOM_TARGET,
-            STATUS_APPROVED_DELETE,
-            STATUS_IGNORED,
+            Status.APPROVED_CUSTOM_TARGET,
+            Status.APPROVED_DELETE,
+            Status.IGNORED,
         }:
             raise ValueError(f"Unsupported conflict resolution: {resolution}")
 
         if (
-            resolution == STATUS_APPROVED_CUSTOM_TARGET
+            resolution == Status.APPROVED_CUSTOM_TARGET
             and not custom_target_entity_id
         ):
             raise ValueError("Custom target resolution requires an entity_id")
@@ -607,7 +584,7 @@ class ProcessingJournal:
                 # A Repairs flow can remain open while another rename happens.
                 # Never approve a stale historical revision.
                 if (
-                    entry["status"] != STATUS_CONFLICT
+                    entry["status"] != Status.CONFLICT
                     or timeline.current_rename_revision(entry["registry_entry_id"])
                     != timeline_event_id
                 ):
@@ -617,7 +594,7 @@ class ProcessingJournal:
                 entry["last_error"] = None
                 entry["next_retry_at"] = None
                 entry["resolved_at"] = datetime.now(UTC).isoformat()
-                if resolution == STATUS_APPROVED_CUSTOM_TARGET:
+                if resolution == Status.APPROVED_CUSTOM_TARGET:
                     entry["custom_target_entity_id"] = custom_target_entity_id  # type: ignore[assignment]
                 else:
                     entry.pop("custom_target_entity_id", None)
@@ -632,15 +609,29 @@ class ProcessingJournal:
         """Return detached audit history."""
         return tuple(deepcopy(entry) for entry in self._entries)
 
+    @staticmethod
+    def _is_current(entry: JournalEntry, timeline: EntityTimeline) -> bool:
+        event_id = entry["timeline_event_id"]
+        owner = entry.get("registry_entry_id") or timeline.event_by_id(event_id)["registry_entry_id"]
+        return timeline.current_rename_revision(owner) == event_id
+
     def current_entries(self, timeline: EntityTimeline) -> tuple[JournalEntry, ...]:
-        """Return only latest revision entries for each registry entity."""
-        return tuple(
-            deepcopy(entry)
-            for entry in self._entries
-            if timeline.current_rename_revision(
-                entry.get("registry_entry_id") or timeline.event_by_id(entry["timeline_event_id"])["registry_entry_id"]
-            ) == entry["timeline_event_id"]
-        )
+        """Expose detached current Rename revisions."""
+        return tuple(deepcopy(row) for row in self._entries if self._is_current(row, timeline))
+
+    _counts: tuple[object, Counter, Counter] | None = None
+
+    def status_counts(self, timeline: EntityTimeline) -> tuple[Counter, Counter]:
+        """Share counts across sensors until either published snapshot changes."""
+        if self._counts is None or self._counts[0] is not timeline.revision:
+            current, history = Counter(), Counter()
+            for row in self._entries:
+                history[row["status"]] += 1
+                if self._is_current(row, timeline):
+                    current[row["status"]] += 1
+            self._counts = timeline.revision, current, history
+        _, current, history = self._counts
+        return current.copy(), history.copy()
 
     def summary(self, timeline: EntityTimeline) -> dict[str, int]:
         """Return HA diagnostic counters for current revisions only."""
@@ -657,28 +648,28 @@ class ProcessingJournal:
         for entry in self.current_entries(timeline):
             status = entry["status"]
 
-            if status in {STATUS_PENDING, STATUS_ANALYZING, STATUS_MIGRATING, STATUS_RETRY, STATUS_CONFLICT}:
+            if status in {Status.PENDING, Status.ANALYZING, Status.MIGRATING, Status.RETRY, Status.CONFLICT}:
                 result["queued"] += 1
 
-            if status == STATUS_CONFLICT:
+            if status == Status.CONFLICT:
                 result["conflicts"] += 1
-            elif status == STATUS_READY:
+            elif status == Status.READY:
                 result["ready"] += int(entry.get("ready_windows", 0))
                 result["no_source"] += int(entry.get("no_source_windows", 0))
             elif status in {
-                STATUS_APPROVED_CUSTOM_TARGET,
-                STATUS_APPROVED_DELETE,
-                STATUS_APPROVED_MERGE,
+                Status.APPROVED_CUSTOM_TARGET,
+                Status.APPROVED_DELETE,
+                Status.APPROVED_MERGE,
             }:
                 result["approved"] += 1
-            elif status == STATUS_IGNORED:
+            elif status == Status.IGNORED:
                 result["ignored"] += 1
-            elif status == STATUS_NO_SOURCE:
+            elif status == Status.NO_SOURCE:
                 result["no_source"] += max(
                     1,
                     int(entry.get("no_source_windows", 0)),
                 )
-            elif status == STATUS_FAILED:
+            elif status == Status.FAILED:
                 result["failed"] += 1
 
         return result
@@ -691,7 +682,7 @@ class ProcessingJournal:
         return tuple(
             entry
             for entry in self.current_entries(timeline)
-            if entry["status"] == STATUS_CONFLICT
+            if entry["status"] == Status.CONFLICT
         )
 
     def deletion_request(
@@ -774,7 +765,7 @@ class ProcessingJournal:
         return {
             "timeline_event_id": event["id"],
             "module": "migrator",
-            "status": STATUS_PENDING,
+            "status": Status.PENDING,
             "attempts": 0,
             "last_error": None,
         }
@@ -827,6 +818,7 @@ class ProcessingJournal:
         except BaseException:
             self._storage_failed = True
             raise
+        self._counts = None
         self._entries = state["entries"]
         self._gap_checks = state["gap_checks"]
         self._deletion_requests = state["deletion_requests"]

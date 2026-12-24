@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
+from .helpers import orphanic_device_info
 from .orphanic.manager import OrphanicManager
 
 
@@ -41,11 +42,7 @@ class OrphanicScanButton(ButtonEntity):
     def __init__(self, entry: ConfigEntry, manager: OrphanicManager) -> None:
         self._manager = manager
         self._attr_unique_id = f"{entry.entry_id}_orphanic_scan"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, f"{entry.entry_id}_orphanic")},
-            "name": "Orphanic",
-            "manufacturer": "Combinatix",
-        }
+        self._attr_device_info = orphanic_device_info(entry)
 
     async def async_press(self) -> None:
         """Queue a scan; a second press during a scan is ignored."""
@@ -67,11 +64,7 @@ class OrphanicClearScanButton(ButtonEntity):
     def __init__(self, entry: ConfigEntry, manager: OrphanicManager) -> None:
         self._manager = manager
         self._attr_unique_id = f"{entry.entry_id}_orphanic_clear_scan"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, f"{entry.entry_id}_orphanic")},
-            "name": "Orphanic",
-            "manufacturer": "Combinatix",
-        }
+        self._attr_device_info = orphanic_device_info(entry)
 
     async def async_press(self) -> None:
         """Invalidate the scan cache, including any in-flight scan."""

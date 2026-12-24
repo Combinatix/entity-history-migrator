@@ -14,13 +14,8 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
 from ..backends.base import HistoryBackend
-from ..const import (
-    DOMAIN,
-    STATUS_APPROVED_CUSTOM_TARGET,
-    STATUS_APPROVED_DELETE,
-    STATUS_IGNORED,
-)
-from ..enums import RepairDecision
+from ..const import DOMAIN
+from ..enums import JournalStatus as Status, RepairDecision
 from .journal import JournalEntry, ProcessingJournal
 from .ledger import (
     DeletionSegment,
@@ -484,9 +479,9 @@ class HistoryConflictRepairFlow(RepairsFlow):
     ) -> RepairsFlowResult:
         # Keep the existing Journal status contract and admission checks.
         resolution = {
-            RepairDecision.DELETE: STATUS_APPROVED_DELETE,
-            RepairDecision.ARCHIVE: STATUS_APPROVED_CUSTOM_TARGET,
-            RepairDecision.IGNORE: STATUS_IGNORED,
+            RepairDecision.DELETE: Status.APPROVED_DELETE,
+            RepairDecision.ARCHIVE: Status.APPROVED_CUSTOM_TARGET,
+            RepairDecision.IGNORE: Status.IGNORED,
         }.get(RepairDecision(decision))
         if resolution is None:
             raise ValueError(f"Unsupported conflict decision: {decision!r}")

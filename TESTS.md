@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-23 (0.9.5.16 Advanced Reset submission)
+**Last updated:** 2026-12-24 (0.9.5.17 internal cleanup)
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.16` (ST-045)
+**Feature-branch candidate:** `0.9.5.17` (ST-046)
 
 **Previous installed candidate:** `0.9.5.13` (ST-042, grouped E2E 14/14 PASS)
 
@@ -775,3 +775,13 @@ ST-045 (2026-12-23). **Local validation and CI PASS. Installed acceptance pendin
 Installed 0.9.5.15 reached the warning but failed on Submit. The advanced_confirm menu lacked its own handler. ST-044 mocked the menu builder and did not verify dispatch. The regression uses native HA form and menu builders, verifies step and option handlers, rejects missing or unchecked consent, checks the active-task guard, and requires one checked Submit to finish with one reset and one reload. A repeated submission cannot reuse the preview.
 
 Installed acceptance requires an independently verified database backup. Review the target and scope, submit only with explicit consent, and verify metadata backup, reload, compatible Ignore List and unchanged history. Lock Contention and grouped E2E remain pending.
+
+ST-045 follow-up (2026-12-24). Installed 0.9.5.16 completed Advanced Reset and reload. All 749 active identity and alias pairs matched the new baseline. Lock Contention passed and all seven E2E groups passed 14/14 in 375.805 s with 16 verified cleanups and 14 matched COPY/source DELETE checks. No independent full database comparison or backup restore. In a separate simulated database failure with deletion Repairs off, failed Delete metadata work was recorded but did not increment the Rename failure counter or block scanning. This behavior is unchanged in ST-046.
+
+### 0.9.5.17 — Internal cleanup and indexed diagnostics
+
+ST-046 (2026-12-24). **Local validation PASS. CI and installed acceptance pending.** Verify persisted status strings, detached snapshots, cache invalidation after either store changes, registration, duplicate handling, restoration, deletion markers, Ignore List rollback and UI identities. Compare diagnostic selections and summary formats.
+
+Local isolated comparison against 0.9.5.16 on the same historical data (119 Journal rows, 1,329 Timeline events). The four counters, current entries, grouped events and 199 restoration lookups agreed, including all 57 matches. Median of five samples for a full lookup sweep fell from 112.611 to 0.074 ms. Four count reads including one cold calculation fell from 51.027 to 0.084 ms per group (four groups per sample). These are method-level timings with in-memory historical rows, not a legacy loader, installed HA benchmark or prediction of E2E runtime.
+
+Installed checks pending. Verify normal reload from 0.9.5.16 without reset, unchanged device IDs and counter updates through lifecycle changes. Use an isolated bucket for deliberate writes.

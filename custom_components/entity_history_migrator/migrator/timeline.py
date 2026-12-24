@@ -44,6 +44,7 @@ class EntityTimeline:
             TIMELINE_STORAGE_VERSION,
             TIMELINE_STORAGE_KEY,
         )
+        self.revision = object()  # In-memory snapshot identity for derived counts.
         self._events: list[TimelineEvent] = []
         self._by_id: dict[str, TimelineEvent] = {}
         self._by_registry: dict[str, list[TimelineEvent]] = {}
@@ -58,6 +59,7 @@ class EntityTimeline:
         for event in self._events:
             if "registry_entry_id" in event:
                 index.setdefault(event["registry_entry_id"], []).append(event)
+        self.revision = object()
         self._by_registry = index
         self._by_id = {event["id"]: event for events in index.values() for event in events}
 
@@ -247,14 +249,8 @@ class EntityTimeline:
         boundary_estimated: bool = False,
     ) -> TimelineEvent:
         """Append one rename fact without rewriting previous lifecycle facts."""
-        event: TimelineEvent = {
-            "id": uuid4().hex,
-            "registry_entry_id": registry_entry_id,
-            "event_type": "rename",
-            "event_timestamp": event_timestamp,
-            "previous_entity_id": previous_entity_id,
-            "entity_id": entity_id,
-        }
+        event = self._opening_event(registry_entry_id, entity_id, event_timestamp, "rename")
+        event["previous_entity_id"] = previous_entity_id
         if boundary_estimated:
             event["boundary_estimated"] = True
         return await self._async_append(event)
@@ -268,13 +264,7 @@ class EntityTimeline:
         boundary_estimated: bool = False,
     ) -> TimelineEvent:
         """Append one deletion fact and close the current ownership interval."""
-        event: TimelineEvent = {
-            "id": uuid4().hex,
-            "registry_entry_id": registry_entry_id,
-            "event_type": "delete",
-            "event_timestamp": event_timestamp,
-            "entity_id": entity_id,
-        }
+        event = self._opening_event(registry_entry_id, entity_id, event_timestamp, "delete")
         if boundary_estimated:
             event["boundary_estimated"] = True
         return await self._async_append(event)
@@ -329,16 +319,7 @@ class EntityTimeline:
 
     def grouped(self) -> dict[str, tuple[TimelineEvent, ...]]:
         """Return all lifecycle events grouped by stable registry entry ID."""
-        groups: dict[str, list[TimelineEvent]] = {}
-        for item in self._events:
-            if "registry_entry_id" in item:
-                groups.setdefault(item["registry_entry_id"], []).append(dict(item))
-        return {
-            registry_entry_id: tuple(
-                sorted(items, key=lambda event: event["event_timestamp"])
-            )
-            for registry_entry_id, items in groups.items()
-        }
+        return {key: tuple(map(dict, events)) for key, events in self._by_registry.items()}
 
     def latest_event(self, registry_entry_id: str) -> TimelineEvent | None:
         """Return the latest lifecycle fact for one registry entry."""
@@ -349,7 +330,7 @@ class EntityTimeline:
         """Find the restore paired with this exact deletion, not a later deletion."""
         if deletion["event_type"] != "delete":
             return None
-        events = self.grouped().get(deletion["registry_entry_id"], ())
+        events = self._by_registry.get(deletion["registry_entry_id"], ())
         for index, event in enumerate(events[:-1]):
             if event["id"] == deletion["id"] and event["event_type"] == "delete":
                 following = events[index + 1]
