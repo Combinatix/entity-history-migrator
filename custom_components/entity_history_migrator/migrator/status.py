@@ -15,9 +15,9 @@ QUEUED_STATUSES = frozenset({
 })
 
 
-def diagnostic_counts(journal, timeline) -> dict[str, int]:
+def diagnostic_counts(eventor) -> dict[str, int]:
     """Count rename revisions, not windows; terminal totals from retained journal."""
-    current, history = journal.status_counts(timeline)
+    current, history = eventor.status_counts()
     return {
         "queued": sum(current[status] for status in QUEUED_STATUSES),
         "completed": history[Status.COMPLETED],
@@ -26,11 +26,11 @@ def diagnostic_counts(journal, timeline) -> dict[str, int]:
     }
 
 
-def blocking_reason(hass, journal, timeline, storage_identity: str) -> str | None:
+def blocking_reason(hass, eventor, storage_identity: str) -> str | None:
     """Conservative scan gate, without altering Migrator or relying on sensors."""
-    if not journal.healthy:
+    if not eventor.healthy:
         return "Journal storage failed; reload EHM"
-    current, _ = journal.status_counts(timeline)
+    current, _ = eventor.status_counts()
     queued = sum(current[status] for status in QUEUED_STATUSES)
     reasons = []
     if queued:
@@ -46,8 +46,8 @@ def blocking_reason(hass, journal, timeline, storage_identity: str) -> str | Non
     if issue_count:
         reasons.append(f"Open Migrator issues: {issue_count}")
     deletion_count = sum(
-        1 for event in timeline.deletion_events()
-        if (request := journal.deletion_request(storage_identity, str(event["id"])))
+        1 for event in eventor.deletion_events()
+        if (request := eventor.deletion_request(storage_identity, str(event["id"])))
         is not None and request["status"] in {"queued", "review", "failed"}
     )
     if deletion_count:

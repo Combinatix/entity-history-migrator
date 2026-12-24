@@ -1,6 +1,6 @@
 # Roadmap
 
-**Current source:** 0.9.5.17 (internal cleanup and indexed diagnostics, unreleased)
+**Current source:** 0.9.5.18 (Eventor phase 1, unreleased)
 **Last stable packaged baseline:** 0.7.13  
 **Updated:** 2026-12-24
 
@@ -9,7 +9,7 @@ Milestone scope and status. Approval rules: [CONTRIBUTING](CONTRIBUTING.md).
 | Version | Scope | Status |
 |---|---|---|
 | 0.8.x | Migrator, read-only Orphanic, shared history lock and diagnostics | Baseline accepted. Full safety validation remains open. |
-| 0.9.x | History ownership and aggregated Migrator Repairs | 0.9.5.17 CI #201 passed. Installed acceptance pending (ST-046). Ownership redesign pending. |
+| 0.9.x | History ownership and aggregated Migrator Repairs | 0.9.5.18 local validation passed. CI and installed acceptance pending (ST-047). Ownership redesign pending. |
 | 0.10.x | Orphanic history deletion using the shared Worker | Provisionally planned after 0.9.x |
 | 1.0.0 | First stable public release with both modules, including Orphanic Deletion | Pending both milestones and release validation |
 | 1.x | Maintenance and incremental improvements | Future |
@@ -42,6 +42,7 @@ See [CHANGELOG](CHANGELOG.md) for build details and [TESTS](TESTS.md) for CI and
 | 0.9.5.15 | Review and explicitly abandon identifiable unresolved migrations in the native metadata Reset Repair. |
 | 0.9.5.16 | Submit the acknowledged Advanced Reset directly without an intermediate menu. |
 | 0.9.5.17 | Reuse Timeline indexes, share status projections and consolidate repeated code. |
+| 0.9.5.18 | Introduce Eventor as the shared interface to two independent stores (ST-047). |
 
 **E2E audit (2026-12-16).** All seven groups passed with 16 verified fixture cleanups. Runtime fell from 473.306 s to 347.603 s (26.6% reduction), short of the 118.327 s target. Full Orphanic scans and asynchronous native recording dominate. Keep one suite with full verification. Further scan optimization and frontend timeout redesign are deferred. Any inventory query change requires equivalent counts and time bounds.
 
@@ -61,27 +62,11 @@ Handle ownership on Create, Rename and Restore. Resolve target conflicts before 
 
 Design the replacement OA from actual callers. See [ownership analysis design](docs/DEVELOPER_GUIDE.md#ownership-analysis-design--open) for the agreed boundaries and open interface decisions. Review exact timestamp comparison improvements separately. Obtain approval of the concrete design, scope and version before any implementation.
 
-#### Migrator workflow review — current and target (2026-12-23)
+#### Migrator workflow review — current and target (2026-12-24)
 
-**AS-IS — Rename workflow (0.9.5.14)**
+**AS-IS — 0.9.5.18**
 
-```mermaid
-flowchart TD
-    E["Registry Event"] --> L["Registry Listener"]
-    L --> T["Timeline"]
-    L -->|After Timeline save| JP["Journal: pending"]
-    JP --> HA["History Analysis"]
-    HA --> LG["Logic / Classification"]
-    LG --> JA["Journal: analysis result + status"]
-    JA -->|ready| R["Ready"]
-    JA -->|no_source| N["No source — finished"]
-    JA -->|conflict| P["Repair / Decision"]
-    P --> JD["Journal: resolution"]
-    classDef store fill:#e8f1ff,stroke:#3b82f6,color:#172554
-    class T,JP,JA,JD store
-```
-
-The Listener registers all four event types in Journal after Timeline persistence. The Manager polls for eligible requests. Rename still saves analysis and classification together. Splitting those stages and changing ownership policy remain future work.
+The Listener captures and serializes changes. Eventor saves each fact to Timeline before registering its pending Journal request. The independent Manager and Worker use Eventor to access the queue. Rename analysis and classification still share one save.
 
 | Lifecycle event | Current Manager processing |
 |---|---|
@@ -95,61 +80,58 @@ The Listener registers all four event types in Journal after Timeline persistenc
 ```mermaid
 flowchart TD
     subgraph BG[" "]
-        RE[Registry Event]
-
-        subgraph RL[Registry Listener]
-            EC[Event Capture]
-            ER[Event Registration]
-            EC --> ER
-        end
-
-        subgraph M[Manager]
-            PL[Processing Loop]
-            A[Analyze]
-            L[Logic]
-            AP[Automatic Process]
-            RD[Repair / Decision]
-
-            PL --> A
-            A --> L
-            L -->|Automatic| AP
-            L -->|User decision| RD
-        end
-
-        RE --> EC
-        EC -. Write event .-> TL[Timeline]
-        ER -. Create pending request .-> J[Journal]
-        J -. Poll pending requests .-> PL
-        TL -. Read history .-> A
-        A -. Write analysis results .-> J
-        J -. Read analysis results .-> L
-        L -. No action required .-> J
-        AP -. Write approved instructions .-> J
-        RD -. Write approved instructions .-> J
-        J -. Read approved instructions .-> W[Worker]
-        W -. Write execution results .-> J
+        RE["Registry Event"] --> RL["Registry Listener"]
+        RL -->|Register event| EV["Eventor"]
+        EV <-->|Requests and decisions| M["Manager"]
+        EV <-->|Instructions and results| W["Worker"]
     end
-
-    style BG fill:#b8b8b8,stroke:#888888,stroke-width:1px
+    style BG fill:#b8b8b8,stroke:#888888
+    style RE fill:#ffffff,stroke:#555555,color:#111111
     style RL fill:#fff0d6,stroke:#ad7924,stroke-width:2px,color:#49320e
+    style EV fill:#eee5fa,stroke:#8055aa,stroke-width:2px,color:#42245e
     style M fill:#eaf2fc,stroke:#37689c,stroke-width:2px,color:#172b45
-    style TL fill:#111111,color:#ffffff,stroke:#000000
-    style J fill:#111111,color:#ffffff,stroke:#000000
     style W fill:#e1f3df,stroke:#487d42,stroke-width:2px,color:#172b17
     linkStyle default stroke:#202020,stroke-width:2.5px,color:#111111
 ```
 
-Solid arrows show control flow. Dashed arrows show reads and writes. **Timeline records what happened. Journal tracks how each event is processed.** The Listener, Manager and Worker pass work through Journal without calling one another directly.
+1. **Listener** captures identity and event-time information, invalidates Orphanic scan results and submits events in order.
+2. **Eventor** records what happened in Timeline and links processing state in Journal by `timeline_event_id`. Baselines and monitoring observations remain Timeline-only.
+3. **Processing Loop** polls Eventor, selects and claims one eligible request and passes it to Analyze. Keep the existing settling delay and retries without additional timers.
+4. **Analyze** obtains history and prior work through Eventor, compares Ledger evidence with database records and saves findings through Eventor.
+5. **Logic** evaluates those findings and chooses automatic processing, a Repair or closure without Worker action.
+6. **Automatic Process / Repair Decision** completes any additional planning and saves approved instructions through Eventor.
+7. **Worker** independently claims instructions, executes and verifies the operation, updates the Ledger and records results through Eventor.
 
-1. **Event Capture.** The Registry Listener captures Entity Registry changes in order, identifies Create, Rename, Delete or Restore, and saves the event in Timeline. It also invalidates cached Orphanic scan results.
-2. **Event Registration.** Once the Timeline write succeeds, the Listener creates one `pending` request in Journal for the Migrator module, linked by `timeline_event_id`. This completes the handoff to the Manager.
-3. **Processing Loop.** The Manager polls Journal and claims eligible requests. The existing loop handles the Rename settling delay and analysis retries without additional timers or background tasks.
-4. **Analyze.** The Manager reads the event and its history from Timeline, compares Ledger evidence with the actual database records and saves its findings in the same Journal entry.
-5. **Logic.** The Manager evaluates the saved findings and chooses automatic processing, a user decision or **no action required**. If there is no history to migrate and no conflict to resolve, for example, it closes the request in Journal without involving the Worker.
-6. **Automatic Process / Repair Decision.** Both paths save approved instructions in Journal. If a user decision requires further analysis or planning, the Manager completes that work before authorizing execution. Its role ends once the instructions are saved.
-7. **Worker.** The independent Worker claims approved instructions from Journal, executes the operation, verifies the result, updates the Ledger and records the outcome in Journal.
+**Eventor detail**
 
-**Startup recovery (implemented in 0.9.5.14).** Registration and Timeline persistence remain separate writes. At setup, `ProcessingJournal.async_reconcile()` restores missing requests in Timeline order for all four event types. Startup reconciliation handles existing deletions and restorations before buffered events are released. See [Journal](docs/DEVELOPER_GUIDE.md#journal) for recovery boundaries.
+```mermaid
+flowchart TD
+    subgraph BG[" "]
+        subgraph EV["Eventor"]
+            PI["Eventor Interface"] --> ER["Event Registration"]
+            PI <--> Q["Queries"]
+            PI --> RC["Reconciliation"]
+            ER --> T["Timeline"]
+            ER --> J["Journal"]
+            Q <--> T
+            Q <--> J
+            RC <--> T
+            RC <--> J
+        end
+        T <--> TF[(Timeline file)]
+        J <--> JF[(Journal file)]
+    end
+    style BG fill:#b8b8b8,stroke:#888888
+    style EV fill:#eee5fa,stroke:#8055aa,stroke-width:2px,color:#42245e
+    style PI fill:#8055aa,stroke:#583578,color:#ffffff
+    style TF fill:#111111,color:#ffffff,stroke:#000000
+    style JF fill:#111111,color:#ffffff,stroke:#000000
+    linkStyle default stroke:#202020,stroke-width:2.5px,color:#111111
+```
+
+**Phase 1 (A)** keeps three modules. Eventor coordinates two independent saves. After Ledger verification, startup reconciliation restores missing requests in Timeline order before buffered events are released. See [Eventor](docs/DEVELOPER_GUIDE.md#eventor) and [Journal](docs/DEVELOPER_GUIDE.md#journal).
+
+**Next phases** separate Manager policy from persistence and split analysis from classification. The eventual target (B) keeps one public Eventor and two internal classes in one module, still with separate files on disk.
 
 **Open design work**
 

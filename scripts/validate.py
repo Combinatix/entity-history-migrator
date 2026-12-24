@@ -133,7 +133,7 @@ def main() -> int:
         and "scan_gate=_orphanic_scan_gate" in integration_text
         and "return migrator.blocking_reason(registry_changes_in_progress)" in integration_text
         and "return blocking_reason(" in migrator_text
-        and "if registry_changes_in_progress or self._journal.has_pending_lifecycle(" in migrator_text
+        and "if registry_changes_in_progress or self._eventor.has_pending_lifecycle(" in migrator_text
         and "self._storage_identity = backend.storage_identity" in orphanic_text
         and "InfluxDBClient" not in orphanic_text
         and "query_api" not in orphanic_text
@@ -259,9 +259,9 @@ def main() -> int:
         and '"reason": reason' in binary_text
         and "self._manager.blocked_reason" in binary_text
         and orphanic_text.count("if reason := self.blocked_reason:") == 3
-        and "journal.deletion_request(" in gate_text
-        and gate_text.count("journal.status_counts(timeline)") == 2
-        and "journal.entries()" not in gate_text
+        and "eventor.deletion_request(" in gate_text
+        and gate_text.count("eventor.status_counts()") == 2
+        and "eventor.journal_entries()" not in gate_text
         and "registry.async_remove(entity_id)" in sensor_text,
         "Diagnostic binary sensor and Orphanic scan use the same read-only gate; retired sensors removed",
     )
@@ -313,7 +313,7 @@ def main() -> int:
         and not (COMPONENT / "orphanic.py").exists()
         and not (COMPONENT / "migrator_status.py").exists()
         and all((COMPONENT / "migrator" / name).is_file()
-                for name in ("__init__.py", "manager.py", "timeline.py", "journal.py", "ledger.py", "ownership.py", "monitoring.py", "status.py", "repairs.py"))
+                for name in ("__init__.py", "manager.py", "eventor.py", "timeline.py", "journal.py", "ledger.py", "ownership.py", "monitoring.py", "status.py", "repairs.py"))
         and all((COMPONENT / "orphanic" / name).is_file()
                 for name in ("__init__.py", "manager.py", "repairs.py")),
         "Module layout separates Migrator and Orphanic without legacy files",
@@ -327,7 +327,7 @@ def main() -> int:
         and "unit_conversion" not in worker_text and "unit_conversion" not in repairs_text
         and "def _history_cache(" in repairs_text
         and repairs_text.count("def _history_cache(") == 1
-        and "journal.current_conflicts(timeline)" in repairs_text
+        and "eventor.current_conflicts()" in repairs_text
         and 'async_entries("influxdb", include_disabled=False)' in flux_text
         and "from homeassistant.core import HomeAssistant, split_entity_id" in flux_text
         and "def split_entity_id(" not in helpers_text,
@@ -336,13 +336,13 @@ def main() -> int:
 
     check(
         "async_close_restored_deletion" in repairs_text
-        and "timeline.restoration_for_deletion(event)" in repairs_text
+        and "eventor.restoration_for_deletion(event)" in repairs_text
         and "allow_new=lambda:" in repairs_text
         and "restored_closed = await self._async_resolve_restoration(deletion_event)" in migrator_text
         and "await self._async_resolve_restoration(lifecycle[-2])" in migrator_text
         and "not await self._async_resolve_restoration(timeline_event)" in migrator_text
         and "ENTITY RESTORATION" in migrator_text
-        and "await journal.async_register_event(recorded)" in integration_text
+        and "await eventor.async_record_creation(" in integration_text
         and "await migrator.async_on_" not in integration_text
         and "await self._async_process_request(job)" in migrator_text,
         "Restoration reconciles old, live and late deletion issues; stale approvals guarded",
@@ -360,16 +360,27 @@ def main() -> int:
         and "async def _async_processing_loop(" in migrator_text
         and "async def async_worker(" in worker_text
         and "async def _async_worker(" in worker_text
-        and "async_worker(hass, entry, timeline, journal, backend, trace)" in integration_text
+        and "async_worker(hass, entry, eventor, backend, trace)" in integration_text
         and "await async_execute_claimed_write(" not in migrator_text
-        and "journal.async_claim_next(" not in worker_text
-        and "journal.has_write_work(" in migrator_text
+        and "eventor.async_claim_next(" not in worker_text
+        and "eventor.has_write_work(" in migrator_text
         and "def _classify(" in migrator_text
         and "def _classify(" not in worker_text
         and "async def async_execute_claimed_write(" in worker_text
         and "async def async_execute_deletion(" in worker_text
         and "migrator.async_run()" in integration_text,
         "Independent Manager analysis and Worker execution loops share durable Journal admission",
+    )
+
+    eventor_text = (COMPONENT / "migrator" / "eventor.py").read_text(encoding="utf-8")
+    check(
+        "await self._journal.async_register_event(event)" in eventor_text
+        and "await eventor.async_reconcile()" in integration_text
+        and all(f"await eventor.async_record_{kind}(" in integration_text
+                for kind in ("creation", "rename", "delete", "restore", "baselines"))
+        and all("async_register_event(" not in path.read_text(encoding="utf-8")
+                for path in COMPONENT.rglob("*.py") if path.name not in {"journal.py", "eventor.py"}),
+        "Eventor coordinates registration and startup recovery",
     )
 
     navigation_tests = runpy.run_path(str(ROOT / "scripts" / "test_entity_navigation.py"))

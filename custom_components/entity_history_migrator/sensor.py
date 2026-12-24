@@ -12,8 +12,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .helpers import orphanic_device_info
-from .migrator.journal import ProcessingJournal
-from .migrator.timeline import EntityTimeline
+from .migrator.eventor import Eventor
 from .orphanic.manager import OrphanicManager
 from .migrator.status import diagnostic_counts
 from homeassistant.helpers import entity_registry as er
@@ -55,11 +54,10 @@ async def async_setup_entry(
         if entity_id is not None:
             registry.async_remove(entity_id)
     data = hass.data[DOMAIN][entry.entry_id]
-    journal: ProcessingJournal = data["journal"]
-    timeline: EntityTimeline = data["timeline"]
+    eventor: Eventor = data["eventor"]
 
     sensors = [
-        MigratorCountSensor(entry, journal, timeline, key, name, icon)
+        MigratorCountSensor(entry, eventor, key, name, icon)
         for key, name, icon in _SENSOR_DEFINITIONS
     ]
     orphanic = data.get("orphanic")
@@ -84,14 +82,12 @@ class MigratorCountSensor(SensorEntity):
     def __init__(
         self,
         entry: ConfigEntry,
-        journal: ProcessingJournal,
-        timeline: EntityTimeline,
+        eventor: Eventor,
         key: str,
         name: str,
         icon: str,
     ) -> None:
-        self._journal = journal
-        self._timeline = timeline
+        self._eventor = eventor
         self._key = key
         self._attr_unique_id = f"{entry.entry_id}_{key}"
         self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}, "name": "Migrator", "manufacturer": "Combinatix"}
@@ -102,7 +98,7 @@ class MigratorCountSensor(SensorEntity):
 
     async def async_update(self) -> None:
         """Refresh the count from persistent journal state."""
-        self._attr_native_value = diagnostic_counts(self._journal, self._timeline)[self._key]
+        self._attr_native_value = diagnostic_counts(self._eventor)[self._key]
 
 
 class OrphanicCountSensor(SensorEntity):

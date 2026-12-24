@@ -43,6 +43,7 @@ def run_tests(component: Path):
 
     execute(component / "migrator" / "ledger.py", lambda node:
             isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.Assign)))
+    execute(component / "migrator" / "eventor.py", lambda node: isinstance(node, ast.ClassDef))
     execute(component / "worker.py", lambda node: getattr(node, "name", "") in {
         "WriteVerificationError", "_async_build_write_plan", "_async_process_segment_write",
     })
@@ -178,7 +179,7 @@ def run_tests(component: Path):
                 "intervals": [{"entity_id": "sensor.a", "start": start, "stop": stop}],
             },),
         )
-        await scope["_async_process_segment_write"](hass, timeline, journal, trace, backend, plan, action)
+        await scope["_async_process_segment_write"](hass, scope["Eventor"](timeline, journal), trace, backend, plan, action)
 
     def latest(backend, sid):
         return scope["latest_segment_states"](backend.list_ledger_entries_by_segment(sid))[sid]
@@ -356,12 +357,12 @@ def run_tests(component: Path):
         assert not scope["deletion_history_segments"](backend, event)
 
         journal = Journal()
-        await scope["_async_process_segment_write"](hass, None, journal, trace, backend, plan, "merge")
+        await scope["_async_process_segment_write"](hass, scope["Eventor"](None, journal), trace, backend, plan, "merge")
         assert journal.error and "Merge is disabled" in journal.error
         for invalid in ("bogus", enums["WorkerInstruction"].DELETE_HISTORY,
                         enums["WorkerInstruction"].KEEP_HISTORY):
             journal = Journal()
-            await scope["_async_process_segment_write"](hass, None, journal, trace, backend, plan, invalid)
+            await scope["_async_process_segment_write"](hass, scope["Eventor"](None, journal), trace, backend, plan, invalid)
             assert journal.error and "Unsupported segment operation" in journal.error
 
     asyncio.run(exercise())

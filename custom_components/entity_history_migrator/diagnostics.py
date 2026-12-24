@@ -19,8 +19,7 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Return a compact, credential-redacted diagnostic snapshot."""
     loaded = hass.data.get(DOMAIN, {}).get(entry.entry_id, {})
-    timeline = loaded.get("timeline")
-    journal = loaded.get("journal")
+    eventor = loaded.get("eventor")
     backend = loaded.get("backend")
     monitoring = loaded.get("monitoring")
 
@@ -31,12 +30,10 @@ async def async_get_config_entry_diagnostics(
         "write_enabled": getattr(backend, "write_enabled", False),
         "config_entry_data": async_redact_data(dict(entry.data), _TO_REDACT),
         "options": dict(entry.options),
-        "timeline_events": len(timeline.entries()) if timeline is not None else None,
-        "monitoring_events": len(timeline.monitoring_events()) if timeline is not None else None,
-        "monitoring_healthy": timeline.monitoring_healthy if timeline is not None else None,
+        "timeline_events": len(eventor.timeline_entries()) if eventor is not None else None,
+        "monitoring_events": len(eventor.monitoring_events()) if eventor is not None else None,
+        "monitoring_healthy": eventor.monitoring_healthy if eventor is not None else None,
         "monitoring_last_seen": monitoring.last_seen if monitoring is not None else None,
-        "journal_revisions": len(journal.entries()) if journal is not None else None,
-        "current_summary": journal.summary(timeline)
-        if journal is not None and timeline is not None
-        else None,
+        "journal_revisions": len(eventor.journal_entries()) if eventor is not None else None,
+        "current_summary": eventor.summary() if eventor is not None else None,
     }

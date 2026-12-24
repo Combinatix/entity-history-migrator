@@ -16,14 +16,15 @@ from homeassistant.helpers import issue_registry as ir
 from ..backends.base import HistoryBackend
 from ..const import DOMAIN
 from ..enums import JournalStatus as Status, RepairDecision
-from .journal import JournalEntry, ProcessingJournal
+from .journal import JournalEntry
+from .eventor import Eventor
 from .ledger import (
     DeletionSegment,
     deletion_decision_state,
     prepare_deletion_history,
     summarize_deletion_segments,
 )
-from .timeline import EntityTimeline, TimelineEvent
+from .timeline import TimelineEvent
 from ..helpers import format_timestamp, unit_classes
 from ..helpers import async_history_operation, async_run_write
 
@@ -229,12 +230,11 @@ def _existing_issue_ids(hass: HomeAssistant) -> set[str]:
 
 
 def _find_current_conflict(
-    journal: ProcessingJournal,
-    timeline: EntityTimeline,
+    eventor: Eventor,
     timeline_event_id: str,
 ) -> JournalEntry | None:
     """Return one current unresolved conflict by timeline event ID."""
-    for entry in list(journal.current_conflicts(timeline)):
+    for entry in list(eventor.current_conflicts()):
         if entry["timeline_event_id"] == timeline_event_id:
             return entry
     return None
@@ -244,12 +244,11 @@ def _find_current_conflict(
 def async_sync_conflict_issues(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
-    journal: ProcessingJournal,
-    timeline: EntityTimeline,
+    eventor: Eventor,
 ) -> None:
     """Synchronize one Home Assistant Repair issue per unresolved conflict."""
     try:
-        conflicts = list(journal.current_conflicts(timeline))
+        conflicts = list(eventor.current_conflicts())
         desired_ids = {_issue_id(entry["timeline_event_id"]) for entry in conflicts}
 
         for issue_id in _existing_issue_ids(hass) - desired_ids:
@@ -350,8 +349,7 @@ def async_create_deletion_issue(
 
 async def async_close_restored_deletion(
     hass: HomeAssistant,
-    journal: ProcessingJournal,
-    timeline: EntityTimeline,
+    eventor: Eventor,
     backend: HistoryBackend,
     event: TimelineEvent,
 ) -> bool:
@@ -361,10 +359,10 @@ async def async_close_restored_deletion(
     and the Ledger protects older or interrupted decisions. No history is
     modified here. If the backend cannot be checked, fail conservatively.
     """
-    if timeline.restoration_for_deletion(event) is None:
+    if eventor.restoration_for_deletion(event) is None:
         return False
     event_id = str(event["id"])
-    if await journal.async_deletion_request_snapshot(backend.storage_identity, event_id) is not None:
+    if await eventor.async_deletion_request_snapshot(backend.storage_identity, event_id) is not None:
         return False
     try:
         decision = await hass.async_add_executor_job(deletion_decision_state, backend, event)
@@ -375,7 +373,7 @@ async def async_close_restored_deletion(
         return False
     # Recheck after the executor await. An approval admitted before the
     # restore may have been saving; new approvals cannot pass the Journal guard.
-    if await journal.async_deletion_request_snapshot(backend.storage_identity, event_id) is not None:
+    if await eventor.async_deletion_request_snapshot(backend.storage_identity, event_id) is not None:
         return False
     async_remove_deletion_issue(hass, event)
     return True
@@ -388,7 +386,7 @@ class HistoryConflictRepairFlow(RepairsFlow):
 
     def _loaded_data(
         self,
-    ) -> tuple[ConfigEntry, ProcessingJournal, EntityTimeline, HistoryBackend] | None:
+    ) -> tuple[ConfigEntry, Eventor, HistoryBackend] | None:
         if not self.data:
             return None
         entry_id = self.data.get("entry_id")
@@ -398,23 +396,23 @@ class HistoryConflictRepairFlow(RepairsFlow):
         loaded = self.hass.data.get(DOMAIN, {}).get(entry_id)
         if config_entry is None or loaded is None:
             return None
-        return config_entry, loaded["journal"], loaded["timeline"], loaded["backend"]
+        return config_entry, loaded["eventor"], loaded["backend"]
 
     def _current_entry(self) -> JournalEntry | None:
         loaded = self._loaded_data()
         if loaded is None or not self.data:
             return None
-        _, journal, timeline, _ = loaded
+        _, eventor, _ = loaded
         timeline_event_id = self.data.get("timeline_event_id")
         if not isinstance(timeline_event_id, str):
             return None
-        return _find_current_conflict(journal, timeline, timeline_event_id)
+        return _find_current_conflict(eventor, timeline_event_id)
 
     async def _async_placeholders(self, current: JournalEntry) -> dict[str, str]:
         loaded = self._loaded_data()
         if loaded is None:
             return {}
-        _, _, _, backend = loaded
+        _, _, backend = loaded
         source_ids = _source_entity_ids(current) or [str(current["old_entity_id"])]
         placeholders = {
             "source_label": _source_label(current),
@@ -492,17 +490,16 @@ class HistoryConflictRepairFlow(RepairsFlow):
         if current is None:
             return self.async_abort(reason="already_resolved")
 
-        config_entry, journal, timeline, _ = loaded
-        changed = await journal.async_set_resolutions(
+        config_entry, eventor, _ = loaded
+        changed = await eventor.async_set_resolutions(
             [current["timeline_event_id"]],
             resolution,
-            timeline,
             custom_target_entity_id=custom_target_entity_id,
         )
         if changed != 1:
             return self.async_abort(reason="already_resolved")
 
-        async_sync_conflict_issues(self.hass, config_entry, journal, timeline)
+        async_sync_conflict_issues(self.hass, config_entry, eventor)
         return self.async_create_entry(data={})
 
     async def async_step_merge(
@@ -560,7 +557,7 @@ class HistoryConflictRepairFlow(RepairsFlow):
         if loaded is None:
             return self.async_abort(reason="integration_not_loaded")
 
-        _, _, timeline, backend = loaded
+        _, eventor, backend = loaded
         placeholders = await self._async_placeholders(current)
         domain, object_id = split_entity_id(current["new_entity_id"])
         suggested = f"{domain}.{object_id}_history"
@@ -577,7 +574,7 @@ class HistoryConflictRepairFlow(RepairsFlow):
                 errors["custom_entity_id"] = "different_domain"
             elif custom_entity_id in {current["old_entity_id"], current["new_entity_id"]}:
                 errors["custom_entity_id"] = "reserved_entity_id"
-            elif custom_entity_id in timeline.known_entity_ids():
+            elif custom_entity_id in eventor.known_entity_ids():
                 errors["custom_entity_id"] = "reserved_entity_id"
             elif (
                 self.hass.states.get(custom_entity_id) is not None
@@ -653,8 +650,7 @@ class EntityDeletionRepairFlow(RepairsFlow):
         self,
     ) -> tuple[
         ConfigEntry,
-        ProcessingJournal,
-        EntityTimeline,
+        Eventor,
         HistoryBackend,
         TimelineEvent,
     ] | None:
@@ -668,19 +664,18 @@ class EntityDeletionRepairFlow(RepairsFlow):
         loaded = self.hass.data.get(DOMAIN, {}).get(entry_id)
         if config_entry is None or loaded is None:
             return None
-        timeline: EntityTimeline = loaded["timeline"]
-        journal: ProcessingJournal = loaded["journal"]
+        eventor: Eventor = loaded["eventor"]
         event = next(
             (
                 item
-                for item in timeline.entries()
+                for item in eventor.timeline_entries()
                 if item["id"] == event_id and item["event_type"] == "delete"
             ),
             None,
         )
         if event is None:
             return None
-        return config_entry, journal, timeline, loaded["backend"], event
+        return config_entry, eventor, loaded["backend"], event
 
     def _issue_id(self) -> str:
         return f"{DELETION_ISSUE_PREFIX}{self.data['timeline_event_id']}"
@@ -690,8 +685,7 @@ class EntityDeletionRepairFlow(RepairsFlow):
 
     async def _plan(
         self,
-        journal: ProcessingJournal,
-        timeline: EntityTimeline,
+        eventor: Eventor,
         backend: HistoryBackend,
         event: TimelineEvent,
     ) -> tuple[str | None, list[DeletionSegment]]:
@@ -701,19 +695,19 @@ class EntityDeletionRepairFlow(RepairsFlow):
             f"source=Repairs action=deletion_plan event={event['id']}",
         ):
             current = self._loaded_data()
-            if current is None or current[1] is not journal or current[3] is not backend:
+            if current is None or current[1] is not eventor or current[2] is not backend:
                 raise RuntimeError("Integration reloaded while preparing deletion plan")
             state = await self.hass.async_add_executor_job(
                 deletion_decision_state, backend, event
             )
             if state in {"keep_complete", "delete_complete"}:
                 return state, []
-            lifecycle_events = timeline.lifecycle_events_through(
+            lifecycle_events = eventor.lifecycle_events_through(
                 str(event["registry_entry_id"]), str(event["id"])
             )
             plan = await async_run_write(
                 self.hass, prepare_deletion_history, backend, event,
-                lifecycle_events, journal.entries(),
+                lifecycle_events, eventor.journal_entries(),
             )
             return state, plan
 
@@ -746,16 +740,16 @@ class EntityDeletionRepairFlow(RepairsFlow):
         loaded = self._loaded_data()
         if loaded is None:
             return self.async_abort(reason="integration_not_loaded")
-        _, journal, timeline, backend, event = loaded
+        _, eventor, backend, event = loaded
         self._storage_identity = backend.storage_identity
         self._approved = None
-        if await async_close_restored_deletion(self.hass, journal, timeline, backend, event):
+        if await async_close_restored_deletion(self.hass, eventor, backend, event):
             return self.async_abort(reason="entity_restored")
-        request = journal.deletion_request(self._storage_identity, str(event["id"]))
+        request = eventor.deletion_request(self._storage_identity, str(event["id"]))
         if request is not None and request["status"] == "queued":
             return self.async_abort(reason="deletion_queued")
         try:
-            decision_state, plan = await self._plan(journal, timeline, backend, event)
+            decision_state, plan = await self._plan(eventor, backend, event)
             if decision_state in {"keep_complete", "delete_complete"}:
                 async_remove_deletion_issue(self.hass, event)
                 return self.async_abort(reason="already_resolved")
@@ -805,7 +799,7 @@ class EntityDeletionRepairFlow(RepairsFlow):
         loaded = self._loaded_data()
         if loaded is None:
             return self.async_abort(reason="integration_not_loaded")
-        _, journal, timeline, backend, event = loaded
+        _, eventor, backend, event = loaded
         if backend.storage_identity != self._storage_identity:
             return self.async_abort(reason="deletion_target_changed")
         if decision == RepairDecision.DELETE and (
@@ -813,7 +807,7 @@ class EntityDeletionRepairFlow(RepairsFlow):
         ):
             return self.async_abort(reason="deletion_write_disabled")
         try:
-            decision_state, plan = await self._plan(journal, timeline, backend, event)
+            decision_state, plan = await self._plan(eventor, backend, event)
             if decision_state in {"keep_complete", "delete_complete"}:
                 async_remove_deletion_issue(self.hass, event)
                 return self.async_abort(reason="already_resolved")
@@ -858,7 +852,7 @@ class EntityDeletionRepairFlow(RepairsFlow):
         loaded = self._loaded_data()
         if loaded is None:
             return self.async_abort(reason="integration_not_loaded")
-        _, journal, timeline, backend, event = loaded
+        _, eventor, backend, event = loaded
         if backend.storage_identity != self._storage_identity:
             return self.async_abort(reason="deletion_target_changed")
         approved = self._approved
@@ -870,10 +864,10 @@ class EntityDeletionRepairFlow(RepairsFlow):
         # A stale open confirmation must not authorize a new deletion after
         # restoration. Interrupted decisions in the Ledger remain valid.
         pending_decision = False
-        if timeline.restoration_for_deletion(event) is not None:
-            if await async_close_restored_deletion(self.hass, journal, timeline, backend, event):
+        if eventor.restoration_for_deletion(event) is not None:
+            if await async_close_restored_deletion(self.hass, eventor, backend, event):
                 return self.async_abort(reason="entity_restored")
-            if journal.deletion_request(backend.storage_identity, str(event["id"])) is None:
+            if eventor.deletion_request(backend.storage_identity, str(event["id"])) is None:
                 try:
                     state = await self.hass.async_add_executor_job(deletion_decision_state, backend, event)
                 except Exception:
@@ -882,7 +876,7 @@ class EntityDeletionRepairFlow(RepairsFlow):
                 if not pending_decision:
                     return self.async_abort(reason="entity_restored")
         try:
-            accepted = await journal.async_enqueue_deletion_request(
+            accepted = await eventor.async_enqueue_deletion_request(
                 {
                     "event_id": str(event["id"]),
                     "registry_entry_id": str(event["registry_entry_id"]),
@@ -891,7 +885,7 @@ class EntityDeletionRepairFlow(RepairsFlow):
                     "approved": (approved or []) if decision == RepairDecision.DELETE else [],
                     "status": "queued",
                 },
-                allow_new=lambda: pending_decision or timeline.restoration_for_deletion(event) is None,
+                allow_new=lambda: pending_decision or eventor.restoration_for_deletion(event) is None,
             )
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Could not queue deletion decision for %s", event["entity_id"])
@@ -900,7 +894,7 @@ class EntityDeletionRepairFlow(RepairsFlow):
             # A successful fix flow removes its issue. The worker can recreate
             # it if this durable request needs more input.
             return self.async_create_entry(data={})
-        if timeline.restoration_for_deletion(event) is not None and journal.deletion_request(
+        if eventor.restoration_for_deletion(event) is not None and eventor.deletion_request(
             backend.storage_identity, str(event["id"])
         ) is None:
             return self.async_abort(reason="entity_restored")

@@ -1,12 +1,12 @@
 # Entity History Migrator — Developer Guide
 
-**Source candidate:** 0.9.5.17 · **Updated:** 2026-12-24
+**Source candidate:** 0.9.5.18 · **Updated:** 2026-12-24
 
 Technical reference for the current source, architectural constraints and planned design. [ROADMAP](../ROADMAP.md) owns milestone status; [TESTS](../TESTS.md) owns evidence; [CONTRIBUTING](../CONTRIBUTING.md) owns development policy. The three parts below distinguish implemented behavior, architectural rules and planned or open work.
 
 ## Current Architecture
 
-This part describes the implemented 0.9.5.17 source. Design constraints and future behavior are documented separately below.
+This part describes the implemented 0.9.5.18 source. Design constraints and future behavior are documented separately below.
 
 ### Architecture
 
@@ -54,6 +54,7 @@ entity_history_migrator/
 ├── sensor.py, button.py, binary_sensor.py
 ├── migrator/
 │   ├── manager.py
+│   ├── eventor.py
 │   ├── timeline.py
 │   ├── monitoring.py
 │   ├── journal.py
@@ -86,11 +87,21 @@ Home Assistant entry points and shared execution helpers reside at the integrati
 
 `__init__.py` listens for Entity Registry create, update and remove events. It maintains a RAM cache of Entity ID → stable Registry Entry ID so deletion can be recorded after the entry disappears. Lifecycle notifications are captured with event-time snapshots and processed serially in delivery order.
 
-The Listener serializes Create, Rename, Delete and Restore in capture order. It awaits Timeline persistence, then calls `ProcessingJournal.async_register_event(event)` with the saved fact. Registration neither calls the Manager nor interprets previous work. Monitoring and Baseline observations remain Timeline-only. The same registration method accepts estimated lifecycle events discovered during setup.
+The Listener serializes Create, Rename, Delete and Restore in capture order. It awaits the corresponding Eventor registration method for each change. Registration neither calls the Manager nor interprets previous work. Monitoring and Baseline observations remain Timeline-only. The same registration method accepts estimated lifecycle events discovered during setup.
 
 Startup snapshots current active Registry entries through HA interfaces and batches Baseline events for identities absent from Timeline. A listener captures entry snapshots and buffers notifications during reconciliation. Known identities missing from the snapshot or using a different alias are recorded with explicitly estimated observation boundaries; no dependency on deleted Registry entries or direct reading of HA internal files. Global monitoring coverage delimits the gaps even if the alias appears unchanged. Intermediate aliases cannot be reconstructed. Failed lifecycle processing invalidates coverage and pauses new Worker jobs and scans until reload.
 
 Cached Orphanic results are invalidated on Registry change. Scanning stays blocked through deferred lifecycle processing. Rename work retains the normal migration gate. Setup and unload live in `__init__.py`.
+
+#### Eventor
+
+`migrator/eventor.py` owns one EntityTimeline and one ProcessingJournal per config entry. The runtime exposes only `eventor` for both stores. Sensors, diagnostics, Repairs, Manager, Worker and MonitoringCoverage use that instance. Storage preflight and reset still inspect raw schemas before normal setup.
+
+`Eventor.async_load()` loads both stores without reconciling. Setup checks the clean-start conditions and verifies Ledger identity before calling `eventor.async_reconcile()`. The existing Journal recovery routine runs under its own lock. Startup deletion handling remains in Manager.
+
+The Listener serializes calls to `async_record_creation`, `async_record_rename`, `async_record_delete` and `async_record_restore`. A live creation can resolve to Restore or a duplicate. Only a persisted lifecycle fact reaches Journal registration. The two saves are independent. If the second fails, reload reconciles the missing request from the saved fact. `async_record_baselines` and monitoring records never enqueue requests.
+
+Eventor joins immutable status fields with the Timeline index for current revisions, claims, conflicts, summaries and scan gating. It returns detached records and counts. During phase 1, Journal still performs atomic admission, retry scheduling and state transitions with the existing checks. No extra lock or background task is introduced.
 
 #### Configuration and HA platforms
 
@@ -106,7 +117,9 @@ Cached Orphanic results are invalidated on Registry change. Scanning stays block
 
 ```mermaid
 flowchart TD
-    L[Registry Listener] -->|Register event| J[Journal: persistent work queue]
+    L[Registry Listener] -->|Register event| J[Eventor]
+    J <--> TL[Timeline]
+    J <--> Q[Journal]
     J -->|Claim eligible request| M[MigratorManager]
     W[Worker] -->|Claim approved plan| J
     W -->|Execution result| J
@@ -127,7 +140,7 @@ Manager admits analysis under the shared history lock only when no currently exe
 
 Shared interface enums live in `enums.py`. `RepairDecision` represents Migrator user choices (`KEEP`, `DELETE`, `ARCHIVE`, `IGNORE`, `MERGE`); each Repair accepts only its supported subset. Conflict decisions still map to the existing Journal resolution statuses at the Repair boundary; future centralized decision policies remain deferred. `WorkerInstruction` represents admitted execution: `MIGRATE` (`ready`), `DELETE_CONFLICT_AND_MIGRATE` (`delete`), `ARCHIVE_AND_MIGRATE` (`custom_target`), `KEEP_HISTORY` (`keep`), `DELETE_HISTORY` (`delete_history`, runtime-only), and disabled `MERGE` (`merge`). The existing `DeletionRequest.decision` remains a plain `keep` or `delete` value; Worker maps that approved decision to a separate instruction and validates the pair before invoking Ledger execution. `JournalEntry.write_operation` remains the original plain string, with context-specific admission and restart recovery. JournalStatus is a shared StrEnum with the same 15 persisted strings. Deletion requests retain their own status vocabulary. Invalid stored deletion decisions block Journal load; invalid interrupted migration instructions retain the failed outcome. Manager and Worker share `OwnershipTimelineError` from `migrator/ownership.py`; Timeline storage and failure handling are unchanged. Standard HA engine logger categories are `.engine.manager` and `.engine.worker`; Registry logging and TraceLog retain their existing categories and formats.
 
-Timeline publishes its per-owner index in timestamp order. Restore lookup checks the immediate successor in that index. Grouped results remain detached. Journal.status_counts returns copies of two small counters for current Rename revisions and retained history. Publication of a Journal snapshot invalidates them, as does a change to the in-memory Timeline revision token. Sensors and the Orphanic gate reuse these counts. HA issues and deletion decisions are still checked live.
+Timeline publishes its per-owner index in timestamp order. Restore lookup checks the immediate successor in that index. Grouped results remain detached. Eventor.status_counts returns copies of two small counters for current Rename revisions and retained history. Publication of a Journal snapshot invalidates them, as does a change to the in-memory Timeline revision token. Sensors and the Orphanic gate reuse these counts. HA issues and deletion decisions are still checked live.
 
 Idle poll: 5 s; inter-job delay: 1 s; rename settling delay: 0–3600 s (default 60).
 
@@ -521,7 +534,7 @@ Paths below are relative to `custom_components/entity_history_migrator/`.
 | Module | Responsibility |
 |---|---|
 | `migrator/ownership.py` | Coordinate evidence queries, combine their results and determine ownership; no writes, approvals or migration decisions. |
-| `migrator/timeline.py`, `migrator/monitoring.py` | Provide lifecycle facts and monitoring coverage through their own interfaces. |
+| `migrator/timeline.py`, `migrator/monitoring.py` | Provide lifecycle facts and monitoring coverage through Eventor. |
 | `migrator/ledger.py` | Provide effective segment ownership, bounds, location and state through Ledger readers. |
 | `backends/base.py` and backend implementations | Provide physical history observations, including counts, time ranges and units; encapsulate database access. |
 | `migrator/manager.py` | Request the analysis required by the lifecycle workflow, evaluate its findings against policy and decide the next action. |

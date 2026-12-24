@@ -28,6 +28,7 @@ from custom_components.entity_history_migrator.enums import JournalStatus as Sta
 from custom_components.entity_history_migrator import repairs as dispatch
 from custom_components.entity_history_migrator import sensor, button, binary_sensor, trace, worker
 from custom_components.entity_history_migrator.backends import influxdb_flux as flux
+from custom_components.entity_history_migrator.migrator.eventor import Eventor
 from custom_components.entity_history_migrator.migrator import repairs, journal, timeline, manager as migrator_manager
 from custom_components.entity_history_migrator.orphanic import manager, repairs as orphanic_repairs
 
@@ -91,7 +92,7 @@ async def test_conflict_repair():
         return fn(*args)
     flow = repairs.HistoryConflictRepairFlow()
     flow.hass = SimpleNamespace(async_add_executor_job=executor)
-    with patch.object(flow, "_loaded_data", return_value=(None, None, None, backend)), \
+    with patch.object(flow, "_loaded_data", return_value=(None, None, backend)), \
          patch.object(flow, "_current_entry", return_value=current), \
          patch.object(flow, "async_show_menu", side_effect=lambda **kw: kw):
         menu = await flow.async_step_init()
@@ -186,11 +187,11 @@ async def test_imports_and_identity():
     assert repairs._history_cache(a) is cache and repairs._history_cache(b) == {}
     assert repairs._history_cache(a) is not repairs._history_cache(b)
     records = [{"status": "conflict"}, {"status": "ready"}]
-    mock_journal = SimpleNamespace(current_entries=lambda _: records)
-    assert journal.ProcessingJournal.current_conflicts(mock_journal, None) == (records[0],)
+    mock_eventor = SimpleNamespace(current_entries=lambda: records)
+    assert Eventor.current_conflicts(mock_eventor) == (records[0],)
     entry = SimpleNamespace(entry_id="test")
     fake_manager = SimpleNamespace()
-    entities = [(sensor.MigratorCountSensor(entry, None, None, key, name, icon),
+    entities = [(sensor.MigratorCountSensor(entry, None, key, name, icon),
                  f"test_{key}", "test")
                 for key, name, icon in sensor._SENSOR_DEFINITIONS]
     entities.extend((sensor.OrphanicCountSensor(entry, fake_manager, key, name, icon),
@@ -524,14 +525,14 @@ async def test_deletion_review():
         with patch.object(worker, "_async_run_write", changed), \
              patch.object(worker, "deletion_decision_state", return_value=state), \
              patch.object(worker, "async_create_deletion_issue") as issue:
-            await worker._async_process_deletion_request(hass, entry, timeline_model, j, backend, trace_log, request)
+            await worker._async_process_deletion_request(hass, entry, Eventor(timeline_model, j), backend, trace_log, request)
             j.async_finish_deletion_request.assert_awaited_once_with(request, status)
             issue.assert_called_once()
     request = {**request, "decision": "keep"}
     j = SimpleNamespace(async_finish_deletion_request=AsyncMock())
     with patch.object(worker, "_async_run_write", failed), \
          patch.object(worker, "async_create_deletion_issue") as issue:
-        await worker._async_process_deletion_request(hass, entry, timeline_model, j, backend, trace_log, request)
+        await worker._async_process_deletion_request(hass, entry, Eventor(timeline_model, j), backend, trace_log, request)
         j.async_finish_deletion_request.assert_awaited_once_with(request, "failed")
         issue.assert_called_once()
     print("PASS  Unstarted Delete re-review, interrupted approval protection and failed Keep Repair")
@@ -562,7 +563,7 @@ async def test_component_interfaces():
     flow.hass = SimpleNamespace()
     journal_model = SimpleNamespace(async_set_resolutions=AsyncMock(return_value=1))
     timeline_model = SimpleNamespace()
-    with patch.object(flow, "_loaded_data", return_value=(None, journal_model, timeline_model, None)), \
+    with patch.object(flow, "_loaded_data", return_value=(None, Eventor(timeline_model, journal_model), None)), \
          patch.object(flow, "_current_entry", return_value={"timeline_event_id": "revision"}), \
          patch.object(flow, "async_create_entry", return_value="accepted"), \
          patch.object(repairs, "async_sync_conflict_issues"):
@@ -623,12 +624,12 @@ async def test_component_interfaces():
         for decision, instruction in (("delete", WorkerInstruction.DELETE_HISTORY),
                                       ("keep", WorkerInstruction.KEEP_HISTORY)):
             admitted = {**request, "decision": decision}
-            await worker._async_process_deletion_request(hass, entry, timeline_model, journal_model, backend, trace_log, admitted)
+            await worker._async_process_deletion_request(hass, entry, Eventor(timeline_model, journal_model), backend, trace_log, admitted)
             execute.assert_awaited_with(hass, backend, event, admitted, instruction)
-            journal_model.async_finish_deletion_request.assert_awaited_with(admitted)
+            journal_model.async_finish_deletion_request.assert_awaited_with(admitted, None)
         execute.reset_mock()
         admitted = {**request, "decision": "unknown"}
-        await worker._async_process_deletion_request(hass, entry, timeline_model, journal_model, backend, trace_log, admitted)
+        await worker._async_process_deletion_request(hass, entry, Eventor(timeline_model, journal_model), backend, trace_log, admitted)
         execute.assert_not_awaited()
         journal_model.async_finish_deletion_request.assert_awaited_with(admitted, "failed")
 
@@ -676,7 +677,7 @@ async def test_component_interfaces():
     hass = SimpleNamespace(states=SimpleNamespace(get=lambda _: None), async_add_executor_job=executor)
     backend = SimpleNamespace(backend_type="fake", target_name="isolated")
     coordinator = migrator_manager.MigratorManager(
-        hass, entry, timeline_model, journal_model, backend, trace_log, create_deletion_repair=False,
+        hass, entry, Eventor(timeline_model, journal_model), backend, trace_log, create_deletion_repair=False,
     )
     with patch.object(migrator_manager, "_claimed_job_current", return_value=True), \
          patch.object(migrator_manager, "_async_run_write", AsyncMock(return_value=[])), \
@@ -741,16 +742,17 @@ async def test_migrator_manager_dispatch():
         has_write_work=lambda *args: bool(selected or deletion_pending or active_write),
         async_claim_next=claim_analysis,
     )
+    eventor = Eventor(model, j)
     first = migrator_manager.MigratorManager(
-        hass, entry, model, j, backend, trace_log, create_deletion_repair=False,
+        hass, entry, eventor, backend, trace_log, create_deletion_repair=False,
     )
     second = migrator_manager.MigratorManager(
-        hass, entry, model, j, backend, trace_log, create_deletion_repair=False,
+        hass, entry, eventor, backend, trace_log, create_deletion_repair=False,
     )
 
-    async def execute(h, t, journal_model, trace_model, b, job, action):
+    async def execute(h, store, trace_model, b, job, action):
         nonlocal active_write
-        assert h is hass and t is model and journal_model is j and b is backend
+        assert h is hass and store is eventor and b is backend
         assert hass.data[f"{const.DOMAIN}.worker_lock"].locked()
         assert job is jobs[action]
         async with helpers.async_history_operation(hass, trace_log, "test write"):
@@ -760,7 +762,7 @@ async def test_migrator_manager_dispatch():
                 await release_write.wait()
             active_write = False
 
-    async def deletion(h, e, t, journal_model, b, tr, request):
+    async def deletion(h, e, store, b, tr, request):
         nonlocal deletion_pending
         assert request is decision
         assert hass.data[f"{const.DOMAIN}.history_lock"].locked()
@@ -782,7 +784,7 @@ async def test_migrator_manager_dispatch():
          patch.object(migrator_manager, "INTER_JOB_DELAY", 0), \
          patch.object(migrator_manager, "WORKER_POLL_INTERVAL", 0), \
          patch.object(first, "_async_process_analysis", analysis):
-        w = asyncio.create_task(worker.async_worker(hass, entry, model, j, backend, trace_log))
+        w = asyncio.create_task(worker.async_worker(hass, entry, eventor, backend, trace_log))
         a = asyncio.create_task(first.async_run())
         try:
             await asyncio.wait_for(entered_write.wait(), 2)
@@ -803,7 +805,7 @@ async def test_migrator_manager_dispatch():
     # Reload must not start another instance of either loop while its predecessor holds the lock.
     for name, run, module, method in (
         ("manager_lock", second.async_run, second, "_async_processing_loop"),
-        ("worker_lock", lambda: worker.async_worker(hass, entry, model, j, backend, trace_log),
+        ("worker_lock", lambda: worker.async_worker(hass, entry, eventor, backend, trace_log),
          worker, "_async_worker"),
     ):
         entered = asyncio.Event()
@@ -994,7 +996,7 @@ async def test_live_e2e_admission():
     failure = None
     timing_journal = SimpleNamespace(diagnostic_delays=None)
     timing_entry = SimpleNamespace(entry_id="fixture")
-    timing_hass = SimpleNamespace(data={const.DOMAIN: {"fixture": {"journal": timing_journal}}})
+    timing_hass = SimpleNamespace(data={const.DOMAIN: {"fixture": {"eventor": timing_journal}}})
 
     def fake_suite(*args):
         aliases = {f"counter.fixture_{len(suites)}"}

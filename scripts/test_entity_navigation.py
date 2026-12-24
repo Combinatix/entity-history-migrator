@@ -739,26 +739,26 @@ def run_tests(component: Path) -> None:
     current = [{"status": "ready", "ready_windows": 4}, {"status": "conflict"}, {"status": "failed"}]
     history = current + [{"status": "completed"}, {"status": "completed"}, {"status": "ignored"}, {"status": "no_source"}]
     requests = {}
-    journal = SimpleNamespace(healthy=True, status_counts=lambda _: (
+    eventor = SimpleNamespace(healthy=True, status_counts=lambda: (
         Counter(r["status"] for r in current), Counter(r["status"] for r in history)),
                               deletion_request=lambda storage, event: requests.get((storage, event)))
-    timeline = SimpleNamespace(deletion_events=lambda: [{"id": "delete-1"}])
-    counts = status_scope["diagnostic_counts"](journal, timeline)
+    eventor.deletion_events = lambda: [{"id": "delete-1"}]
+    counts = status_scope["diagnostic_counts"](eventor)
     assert counts == {"queued": 1, "completed": 2, "skipped": 2, "failed": 1}
     gate = status_scope["blocking_reason"]
-    reason = gate(None, journal, timeline, "target")
+    reason = gate(None, eventor, "target")
     assert "Unfinished migrations: 1" in reason and "Failed migrations: 1" in reason and "Unresolved migration conflicts: 1" in reason
     current.clear()
     issues[("entity_history_migrator", "orphanic_detection")] = object()
-    assert gate(None, journal, timeline, "target") is None
+    assert gate(None, eventor, "target") is None
     issues[("entity_history_migrator", "entity_deleted_1")] = object()
-    assert "Open Migrator issues: 1" in gate(None, journal, timeline, "target")
+    assert "Open Migrator issues: 1" in gate(None, eventor, "target")
     issues.clear()
     requests[("target", "delete-1")] = {"status": "queued"}
-    assert "Unfinished deletion decisions: 1" in gate(None, journal, timeline, "target")
-    assert gate(None, journal, timeline, "other") is None
-    journal.healthy = False
-    assert "Journal storage failed" in gate(None, journal, timeline, "other")
+    assert "Unfinished deletion decisions: 1" in gate(None, eventor, "target")
+    assert gate(None, eventor, "other") is None
+    eventor.healthy = False
+    assert "Journal storage failed" in gate(None, eventor, "other")
 
 
 if __name__ == "__main__":

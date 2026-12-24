@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 import json
@@ -121,6 +120,7 @@ class ProcessingJournal:
     """Mutable processing state linked to immutable timeline event IDs."""
 
     _storage_failed = False
+    revision = object()
 
     @property
     def healthy(self) -> bool:
@@ -170,7 +170,7 @@ class ProcessingJournal:
         if any(item.get("decision") not in (RepairDecision.DELETE, RepairDecision.KEEP)
                for item in requests):
             raise ValueError("Invalid current-format deletion decision")
-        self._counts = None
+        self.revision = object()
         self._entries = raw_entries
         self._deletion_requests = requests
         self._gap_checks = checks
@@ -324,7 +324,12 @@ class ProcessingJournal:
     def has_write_work(self, timeline: EntityTimeline, write_enabled: bool, storage_identity: str) -> bool:
         """Preserve write-before-analysis admission without claiming a Worker job."""
         if write_enabled and (
-            any(entry["status"] == Status.MIGRATING for entry in self.current_entries(timeline))
+            any(
+                status == Status.MIGRATING and timeline.current_rename_revision(
+                    owner or timeline.event_by_id(event_id)["registry_entry_id"]
+                ) == event_id
+                for event_id, owner, status in self.status_rows()
+            )
             or any(self._write_candidates(timeline, status, operation) for status, operation in (
                 (Status.APPROVED_CUSTOM_TARGET, WorkerInstruction.ARCHIVE_AND_MIGRATE),
                 (Status.APPROVED_DELETE, WorkerInstruction.DELETE_CONFLICT_AND_MIGRATE),
@@ -509,12 +514,6 @@ class ProcessingJournal:
             if entries != self._entries:
                 await self._async_save_locked(entries=entries)
 
-    def has_pending_lifecycle(self, timeline: EntityTimeline) -> bool:
-        """Keep scans and diagnostic fixtures behind deferred lifecycle handling."""
-        return any(row["status"] in {Status.PENDING, Status.ANALYZING}
-                   and timeline.event_by_id(row["timeline_event_id"])["event_type"] != "rename"
-                   for row in self._entries)
-
     async def async_mark_retry(
         self,
         timeline_event_id: str,
@@ -605,85 +604,15 @@ class ProcessingJournal:
 
         return changed
 
-    def entries(self) -> tuple[JournalEntry, ...]:
+    def status_rows(self) -> Iterator[tuple[str, str | None, str]]:
+        """Project immutable fields without copying analysis windows."""
+        return ((row["timeline_event_id"], row.get("registry_entry_id"), row["status"])
+                for row in self._entries)
+
+    def entries(self, event_ids: set[str] | None = None) -> tuple[JournalEntry, ...]:
         """Return detached audit history."""
-        return tuple(deepcopy(entry) for entry in self._entries)
-
-    @staticmethod
-    def _is_current(entry: JournalEntry, timeline: EntityTimeline) -> bool:
-        event_id = entry["timeline_event_id"]
-        owner = entry.get("registry_entry_id") or timeline.event_by_id(event_id)["registry_entry_id"]
-        return timeline.current_rename_revision(owner) == event_id
-
-    def current_entries(self, timeline: EntityTimeline) -> tuple[JournalEntry, ...]:
-        """Expose detached current Rename revisions."""
-        return tuple(deepcopy(row) for row in self._entries if self._is_current(row, timeline))
-
-    _counts: tuple[object, Counter, Counter] | None = None
-
-    def status_counts(self, timeline: EntityTimeline) -> tuple[Counter, Counter]:
-        """Share counts across sensors until either published snapshot changes."""
-        if self._counts is None or self._counts[0] is not timeline.revision:
-            current, history = Counter(), Counter()
-            for row in self._entries:
-                history[row["status"]] += 1
-                if self._is_current(row, timeline):
-                    current[row["status"]] += 1
-            self._counts = timeline.revision, current, history
-        _, current, history = self._counts
-        return current.copy(), history.copy()
-
-    def summary(self, timeline: EntityTimeline) -> dict[str, int]:
-        """Return HA diagnostic counters for current revisions only."""
-        result = {
-            "queued": 0,
-            "ready": 0,
-            "conflicts": 0,
-            "approved": 0,
-            "ignored": 0,
-            "no_source": 0,
-            "failed": 0,
-        }
-
-        for entry in self.current_entries(timeline):
-            status = entry["status"]
-
-            if status in {Status.PENDING, Status.ANALYZING, Status.MIGRATING, Status.RETRY, Status.CONFLICT}:
-                result["queued"] += 1
-
-            if status == Status.CONFLICT:
-                result["conflicts"] += 1
-            elif status == Status.READY:
-                result["ready"] += int(entry.get("ready_windows", 0))
-                result["no_source"] += int(entry.get("no_source_windows", 0))
-            elif status in {
-                Status.APPROVED_CUSTOM_TARGET,
-                Status.APPROVED_DELETE,
-                Status.APPROVED_MERGE,
-            }:
-                result["approved"] += 1
-            elif status == Status.IGNORED:
-                result["ignored"] += 1
-            elif status == Status.NO_SOURCE:
-                result["no_source"] += max(
-                    1,
-                    int(entry.get("no_source_windows", 0)),
-                )
-            elif status == Status.FAILED:
-                result["failed"] += 1
-
-        return result
-
-    def current_conflicts(
-        self,
-        timeline: EntityTimeline,
-    ) -> tuple[JournalEntry, ...]:
-        """Return unresolved current conflict revisions."""
-        return tuple(
-            entry
-            for entry in self.current_entries(timeline)
-            if entry["status"] == Status.CONFLICT
-        )
+        return tuple(deepcopy(entry) for entry in self._entries
+                     if event_ids is None or entry["timeline_event_id"] in event_ids)
 
     def deletion_request(
         self, storage_identity: str, event_id: str,
@@ -818,7 +747,7 @@ class ProcessingJournal:
         except BaseException:
             self._storage_failed = True
             raise
-        self._counts = None
+        self.revision = object()
         self._entries = state["entries"]
         self._gap_checks = state["gap_checks"]
         self._deletion_requests = state["deletion_requests"]

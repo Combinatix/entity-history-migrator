@@ -31,10 +31,9 @@ from .const import (
 )
 from .helpers import async_history_operation, async_run_write
 from .diagnostics_tests import async_register_diagnostics
-from .migrator.journal import ProcessingJournal
+from .migrator.eventor import Eventor
 from .migrator.manager import MigratorManager
 from .worker import async_worker
-from .migrator.timeline import EntityTimeline
 from .migrator.monitoring import MonitoringCoverage
 from .trace import TraceLog
 from .storage_reset import async_storage_preflight
@@ -104,13 +103,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not compatible:
         return False
 
-    timeline = EntityTimeline(hass)
-    await timeline.async_load()
-    monitoring = MonitoringCoverage(hass, timeline)
-    journal = ProcessingJournal(hass)
-    await journal.async_load()
-    fresh = not timeline.entries() and not timeline.monitoring_events()
-    if fresh and (journal.has_processing_state() or await monitoring.has_saved_state()):
+    eventor = await Eventor.async_load(hass)
+    monitoring = MonitoringCoverage(hass, eventor)
+    fresh = not eventor.timeline_entries() and not eventor.monitoring_events()
+    if fresh and (eventor.has_processing_state() or await monitoring.has_saved_state()):
         raise ConfigEntryNotReady("Incomplete EHM clean start: Journal or Monitoring exists without Timeline")
     # Bind this backend to the HA instance before admitting any lifecycle work.
     # A missing marker with existing local facts is a setup failure, not a reset.
@@ -123,7 +119,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await trace.async_write(f"LEDGER '{backend.ledger_measurement}' {'INITIALIZED' if initialized else 'VERIFIED'}")
     if fresh:
         async_remove_stale_migrator_issues(hass)
-    await journal.async_reconcile(timeline)
+    await eventor.async_reconcile()
     recovered = await monitoring.async_recover(datetime.now(UTC).isoformat())
     if recovered is not None:
         await trace.async_write(f"MONITORING RECOVERED stop={recovered}")
@@ -137,7 +133,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         DEFAULT_CREATE_DELETION_REPAIR,
     )
     migrator = MigratorManager(
-        hass, entry, timeline, journal, backend, trace,
+        hass, entry, eventor, backend, trace,
         create_deletion_repair=create_deletion_repair,
     )
     entity_registry = er.async_get(hass)
@@ -156,7 +152,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     @callback
     def _capture_registry_event(event: Event[dict[str, Any]]) -> None:
         nonlocal registry_changes_in_progress, registry_drain_task
-        if registry_listener_closed or not timeline.monitoring_healthy:
+        if registry_listener_closed or not eventor.monitoring_healthy:
             return
         if not _registry_change_affects_orphanic(event.data):
             return
@@ -179,7 +175,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         nonlocal registry_listener_closed, monitoring_stopped_at
         if not registry_listener_closed:
             registry_listener_closed = True
-            timeline.monitoring_closing = True
+            eventor.monitoring_closing = True
             remove_registry_listener()
             monitoring_stopped_at = datetime.now(UTC).isoformat()
 
@@ -190,7 +186,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Only the first observation of an otherwise unknown identity is a baseline.
     # A single batch save avoids one disk write per pre-existing entity.
-    baselines = await timeline.async_append_baselines(
+    baselines = await eventor.async_record_baselines(
         tuple((item.id, item.entity_id) for item in active_entries), setup_timestamp,
     )
     if baselines:
@@ -199,16 +195,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Reconcile the current registry snapshot, not mutable deleted-entry storage.
     # Observation times are conservative boundaries, not exact event times.
     for registry_entry in active_entries:
-        latest = timeline.latest_event(registry_entry.id)
+        latest = eventor.latest_event(registry_entry.id)
         if latest is None:
             continue
         if latest["event_type"] == "delete":
-            restored = await timeline.async_append_restore(
+            restored = await eventor.async_record_restore(
                 registry_entry.id, registry_entry.entity_id, setup_timestamp,
                 boundary_estimated=True,
             )
             if restored is not None:
-                await journal.async_register_event(restored)
                 await trace.async_write(
                     "REGISTRY RESTORE RECONCILED "
                     f"registry={registry_entry.id} entity={registry_entry.entity_id} "
@@ -216,12 +211,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 )
             continue
         if latest["entity_id"] != registry_entry.entity_id:
-            reconciled_rename = await timeline.async_append_rename(
+            reconciled_rename = await eventor.async_record_rename(
                 registry_entry.id, latest["entity_id"], registry_entry.entity_id,
                 setup_timestamp,
                 boundary_estimated=True,
             )
-            await journal.async_register_event(reconciled_rename)
             await trace.async_write(
                 "REGISTRY RENAME RECONCILED "
                 f"registry={registry_entry.id} old={latest['entity_id']} "
@@ -230,15 +224,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Previously observed active identities that are no longer in the registry
     # are known to be absent, but their exact deletion times are not known.
-    for registry_id, events in timeline.grouped().items():
+    for registry_id, events in eventor.grouped().items():
         latest = events[-1]
         if registry_id in active_ids or latest["event_type"] == "delete":
             continue
-        reconciled_delete = await timeline.async_append_delete(
+        reconciled_delete = await eventor.async_record_delete(
             registry_id, latest["entity_id"], setup_timestamp,
             boundary_estimated=True,
         )
-        await journal.async_register_event(reconciled_delete)
         await trace.async_write(
             "REGISTRY DELETE RECONCILED "
             f"registry={registry_id} entity={latest['entity_id']} "
@@ -270,15 +263,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if registry_entry is None:
                 raise RuntimeError("Create event has no Registry Entry snapshot")
             timestamp = event.time_fired.isoformat()
-            latest = timeline.latest_event(registry_entry.id)
+            latest = eventor.latest_event(registry_entry.id)
             if latest is not None and latest["event_type"] != "delete" and latest["entity_id"] != current_entity_id:
                 raise RuntimeError("Create event conflicts with the last known alias")
             registry_identity[current_entity_id] = registry_entry.id
-            recorded = await timeline.async_record_creation(
+            recorded = await eventor.async_record_creation(
                 registry_entry.id, current_entity_id, timestamp,
             )
             if recorded is not None:
-                await journal.async_register_event(recorded)
                 await trace.async_write(
                     f"REGISTRY {recorded['event_type'].upper()} "
                     f"registry={registry_entry.id} entity={current_entity_id} "
@@ -291,15 +283,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if registry_entry_id is None:
                 raise RuntimeError(f"Deletion {current_entity_id} has no cached Registry ID")
             event_timestamp = event.time_fired.isoformat()
-            latest = timeline.latest_event(registry_entry_id)
+            latest = eventor.latest_event(registry_entry_id)
             if latest is None or latest["event_type"] == "delete" or latest["entity_id"] != current_entity_id:
                 raise RuntimeError("Deletion event does not match the last known alias")
-            timeline_event = await timeline.async_append_delete(
+            timeline_event = await eventor.async_record_delete(
                 registry_entry_id,
                 current_entity_id,
                 event_timestamp,
             )
-            await journal.async_register_event(timeline_event)
             await trace.async_write(
                 "REGISTRY DELETE "
                 f"registry={registry_entry_id} entity={current_entity_id} "
@@ -325,19 +316,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise RuntimeError("Rename event has no Registry Entry snapshot")
 
         previous_identity = registry_identity.pop(previous_entity_id, None)
-        latest = timeline.latest_event(registry_entry.id)
+        latest = eventor.latest_event(registry_entry.id)
         if (previous_identity != registry_entry.id or latest is None
                 or latest["event_type"] == "delete" or latest["entity_id"] != previous_entity_id):
             raise RuntimeError("Rename event does not match the last known alias")
         registry_identity[current_entity_id] = registry_entry.id
 
-        timeline_event = await timeline.async_append_rename(
+        timeline_event = await eventor.async_record_rename(
             registry_entry.id,
             previous_entity_id,
             current_entity_id,
             event.time_fired.isoformat(),
         )
-        await journal.async_register_event(timeline_event)
         await trace.async_write(
             "REGISTRY RENAME "
             f"registry={registry_entry.id} old={previous_entity_id} "
@@ -383,7 +373,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def _async_drain_registry_events() -> None:
         """Serialize event persistence in capture order; fail closed on loss."""
         nonlocal registry_changes_in_progress
-        while pending_registry_events and timeline.monitoring_healthy:
+        while pending_registry_events and eventor.monitoring_healthy:
             event, snapshot = pending_registry_events.pop(0)
             try:
                 await async_entity_registry_updated(event, snapshot)
@@ -395,14 +385,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 await _async_monitoring_failure("registry_event")
             finally:
                 registry_changes_in_progress -= 1
-        if not timeline.monitoring_healthy:
+        if not eventor.monitoring_healthy:
             registry_changes_in_progress -= len(pending_registry_events)
             pending_registry_events.clear()
 
     async def _async_monitoring_heartbeat() -> None:
-        while not registry_listener_closed and timeline.monitoring_healthy:
+        while not registry_listener_closed and eventor.monitoring_healthy:
             await asyncio.sleep(MONITORING_HEARTBEAT_SECONDS)
-            if registry_listener_closed or not timeline.monitoring_healthy:
+            if registry_listener_closed or not eventor.monitoring_healthy:
                 break
             try:
                 await monitoring.async_checkpoint(
@@ -429,7 +419,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
             if stop is not None:
                 await trace.async_write(
-                    f"MONITORING STOP timestamp={stop} recovered={not timeline.monitoring_healthy}"
+                    f"MONITORING STOP timestamp={stop} recovered={not eventor.monitoring_healthy}"
                 )
         except Exception:
             monitoring.invalidate()
@@ -439,8 +429,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
         "migrator": migrator,
-        "timeline": timeline,
-        "journal": journal,
+        "eventor": eventor,
         "backend": backend,
         "unsubscribe_registry": unsubscribe_registry,
         "stop_monitoring": _async_stop_monitoring,
@@ -459,7 +448,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass, _async_monitoring_heartbeat(), "Monitoring coverage heartbeat",
     )
 
-    async_sync_conflict_issues(hass, entry, journal, timeline)
+    async_sync_conflict_issues(hass, entry, eventor)
 
     # Orphanic shares the backend and a read-only Migrator scan gate.
     # It never executes or modifies migration state.
@@ -486,7 +475,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     worker_task = entry.async_create_background_task(
         hass,
-        async_worker(hass, entry, timeline, journal, backend, trace),
+        async_worker(hass, entry, eventor, backend, trace),
         "Entity History Migrator worker",
     )
     manager_task = entry.async_create_background_task(
@@ -501,8 +490,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "journal=%d delay=%ss write_enabled=%s deletion_repairs=%s",
         backend.backend_type,
         backend.target_name,
-        len(timeline.entries()),
-        len(journal.entries()),
+        len(eventor.timeline_entries()),
+        len(eventor.journal_entries()),
         migration_delay,
         backend.write_enabled,
         create_deletion_repair,

@@ -2,6 +2,12 @@
 
 Notable changes to Entity History Migrator are recorded here.
 
+## 0.9.5.18 — 2026-12-24 — Eventor, phase 1
+
+- Route live and estimated lifecycle registration through Eventor. Load Timeline and Journal together, then reconcile only after Ledger verification.
+- Use one runtime interface for Manager, Worker, Repairs, monitoring, sensors and diagnostics. Join current requests by Timeline event ID and reuse counters until either store publishes a new snapshot.
+- Preserve storage formats, baseline handling, lock boundaries, approval checks, write priority, retries and recovery rules. Add isolated fault and reload tests for both registration writes.
+
 ## 0.9.5.17 — 2026-12-24 — Internal cleanup and indexed diagnostics
 
 - Reuse the ordered Timeline index for restoration and grouping. Derive counts once per published Journal and Timeline snapshot for sensors and the scan gate.

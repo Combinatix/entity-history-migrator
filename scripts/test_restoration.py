@@ -20,7 +20,7 @@ def extract(path, names, scope, class_name=None):
     if class_name:
         body = next(node.body for node in body if isinstance(node, ast.ClassDef)
                     and node.name == class_name)
-    nodes = [node for node in body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    nodes = [node for node in body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
              and node.name in names]
     assert len(nodes) == len(names)
     module = ast.Module(body=[ast.parse("from __future__ import annotations").body[0], *nodes],
@@ -90,6 +90,8 @@ def run_tests(component: Path):
                               capabilities=SimpleNamespace(supports_delete=True))
     hass = SimpleNamespace(async_add_executor_job=executor)
     j = Journal()
+    Eventor = extract(component / "migrator" / "eventor.py", {"Eventor"}, {})["Eventor"]
+    eventor = Eventor(timeline, j)
     def request(event=d1, status="queued", operation="delete", storage="target"):
         return {"storage_identity": storage, "event_id": event["id"],
                 "registry_entry_id": event["registry_entry_id"],
@@ -115,34 +117,34 @@ def run_tests(component: Path):
             assert j._deletion_requests[0]["decision"] == valid.value
             j._deletion_requests = []
         # A restore closes an old issue even after later rename/deletion.
-        assert await close(hass, j, timeline, backend, d1)
+        assert await close(hass, eventor, backend, d1)
         assert closed == ["d1"]
-        assert not await close(hass, j, timeline, backend, d2)
+        assert not await close(hass, eventor, backend, d2)
         assert closed == ["d1"]
         # Repeated reconciliation at startup is harmless.
-        assert await close(hass, j, timeline, backend, d1)
+        assert await close(hass, eventor, backend, d1)
         for status in ("queued", "review", "failed"):
             for operation in ("delete", "keep"):
                 j._deletion_requests = [request(status=status, operation=operation)]
                 before = len(closed)
-                assert not await close(hass, j, timeline, backend, d1)
+                assert not await close(hass, eventor, backend, d1)
                 assert len(closed) == before
                 assert j._deletion_requests[0]["status"] == status
         j._deletion_requests = [request(storage="other")]
-        assert await close(hass, j, timeline, backend, d1)
+        assert await close(hass, eventor, backend, d1)
         j._deletion_requests = []
         for state in ("delete_pending", "keep_pending", OSError("database unavailable")):
             decision[0] = state
             before = len(closed)
-            assert not await close(hass, j, timeline, backend, d1)
+            assert not await close(hass, eventor, backend, d1)
             assert len(closed) == before
         for state in ("delete_complete", "keep_complete", None):
             decision[0] = state
-            assert await close(hass, j, timeline, backend, d1)
+            assert await close(hass, eventor, backend, d1)
 
         # A stale dialog cannot create a new approval after restoration.
         flow = SimpleNamespace(hass=hass, _storage_identity="target", _approved=[],
-            _loaded_data=lambda: (None, j, timeline, backend, d1),
+            _loaded_data=lambda: (None, eventor, backend, d1),
             async_abort=lambda **kw: kw["reason"],
             async_create_entry=lambda **kw: "accepted")
         assert await submit(flow, "delete") == "entity_restored"
@@ -168,7 +170,7 @@ def run_tests(component: Path):
             request(), allow_new=lambda: timeline.restoration_for_deletion(d1) is None))
         await entered.wait()
         timeline._set_events([*timeline._events, restore])
-        closure = asyncio.create_task(close(hass, j, timeline, backend, d1))
+        closure = asyncio.create_task(close(hass, eventor, backend, d1))
         await asyncio.sleep(0)
         assert not closure.done()
         release.set()
@@ -186,7 +188,7 @@ def run_tests(component: Path):
             await asyncio.sleep(0)
             timeline._set_events([*timeline._events, restore])
         assert not await approval
-        assert await close(hass, j, timeline, backend, d1)
+        assert await close(hass, eventor, backend, d1)
         assert not j._deletion_requests
 
     asyncio.run(exercise())

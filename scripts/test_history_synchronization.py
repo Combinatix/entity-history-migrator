@@ -243,7 +243,7 @@ def run_tests(component: Path):
     worker_source = worker.read_text(encoding="utf-8")
     assert source.count("await async_execute_claimed_write(") == 0
     assert worker_source.count("await async_execute_claimed_write(") == 1
-    assert worker_source.index("journal.async_claim_custom_target_for_write") < worker_source.index("journal.async_claim_delete_for_write") < worker_source.index("journal.async_claim_ready_for_write")
+    assert worker_source.index("eventor.async_claim_custom_target_for_write") < worker_source.index("eventor.async_claim_delete_for_write") < worker_source.index("eventor.async_claim_ready_for_write")
     assert "async with async_history_operation(" in source
     assert "await self._async_process_analysis(job)" in source
     assert "async with async_history_operation(" in worker_source
@@ -256,7 +256,7 @@ def run_tests(component: Path):
     assert source.index("async with async_history_operation(", source.index("async def _async_processing_loop")) < source.index("await self._async_process_request(job)")
     assert worker_source.count("async with async_history_operation(") == 2
     assert integration.index("await migrator.async_reconcile_deletions()") < integration.index("await _async_drain_registry_events()")
-    assert integration.index("backend.initialize_ledger") < integration.index("await timeline.async_append_baselines(")
+    assert integration.index("backend.initialize_ledger") < integration.index("await eventor.async_record_baselines(")
     assert 'source=Startup action=initialize_ledger' in integration
     # Setup timer starts before any backend or store work; Worker retains its
     # independent lifecycle markers, without a second session separator.
@@ -348,14 +348,16 @@ def run_tests(component: Path):
              "new_entity_id": "sensor.current", "status": "migrating"}
     latest = ["revision"]
     timeline = SimpleNamespace(current_rename_revision=lambda _: latest[0])
-    journal = SimpleNamespace(current_entries=lambda _: [claim])
+    journal = SimpleNamespace(status_rows=lambda: [("revision", "id", claim["status"])])
+    Eventor = extract(component / "migrator" / "eventor.py", {"Eventor"}, {})["Eventor"]
+    eventor = Eventor(timeline, journal)
     check = scope["claimed_job_current"]
-    assert check(None, timeline, journal, claim, "migrating")
+    assert check(None, eventor, claim, "migrating")
     latest[0] = "new_revision"
-    assert not check(None, timeline, journal, claim, "migrating")
+    assert not check(None, eventor, claim, "migrating")
     latest[0] = "revision"
     claim["status"] = "superseded"
-    assert not check(None, timeline, journal, claim, "migrating")
+    assert not check(None, eventor, claim, "migrating")
     print("PASS  History operation serialization, cancellation, reload, trace pairing and stale claims")
 
 

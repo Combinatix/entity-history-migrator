@@ -145,8 +145,7 @@ class LiveSuite:
         if not self.loaded:
             raise E2ESkip("EHM is not loaded")
         self.backend = self.loaded["backend"]
-        self.timeline = self.loaded["timeline"]
-        self.journal = self.loaded["journal"]
+        self.eventor = self.loaded["eventor"]
         self.manager = self.loaded.get("orphanic")
         self.component = hass.data.get(DATA_COMPONENT)
         self.registry = er.async_get(hass)
@@ -164,7 +163,7 @@ class LiveSuite:
         require(self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id) is self.loaded,
                 "Integration reloaded")
         require(self.backend.storage_identity == self.storage_identity, "Database target changed")
-        require(self.journal.healthy and self.timeline.monitoring_healthy,
+        require(self.eventor.healthy and self.eventor.monitoring_healthy,
                 "Journal or monitoring is unhealthy")
         if self.influx_entry is not None:
             require(getattr(self.influx_entry, "runtime_data", None) is self.influx_runtime,
@@ -282,7 +281,7 @@ class LiveSuite:
                     and not await self.read(self.backend.list_ledger_entries_by_logical, alias),
                     f"Generated alias has Ledger evidence: {alias}")
         require(not any(event.get("entity_id") in aliases or event.get("previous_entity_id") in aliases
-                        for event in self.timeline.entries()), "Generated alias has Timeline evidence")
+                        for event in self.eventor.timeline_entries()), "Generated alias has Timeline evidence")
         require(self.registry.async_get_entity_id("counter", "counter", unique) is None
                 and ("counter", "counter", unique) not in self.registry.deleted_entities,
                 "Generated unique ID already exists")
@@ -313,11 +312,11 @@ class LiveSuite:
         if restore:
             require(row.id == old_owner, "Restore allocated a different Registry Entry ID")
         # Only a successfully allocated native fixture receives the shorter settling delay.
-        require(self.journal.diagnostic_delays is not None, "E2E timing scope is not active")
-        self.journal.diagnostic_delays[row.id] = self.settling_delay
+        require(self.eventor.diagnostic_delays is not None, "E2E timing scope is not active")
+        self.eventor.diagnostic_delays[row.id] = self.settling_delay
         await self.wait("Counter state", lambda: self.hass.states.get(fixture.current) is not None)
         event_type = "restore" if restore else "create"
-        await self.wait(event_type, lambda: (event := self.timeline.latest_event(fixture.owner))
+        await self.wait(event_type, lambda: (event := self.eventor.latest_event(fixture.owner))
                         and event["event_type"] == event_type and event["entity_id"] == fixture.current)
         await self.settle_registry()
         fixture.deleted_event = None
@@ -348,7 +347,7 @@ class LiveSuite:
         old = fixture.current
         # For a normal rename, capture the complete source immediately before
         # the lifecycle change. Rapid Rename still retains its original prefix.
-        if wait or self.timeline.latest_event(fixture.owner)["event_type"] != "rename":
+        if wait or self.eventor.latest_event(fixture.owner)["event_type"] != "rename":
             source = await self.recorded_snapshot(old)
             require(same_history_prefix(fixture.expected, source), "Source history changed before rename")
             fixture.expected = source
@@ -360,7 +359,7 @@ class LiveSuite:
                         and self.hass.states.get(old) is None)
         self.assert_owner(fixture)
         event = await self.wait("Rename Timeline event", lambda:
-            (event := self.timeline.latest_event(fixture.owner))
+            (event := self.eventor.latest_event(fixture.owner))
             and event["event_type"] == "rename" and event["entity_id"] == target
             and event["previous_entity_id"] == old and event)
         await self.settle_registry()
@@ -371,7 +370,7 @@ class LiveSuite:
 
     async def verify_migration(self, fixture, event):
         def completed():
-            for row in self.journal.entries():
+            for row in self.eventor.journal_entries():
                 if row["timeline_event_id"] != event["id"]:
                     continue
                 require(row["status"] not in {"failed", "conflict", "ignored", "superseded", "no_source"},
@@ -409,7 +408,7 @@ class LiveSuite:
         await self.wait("Counter removal", lambda: self.hass.states.get(fixture.current) is None)
         self.assert_absent(fixture.current)
         event = await self.wait("Deletion Timeline event", lambda:
-            (event := self.timeline.latest_event(fixture.owner))
+            (event := self.eventor.latest_event(fixture.owner))
             and event["event_type"] == "delete" and event["entity_id"] == fixture.current and event)
         fixture.deleted_event = event
         await self.settle_registry()
@@ -423,17 +422,17 @@ class LiveSuite:
     async def decide(self, fixture, decision):
         event = fixture.deleted_event
         require(event is not None and event["registry_entry_id"] == fixture.owner
-                and self.timeline.latest_event(fixture.owner) == event, "Deletion identity changed")
+                and self.eventor.latest_event(fixture.owner) == event, "Deletion identity changed")
         self.assert_absent(fixture.current)
         async with async_history_operation(self.hass, self.trace, f"source=E2E action={decision}"):
             self.check()
             self.assert_absent(fixture.current)
-            require(self.timeline.latest_event(fixture.owner) == event, "Stale deletion decision")
+            require(self.eventor.latest_event(fixture.owner) == event, "Stale deletion decision")
             require(await self.read(deletion_decision_state, self.backend, event) is None,
                     "Deletion decision already exists")
-            lifecycle = self.timeline.lifecycle_events_through(fixture.owner, event["id"])
+            lifecycle = self.eventor.lifecycle_events_through(fixture.owner, event["id"])
             plan = await async_run_write(self.hass, prepare_deletion_history, self.backend,
-                                         event, lifecycle, self.journal.entries())
+                                         event, lifecycle, self.eventor.journal_entries())
             require(bool(plan), "No proven segments for deletion decision")
             snapshots = {}
             for alias in fixture.aliases:
@@ -450,18 +449,18 @@ class LiveSuite:
                 await self.read(assert_exclusive_scope, self.backend, item["physical_entity_id"],
                                 item["start"], item["stop"], {item["segment_id"]})
             # Same durable admission API used by the native deletion Repair.
-            require(await self.journal.async_enqueue_deletion_request({
+            require(await self.eventor.async_enqueue_deletion_request({
                 "event_id": event["id"], "registry_entry_id": fixture.owner,
                 "storage_identity": self.storage_identity, "decision": decision,
                 "approved": plan if decision == "delete" else [], "status": "queued",
-            }, allow_new=lambda: self.timeline.latest_event(fixture.owner) == event
+            }, allow_new=lambda: self.eventor.latest_event(fixture.owner) == event
                and all(self.registry.async_get(alias) is None and self.hass.states.get(alias) is None
                        for alias in fixture.aliases)), "Deletion approval rejected")
         await self.log(f"DECISION QUEUED {decision} event={event['id']}")
         deadline = monotonic() + self.timeout
         while True:
             self.check()
-            request = self.journal.deletion_request(self.storage_identity, event["id"])
+            request = self.eventor.deletion_request(self.storage_identity, event["id"])
             if request is not None:
                 require(request["status"] == "queued", f"Deletion decision {request['status']}")
             elif await self.read(deletion_decision_state, self.backend, event) == f"{decision}_complete":
@@ -544,13 +543,13 @@ class LiveSuite:
             elif name == "migration_rapid_rename":
                 # Keep the pair of Registry events rapid, but prevent the test's
                 # final analysis from racing the intermediate alias's async recording.
-                delays = self.journal.diagnostic_delays
+                delays = self.eventor.diagnostic_delays
                 require(delays is not None and fixture.owner in delays, "Missing fixture timing scope")
                 previous_delay = delays[fixture.owner]
                 delays[fixture.owner] = 3600
                 try:
                     first = await self.rename(fixture, fixture.aliases[1], wait=False)
-                    first_job = next((row for row in self.journal.entries()
+                    first_job = next((row for row in self.eventor.journal_entries()
                                       if row["timeline_event_id"] == first["id"]), None)
                     require(first_job is not None and first_job["status"] in {"pending", "retry", "analyzing", "ready"},
                             "Intermediate rename already executed")
@@ -561,7 +560,7 @@ class LiveSuite:
                 finally:
                     delays[fixture.owner] = previous_delay
                 await self.verify_migration(fixture, final)
-                prior = next(row for row in self.journal.entries() if row["timeline_event_id"] == first["id"])
+                prior = next(row for row in self.eventor.journal_entries() if row["timeline_event_id"] == first["id"])
                 require(prior["status"] == "superseded", "Intermediate rename was not superseded")
             elif name in {"migration_keep", "migration_restore", "migration_restore_rename"}:
                 await self.keep(fixture)
@@ -629,15 +628,15 @@ class LiveSuite:
 async def async_run_e2e(hass, entry, trace, test):
     """Run the single E2E suite with temporary, fixture-specific timing."""
     loaded = hass.data.get(DOMAIN, {}).get(entry.entry_id)
-    journal = loaded["journal"] if loaded else None
-    if journal is None:
+    eventor = loaded["eventor"] if loaded else None
+    if eventor is None:
         return await _async_run_e2e(hass, entry, trace, test)
-    require(journal.diagnostic_delays is None, "E2E timing scope already active")
-    journal.diagnostic_delays = {}
+    require(eventor.diagnostic_delays is None, "E2E timing scope already active")
+    eventor.diagnostic_delays = {}
     try:
         return await _async_run_e2e(hass, entry, trace, test)
     finally:
-        journal.diagnostic_delays = None
+        eventor.diagnostic_delays = None
 
 
 async def _async_run_e2e(hass, entry, trace, test):

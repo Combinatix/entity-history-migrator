@@ -1,8 +1,8 @@
 # Entity History Migrator — Test Register
 
-**Last updated:** 2026-12-24 (0.9.5.17 internal cleanup)
+**Last updated:** 2026-12-24 (0.9.5.18 Eventor)
 **Last stable packaged build:** `0.7.13` (prior testing baseline)  
-**Feature-branch candidate:** `0.9.5.17` (ST-046)
+**Feature-branch candidate:** `0.9.5.18` (ST-047)
 
 **Previous installed candidate:** `0.9.5.13` (ST-042, grouped E2E 14/14 PASS)
 
@@ -785,3 +785,11 @@ ST-046 (2026-12-24). **Local validation and CI PASS. Installed acceptance pendin
 Local isolated comparison against 0.9.5.16 on the same historical data (119 Journal rows, 1,329 Timeline events). The four counters, current entries, grouped events and 199 restoration lookups agreed, including all 57 matches. Median of five samples for a full lookup sweep fell from 112.611 to 0.074 ms. Four count reads including one cold calculation fell from 51.027 to 0.084 ms per group (four groups per sample). These are method-level timings with in-memory historical rows, not a legacy loader, installed HA benchmark or prediction of E2E runtime.
 
 Installed checks pending. Verify normal reload from 0.9.5.16 without reset, unchanged device IDs and counter updates through lifecycle changes. Use an isolated bucket for deliberate writes.
+
+ST-046 follow-up (2026-12-24). Installed PASS for 0.9.5.17. The seven reported groups passed 14/14 with 16 verified fixture cleanups. TraceLog also contains a second complete Migrator pass, bringing the totals to 22/22 scenarios and 24 verified cleanups. Lock contention passed, 2/2 tasks, peak concurrency 1. This evidence predates Eventor.
+
+### 0.9.5.18 — Eventor, phase 1
+
+ST-047 (2026-12-24). **Local validation PASS. CI and installed acceptance pending.** All 59 local checks passed. In isolated storage, a failed Timeline save created no request. A failed Journal save left one durable fact, blocked further Journal writes and recovered exactly one request on reload. Verified duplicate suppression, estimated lifecycle registration, idempotent reconciliation, Timeline-only baselines, detached counts and invalidation on either publication. Existing claim, stale approval, cancellation, recovery and segment tests remain in the suite.
+
+Installed checks NOT TESTED for this build. Upgrade a compatible v5 Journal installation without reset, check startup and monitoring, run all seven E2E groups (14 scenarios) and lock contention. Verify fixture cleanup, Repairs and the Orphanic scan gate. A simulated store failure does not establish crash safety during live database writes.

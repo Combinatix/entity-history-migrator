@@ -2,9 +2,9 @@
 
 A [Home Assistant](https://www.home-assistant.io/) integration that migrates InfluxDB history when an Entity ID changes.
 
-**Current version: 0.9.5.17 — development build, not a public release.**
+**Current version: 0.9.5.18 — development build, not a public release.**
 
-This build reuses Timeline indexes and shares diagnostic counts. Upgrading from 0.9.5.16 requires no metadata reset.
+Eventor coordinates lifecycle registration and queries across Timeline and Journal. Upgrading from 0.9.5.17 keeps both files and requires no metadata reset.
 
 ## Features
 
